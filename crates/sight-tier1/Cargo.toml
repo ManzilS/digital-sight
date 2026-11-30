@@ -1,0 +1,15 @@
+[package]
+name = "sight-tier1"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Tier 1 local ONNX Runtime (DirectML GPU + CPU) UI detector, PP-OCRv4, and structural fallback for AgentDigitalSight v2"
+
+[dependencies]
+half = "2.4"
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-native", "copy-dylibs", "half"] }
+serde = { version = "1.0", features = ["derive"] }
+sight-core = { path = "../sight-core" }
+
+[target.'cfg(windows)'.dependencies]
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-native", "copy-dylibs", "half", "directml"] }

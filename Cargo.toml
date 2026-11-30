@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/sight-core",
+    "crates/sight-capture",
+    "crates/sight-tier1",
+    "crates/sight-tier2",
+    "crates/sight-server",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"

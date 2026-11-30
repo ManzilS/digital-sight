@@ -1,0 +1,23 @@
+[package]
+name = "sight-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Strict visual-only AgentDigitalSight v2 perception HTTP/SSE server and live HUD"
+
+[dependencies]
+axum = { version = "0.8", features = ["multipart"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sight-capture = { path = "../sight-capture" }
+sight-core = { path = "../sight-core" }
+sight-tier1 = { path = "../sight-tier1" }
+sight-tier2 = { path = "../sight-tier2" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tower-http = { version = "0.6", features = ["cors"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }

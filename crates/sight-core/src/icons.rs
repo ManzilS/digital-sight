@@ -1,0 +1,2060 @@
+use alloc::string::ToString;
+use alloc::vec::Vec;
+
+use crate::contracts::{BoundingBox, ElementRole, RawFrameView, UiElement};
+use crate::math::fabsf;
+
+const WORK_DIM: usize = 24;
+const GLYPH_DIM: usize = 16;
+const MIN_CLASSIFY_CONF: f32 = 0.76;
+const MIN_CLASSIFY_MARGIN: f32 = 0.08;
+
+/// Common UI iconography recognized purely from polarity-invariant geometry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CommonIcon {
+    Back,
+    Forward,
+    Up,
+    Refresh,
+    Minimize,
+    Maximize,
+    Close,
+    Menu,
+    More,
+    Home,
+    Search,
+    Settings,
+    Add,
+    Share,
+    Bookmark,
+    Like,
+    Comment,
+    ChevronUp,
+    ChevronDown,
+    ChevronLeft,
+    ChevronRight,
+    Volume,
+    ThumbsUp,
+    ThumbsDown,
+    Check,
+}
+
+impl CommonIcon {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Back => "Back",
+            Self::Forward => "Forward",
+            Self::Up => "Up",
+            Self::Refresh => "Refresh",
+            Self::Minimize => "Minimize",
+            Self::Maximize => "Maximize",
+            Self::Close => "Close",
+            Self::Menu => "Menu",
+            Self::More => "More",
+            Self::Home => "Home",
+            Self::Search => "Search",
+            Self::Settings => "Settings",
+            Self::Add => "Add",
+            Self::Share => "Share",
+            Self::Bookmark => "Bookmark",
+            Self::Like => "Like",
+            Self::Comment => "Comment",
+            Self::ChevronUp => "ChevronUp",
+            Self::ChevronDown => "ChevronDown",
+            Self::ChevronLeft => "ChevronLeft",
+            Self::ChevronRight => "ChevronRight",
+            Self::Volume => "Volume",
+            Self::ThumbsUp => "ThumbsUp",
+            Self::ThumbsDown => "ThumbsDown",
+            Self::Check => "Check",
+        }
+    }
+
+    pub fn from_label(label: &str) -> Option<Self> {
+        ALL_ICONS
+            .iter()
+            .copied()
+            .find(|icon| icon.label().eq_ignore_ascii_case(label))
+    }
+}
+
+const ALL_ICONS: [CommonIcon; 25] = [
+    CommonIcon::Back,
+    CommonIcon::Forward,
+    CommonIcon::Up,
+    CommonIcon::Refresh,
+    CommonIcon::Minimize,
+    CommonIcon::Maximize,
+    CommonIcon::Close,
+    CommonIcon::Menu,
+    CommonIcon::More,
+    CommonIcon::Home,
+    CommonIcon::Search,
+    CommonIcon::Settings,
+    CommonIcon::Add,
+    CommonIcon::Share,
+    CommonIcon::Bookmark,
+    CommonIcon::Like,
+    CommonIcon::Comment,
+    CommonIcon::ChevronUp,
+    CommonIcon::ChevronDown,
+    CommonIcon::ChevronLeft,
+    CommonIcon::ChevronRight,
+    CommonIcon::Volume,
+    CommonIcon::ThumbsUp,
+    CommonIcon::ThumbsDown,
+    CommonIcon::Check,
+];
+
+/// Classification result from [`classify_icon_crop`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IconMatch {
+    pub icon: CommonIcon,
+    pub label: &'static str,
+    pub confidence: f32,
+}
+
+struct Prototype {
+    icon: CommonIcon,
+    rows: [u16; GLYPH_DIM],
+}
+
+const fn parse_glyph(lines: [&str; GLYPH_DIM]) -> [u16; GLYPH_DIM] {
+    let mut out = [0u16; GLYPH_DIM];
+    let mut y = 0usize;
+    while y < GLYPH_DIM {
+        let bytes = lines[y].as_bytes();
+        let mut row = 0u16;
+        let mut x = 0usize;
+        while x < GLYPH_DIM && x < bytes.len() {
+            if bytes[x] == b'#' {
+                row |= 1u16 << (15 - x);
+            }
+            x += 1;
+        }
+        out[y] = row;
+        y += 1;
+    }
+    out
+}
+
+const PROTOTYPES: &[Prototype] = &[
+    // Back (left arrow)
+    Prototype {
+        icon: CommonIcon::Back,
+        rows: parse_glyph([
+            "................",
+            "......##........",
+            ".....##.........",
+            "....##..........",
+            "...##...........",
+            "..##............",
+            ".##.............",
+            "################",
+            "################",
+            ".##.............",
+            "..##............",
+            "...##...........",
+            "....##..........",
+            ".....##.........",
+            "......##........",
+            "................",
+        ]),
+    },
+    // Forward (right arrow)
+    Prototype {
+        icon: CommonIcon::Forward,
+        rows: parse_glyph([
+            "................",
+            "........##......",
+            ".........##.....",
+            "..........##....",
+            "...........##...",
+            "............##..",
+            ".............##.",
+            "################",
+            "################",
+            ".............##.",
+            "............##..",
+            "...........##...",
+            "..........##....",
+            ".........##.....",
+            "........##......",
+            "................",
+        ]),
+    },
+    // Up (up arrow)
+    Prototype {
+        icon: CommonIcon::Up,
+        rows: parse_glyph([
+            ".......##.......",
+            "......####......",
+            ".....##..##.....",
+            "....##.##.##....",
+            "...##..##..##...",
+            "..##...##...##..",
+            ".##....##....##.",
+            ".......##.......",
+            ".......##.......",
+            ".......##.......",
+            ".......##.......",
+            ".......##.......",
+            ".......##.......",
+            ".......##.......",
+            ".......##.......",
+            ".......##.......",
+        ]),
+    },
+    // Refresh (circular arrow)
+    Prototype {
+        icon: CommonIcon::Refresh,
+        rows: parse_glyph([
+            ".....######.....",
+            "...###....###...",
+            "..##.......####.",
+            ".##........####.",
+            ".##.......#####.",
+            "##..............",
+            "##..............",
+            "##..............",
+            "##..............",
+            "##..............",
+            ".##...........##",
+            ".##..........##.",
+            "..##........##..",
+            "...###....###...",
+            ".....######.....",
+            "................",
+        ]),
+    },
+    // Minimize (horizontal bar)
+    Prototype {
+        icon: CommonIcon::Minimize,
+        rows: parse_glyph([
+            "................",
+            "................",
+            "................",
+            "................",
+            "................",
+            "................",
+            "................",
+            "################",
+            "################",
+            "................",
+            "................",
+            "................",
+            "................",
+            "................",
+            "................",
+            "................",
+        ]),
+    },
+    // Maximize (hollow square)
+    Prototype {
+        icon: CommonIcon::Maximize,
+        rows: parse_glyph([
+            "################",
+            "################",
+            "##............##",
+            "##............##",
+            "##............##",
+            "##............##",
+            "##............##",
+            "##............##",
+            "##............##",
+            "##............##",
+            "##............##",
+            "##............##",
+            "##............##",
+            "##............##",
+            "################",
+            "################",
+        ]),
+    },
+    // Maximize / Restore (overlapping squares)
+    Prototype {
+        icon: CommonIcon::Maximize,
+        rows: parse_glyph([
+            "....############",
+            "....############",
+            "....##........##",
+            "############..##",
+            "############..##",
+            "##........##..##",
+            "##........##..##",
+            "##........##..##",
+            "##........##..##",
+            "##........##..##",
+            "##........######",
+            "##........##....",
+            "##........##....",
+            "##........##....",
+            "############....",
+            "############....",
+        ]),
+    },
+    // Close (X)
+    Prototype {
+        icon: CommonIcon::Close,
+        rows: parse_glyph([
+            "##............##",
+            "###..........###",
+            ".###........###.",
+            "..###......###..",
+            "...###....###...",
+            "....###..###....",
+            ".....######.....",
+            "......####......",
+            "......####......",
+            ".....######.....",
+            "....###..###....",
+            "...###....###...",
+            "..###......###..",
+            ".###........###.",
+            "###..........###",
+            "##............##",
+        ]),
+    },
+    // Menu (3 horizontal bars)
+    Prototype {
+        icon: CommonIcon::Menu,
+        rows: parse_glyph([
+            "................",
+            "################",
+            "################",
+            "................",
+            "................",
+            "................",
+            "................",
+            "################",
+            "################",
+            "................",
+            "................",
+            "................",
+            "................",
+            "################",
+            "################",
+            "................",
+        ]),
+    },
+    // More (horizontal 3 dots)
+    Prototype {
+        icon: CommonIcon::More,
+        rows: parse_glyph([
+            "................",
+            "................",
+            "................",
+            "................",
+            "................",
+            "................",
+            ".##....##....##.",
+            "####..####..####",
+            "####..####..####",
+            ".##....##....##.",
+            "................",
+            "................",
+            "................",
+            "................",
+            "................",
+            "................",
+        ]),
+    },
+    // More (vertical 3 dots)
+    Prototype {
+        icon: CommonIcon::More,
+        rows: parse_glyph([
+            ".......##.......",
+            "......####......",
+            "......####......",
+            ".......##.......",
+            "................",
+            "................",
+            ".......##.......",
+            "......####......",
+            "......####......",
+            ".......##.......",
+            "................",
+            "................",
+            ".......##.......",
+            "......####......",
+            "......####......",
+            ".......##.......",
+        ]),
+    },
+    // Home (house outline)
+    Prototype {
+        icon: CommonIcon::Home,
+        rows: parse_glyph([
+            ".......##.......",
+            "......####......",
+            ".....######.....",
+            "....###..###....",
+            "...###....###...",
+            "..###......###..",
+            ".###........###.",
+            "###..........###",
+            "..##........##..",
+            "..##........##..",
+            "..##..####..##..",
+            "..##..####..##..",
+            "..##..#..#..##..",
+            "..##..#..#..##..",
+            "..############..",
+            "..############..",
+        ]),
+    },
+    // Home (solid house)
+    Prototype {
+        icon: CommonIcon::Home,
+        rows: parse_glyph([
+            ".......##.......",
+            "......####......",
+            ".....######.....",
+            "....########....",
+            "...##########...",
+            "..############..",
+            ".##############.",
+            "################",
+            "..############..",
+            "..############..",
+            "..####....####..",
+            "..####....####..",
+            "..####....####..",
+            "..####....####..",
+            "..####....####..",
+            "..####....####..",
+        ]),
+    },
+    // Search (magnifying glass, handle bottom-right)
+    Prototype {
+        icon: CommonIcon::Search,
+        rows: parse_glyph([
+            "...######.......",
+            "..########......",
+            ".##......##.....",
+            "##........##....",
+            "##........##....",
+            "##........##....",
+            "##........##....",
+            "##........##....",
+            ".##......##.....",
+            "..########......",
+            "...######.##....",
+            "...........##...",
+            "............##..",
+            ".............##.",
+            "..............##",
+            "................",
+        ]),
+    },
+    // Settings (gear ring)
+    Prototype {
+        icon: CommonIcon::Settings,
+        rows: parse_glyph([
+            "......####......",
+            "..##..####..##..",
+            ".####.####.####.",
+            "..############..",
+            "...###....###...",
+            "..###......###..",
+            "####........####",
+            "####........####",
+            "####........####",
+            "####........####",
+            "..###......###..",
+            "...###....###...",
+            "..############..",
+            ".####.####.####.",
+            "..##..####..##..",
+            "......####......",
+        ]),
+    },
+    // Add (plus sign)
+    Prototype {
+        icon: CommonIcon::Add,
+        rows: parse_glyph([
+            ".......##.......",
+            ".......##.......",
+            ".......##.......",
+            ".......##.......",
+            ".......##.......",
+            ".......##.......",
+            ".......##.......",
+            "################",
+            "################",
+            ".......##.......",
+            ".......##.......",
+            ".......##.......",
+            ".......##.......",
+            ".......##.......",
+            ".......##.......",
+            ".......##.......",
+        ]),
+    },
+    // Share (3 connected nodes)
+    Prototype {
+        icon: CommonIcon::Share,
+        rows: parse_glyph([
+            "...........####.",
+            "..........######",
+            "..........######",
+            ".........######.",
+            ".......###......",
+            ".....###........",
+            ".####...........",
+            "######..........",
+            "######..........",
+            ".####...........",
+            ".....###........",
+            ".......###......",
+            ".........######.",
+            "..........######",
+            "..........######",
+            "...........####.",
+        ]),
+    },
+    // Bookmark (ribbon)
+    Prototype {
+        icon: CommonIcon::Bookmark,
+        rows: parse_glyph([
+            "..############..",
+            "..############..",
+            "..##........##..",
+            "..##........##..",
+            "..##........##..",
+            "..##........##..",
+            "..##........##..",
+            "..##........##..",
+            "..##........##..",
+            "..##........##..",
+            "..##........##..",
+            "..##...##...##..",
+            "..##..####..##..",
+            "..##.##..##.##..",
+            "..####....####..",
+            "..###......###..",
+        ]),
+    },
+    // Like (heart)
+    Prototype {
+        icon: CommonIcon::Like,
+        rows: parse_glyph([
+            "................",
+            "..####....####..",
+            ".######..######.",
+            "################",
+            "################",
+            "################",
+            "################",
+            ".##############.",
+            "..############..",
+            "...##########...",
+            "....########....",
+            ".....######.....",
+            "......####......",
+            ".......##.......",
+            "................",
+            "................",
+        ]),
+    },
+    // Comment (speech bubble)
+    Prototype {
+        icon: CommonIcon::Comment,
+        rows: parse_glyph([
+            "..############..",
+            ".##############.",
+            "##............##",
+            "##............##",
+            "##............##",
+            "##............##",
+            "##............##",
+            "##............##",
+            "##............##",
+            ".##############.",
+            "..####..######..",
+            "..###.##........",
+            "..####..........",
+            "..###...........",
+            "..##............",
+            "................",
+        ]),
+    },
+    // ChevronUp
+    Prototype {
+        icon: CommonIcon::ChevronUp,
+        rows: parse_glyph([
+            "................",
+            "................",
+            "................",
+            ".......##.......",
+            "......####......",
+            ".....##..##.....",
+            "....##....##....",
+            "...##......##...",
+            "..##........##..",
+            ".##..........##.",
+            "##............##",
+            "................",
+            "................",
+            "................",
+            "................",
+            "................",
+        ]),
+    },
+    // ChevronDown
+    Prototype {
+        icon: CommonIcon::ChevronDown,
+        rows: parse_glyph([
+            "................",
+            "................",
+            "................",
+            "................",
+            "##............##",
+            ".##..........##.",
+            "..##........##..",
+            "...##......##...",
+            "....##....##....",
+            ".....##..##.....",
+            "......####......",
+            ".......##.......",
+            "................",
+            "................",
+            "................",
+            "................",
+        ]),
+    },
+    // ChevronLeft
+    Prototype {
+        icon: CommonIcon::ChevronLeft,
+        rows: parse_glyph([
+            "..........##....",
+            ".........##.....",
+            "........##......",
+            ".......##.......",
+            "......##........",
+            ".....##.........",
+            "....##..........",
+            "...##...........",
+            "...##...........",
+            "....##..........",
+            ".....##.........",
+            "......##........",
+            ".......##.......",
+            "........##......",
+            ".........##.....",
+            "..........##....",
+        ]),
+    },
+    // ChevronRight
+    Prototype {
+        icon: CommonIcon::ChevronRight,
+        rows: parse_glyph([
+            "....##..........",
+            ".....##.........",
+            "......##........",
+            ".......##.......",
+            "........##......",
+            ".........##.....",
+            "..........##....",
+            "...........##...",
+            "...........##...",
+            "..........##....",
+            ".........##.....",
+            "........##......",
+            ".......##.......",
+            "......##........",
+            ".....##.........",
+            "....##..........",
+        ]),
+    },
+    // Volume (speaker + waves)
+    Prototype {
+        icon: CommonIcon::Volume,
+        rows: parse_glyph([
+            ".......##.......",
+            "......###.......",
+            ".....####..##...",
+            "....#####...##..",
+            "#########....##.",
+            "#########.##..##",
+            "#########..##.##",
+            "#########..##.##",
+            "#########..##.##",
+            "#########..##.##",
+            "#########.##..##",
+            "#########....##.",
+            "....#####...##..",
+            ".....####..##...",
+            "......###.......",
+            ".......##.......",
+        ]),
+    },
+    // ThumbsUp
+    Prototype {
+        icon: CommonIcon::ThumbsUp,
+        rows: parse_glyph([
+            "........##......",
+            ".......###......",
+            ".......###......",
+            "......####......",
+            ".....#####......",
+            "####.##########.",
+            "####.###########",
+            "####.###########",
+            "####.###########",
+            "####.###########",
+            "####.###########",
+            "####.##########.",
+            "####.##########.",
+            "####.#########..",
+            "####.########...",
+            "................",
+        ]),
+    },
+    // ThumbsDown
+    Prototype {
+        icon: CommonIcon::ThumbsDown,
+        rows: parse_glyph([
+            "................",
+            "####.########...",
+            "####.#########..",
+            "####.##########.",
+            "####.##########.",
+            "####.###########",
+            "####.###########",
+            "####.###########",
+            "####.###########",
+            "####.###########",
+            "####.##########.",
+            ".....#####......",
+            "......####......",
+            ".......###......",
+            ".......###......",
+            "........##......",
+        ]),
+    },
+    // Check (checkmark)
+    Prototype {
+        icon: CommonIcon::Check,
+        rows: parse_glyph([
+            "................",
+            "................",
+            ".............###",
+            "............###.",
+            "...........###..",
+            "..........###...",
+            ".........###....",
+            "##......###.....",
+            "###....###......",
+            ".###..###.......",
+            "..######........",
+            "...####.........",
+            "....##..........",
+            "................",
+            "................",
+            "................",
+        ]),
+    },
+];
+
+struct ExtractedGlyph {
+    bits: [u16; GLYPH_DIM],
+    soft: [f32; GLYPH_DIM * GLYPH_DIM],
+    ink_aspect: f32,
+    fill_ratio: f32,
+    center_ink: f32,
+    border_ink: f32,
+    diag_score: f32,
+    cross_score: f32,
+    top_width_ratio: f32,
+    horiz_bands: u8,
+    vert_bands: u8,
+    left_mass: f32,
+    right_mass: f32,
+    top_mass: f32,
+    bottom_mass: f32,
+}
+
+/// Detect whether a small square crop (`10..=32 px`) is an unchecked (`Some(false)`) or checked
+/// (`Some(true)`) checkbox so checkboxes get `ElementRole::Checkbox` instead of `Settings`.
+pub fn detect_checkbox(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<bool> {
+    if !(10.0..=32.0).contains(&bounds.width) || !(10.0..=32.0).contains(&bounds.height) {
+        return None;
+    }
+    let box_aspect = bounds.width / bounds.height.max(1.0);
+    if !(0.78..=1.28).contains(&box_aspect) {
+        return None;
+    }
+    let glyph = extract_glyph(frame, bounds)?;
+    if !(0.78..=1.28).contains(&glyph.ink_aspect) || glyph.border_ink < 0.65 {
+        return None;
+    }
+    if glyph.center_ink <= 0.10 {
+        Some(false)
+    } else if (0.18..=0.75).contains(&glyph.center_ink) {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// Classify a single icon crop using polarity-invariant foreground extraction,
+/// multicolor logo rejection, 16x16 soft-dilated prototype matching, and structural cues.
+pub fn classify_icon_crop(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<IconMatch> {
+    let glyph = extract_glyph(frame, bounds)?;
+
+    // Empty square checkboxes (10..=32px) must never be mislabeled as Settings/Maximize.
+    if (10.0..=32.0).contains(&bounds.width)
+        && (10.0..=32.0).contains(&bounds.height)
+        && (0.78..=1.28).contains(&glyph.ink_aspect)
+        && glyph.border_ink >= 0.65
+        && glyph.center_ink <= 0.10
+    {
+        return None;
+    }
+
+    let (best_icon, best_score, second_score) = score_all_icons(&glyph);
+
+    let margin = best_score - second_score;
+    if best_score >= MIN_CLASSIFY_CONF && margin >= MIN_CLASSIFY_MARGIN {
+        Some(IconMatch {
+            icon: best_icon,
+            label: best_icon.label(),
+            confidence: best_score.clamp(0.0, 0.96),
+        })
+    } else {
+        None
+    }
+}
+
+/// Apply spatial context priors (window-chrome trio, nav cluster, search-in-textbox,
+/// kiosk Home+Menu pair) to boost and label common icons without overwriting real OCR labels.
+pub fn apply_spatial_icon_priors(elements: &mut [UiElement], frame: RawFrameView<'_>) {
+    if elements.len() < 2 {
+        return;
+    }
+
+    // 1. Window-chrome trio: Minimize, Maximize, Close on the same horizontal row.
+    apply_window_chrome_prior(elements, frame);
+
+    // 2. Navigation cluster: Back, Forward, optional Up / Refresh on the same horizontal row.
+    apply_nav_cluster_prior(elements, frame);
+
+    // 3. Search icon inside or directly adjacent to a wide TextBox.
+    apply_search_textbox_prior(elements, frame);
+
+    // 4. Kiosk / Nav-bar Home + Menu pair.
+    apply_home_menu_prior(elements, frame);
+}
+
+fn is_in_excluded_system_bar(bounds: BoundingBox, frame: RawFrameView<'_>) -> bool {
+    let fh = frame.height.max(1) as f32;
+    let in_taskbar = bounds.y > fh * 0.90;
+    let in_status_bar = bounds.y < fh * 0.04 && bounds.width.max(bounds.height) < 42.0;
+    in_taskbar || in_status_bar
+}
+
+fn is_icon_label_mutable(el: &UiElement) -> bool {
+    if !matches!(el.role, ElementRole::Icon | ElementRole::Button) {
+        return false;
+    }
+    if el.bounds.width > 320.0 || el.bounds.height > 320.0 {
+        return false;
+    }
+    match el.label.as_deref() {
+        None => true,
+        Some(lbl) => CommonIcon::from_label(lbl).is_some(),
+    }
+}
+
+fn is_chrome_label_mutable(el: &UiElement) -> bool {
+    if is_icon_label_mutable(el) {
+        return true;
+    }
+    if !matches!(el.role, ElementRole::Icon | ElementRole::Button) {
+        return false;
+    }
+    if let Some(lbl) = el.label.as_deref() {
+        let trimmed = lbl.trim();
+        matches!(trimmed, "-" | "_" | "x" | "X" | "o" | "O" | "[]" | "×" | "—")
+    } else {
+        true
+    }
+}
+
+fn apply_window_chrome_prior(elements: &mut [UiElement], frame: RawFrameView<'_>) {
+    let mut cands: Vec<usize> = elements
+        .iter()
+        .enumerate()
+        .filter(|(_, el)| {
+            is_chrome_label_mutable(el)
+                && !is_in_excluded_system_bar(el.bounds, frame)
+                && el.bounds.width >= 10.0
+                && el.bounds.width <= 68.0
+                && el.bounds.height >= 10.0
+                && el.bounds.height <= 64.0
+        })
+        .map(|(idx, _)| idx)
+        .collect();
+
+    if cands.len() < 3 {
+        return;
+    }
+
+    cands.sort_by(|&a, &b| {
+        let ba = elements[a].bounds;
+        let bb = elements[b].bounds;
+        ba.x.total_cmp(&bb.x).then_with(|| ba.y.total_cmp(&bb.y))
+    });
+
+    // Pre-extract glyphs for chrome candidates so each crop is analyzed at most once.
+    let glyphs: Vec<Option<ExtractedGlyph>> = cands
+        .iter()
+        .map(|&idx| extract_glyph(frame, elements[idx].bounds))
+        .collect();
+
+    let mut best_trio: Option<(usize, usize, usize, f32)> = None;
+
+    for a in 0..cands.len() {
+        let ia = cands[a];
+        let ba = elements[ia].bounds;
+        let cya = ba.y + ba.height * 0.5;
+        let s_min = score_glyph_or_label(glyphs[a].as_ref(), &elements[ia], CommonIcon::Minimize);
+        if s_min < 0.30 {
+            continue;
+        }
+        for b in (a + 1)..cands.len() {
+            let ib = cands[b];
+            let bb = elements[ib].bounds;
+            let cyb = bb.y + bb.height * 0.5;
+            if fabsf(cya - cyb) > 10.0 {
+                continue;
+            }
+            let gap_ab = bb.x - ba.right();
+            let max_w_ab = ba.width.max(bb.width);
+            if gap_ab < -4.0 || gap_ab > max_w_ab * 1.6 {
+                continue;
+            }
+            let s_max =
+                score_glyph_or_label(glyphs[b].as_ref(), &elements[ib], CommonIcon::Maximize);
+            if s_max < 0.30 {
+                continue;
+            }
+            for c in (b + 1)..cands.len() {
+                let ic = cands[c];
+                let bc = elements[ic].bounds;
+                let cyc = bc.y + bc.height * 0.5;
+                if fabsf(cyb - cyc) > 10.0 || fabsf(cya - cyc) > 12.0 {
+                    continue;
+                }
+                let gap_bc = bc.x - bb.right();
+                let max_w_bc = bb.width.max(bc.width);
+                if gap_bc < -4.0 || gap_bc > max_w_bc * 1.6 {
+                    continue;
+                }
+                let min_h = ba.height.min(bb.height).min(bc.height).max(1.0);
+                let max_h = ba.height.max(bb.height).max(bc.height);
+                if max_h > min_h * 1.85 {
+                    continue;
+                }
+                let s_close =
+                    score_glyph_or_label(glyphs[c].as_ref(), &elements[ic], CommonIcon::Close);
+                if s_close < 0.30 {
+                    continue;
+                }
+
+                let strong_count = usize::from(s_min >= 0.48)
+                    + usize::from(s_max >= 0.48)
+                    + usize::from(s_close >= 0.48);
+                let avg = (s_min + s_max + s_close) / 3.0;
+                if strong_count >= 2
+                    && avg >= 0.45
+                    && best_trio.is_none_or(|(_, _, _, best_avg)| avg > best_avg)
+                {
+                    best_trio = Some((ia, ib, ic, avg));
+                }
+            }
+        }
+    }
+
+    if let Some((ia, ib, ic, avg)) = best_trio {
+        let boosted = (0.88 + (avg - 0.45).max(0.0) * 0.15).clamp(0.88, 0.95);
+        assign_icon_prior(&mut elements[ia], CommonIcon::Minimize, boosted);
+        assign_icon_prior(&mut elements[ib], CommonIcon::Maximize, boosted);
+        assign_icon_prior(&mut elements[ic], CommonIcon::Close, boosted);
+    }
+}
+
+fn apply_nav_cluster_prior(elements: &mut [UiElement], frame: RawFrameView<'_>) {
+    let mut cands: Vec<usize> = elements
+        .iter()
+        .enumerate()
+        .filter(|(_, el)| {
+            is_icon_label_mutable(el)
+                && !is_in_excluded_system_bar(el.bounds, frame)
+                && el.bounds.width >= 10.0
+                && el.bounds.width <= 72.0
+                && el.bounds.height >= 10.0
+                && el.bounds.height <= 72.0
+        })
+        .map(|(idx, _)| idx)
+        .collect();
+
+    if cands.len() < 2 {
+        return;
+    }
+
+    cands.sort_by(|&a, &b| {
+        let ba = elements[a].bounds;
+        let bb = elements[b].bounds;
+        ba.x.total_cmp(&bb.x).then_with(|| ba.y.total_cmp(&bb.y))
+    });
+
+    let glyphs: Vec<Option<ExtractedGlyph>> = cands
+        .iter()
+        .map(|&idx| extract_glyph(frame, elements[idx].bounds))
+        .collect();
+
+    let mut updates: Vec<(usize, CommonIcon, f32)> = Vec::new();
+
+    for a in 0..cands.len() {
+        let ia = cands[a];
+        let ba = elements[ia].bounds;
+        let cya = ba.y + ba.height * 0.5;
+        let s_back = score_glyph_or_label(glyphs[a].as_ref(), &elements[ia], CommonIcon::Back);
+        let s_a_fwd = score_glyph_or_label(glyphs[a].as_ref(), &elements[ia], CommonIcon::Forward);
+        if s_back < 0.52 || s_back <= s_a_fwd {
+            continue;
+        }
+
+        for b in (a + 1)..cands.len() {
+            let ib = cands[b];
+            let bb = elements[ib].bounds;
+            let cyb = bb.y + bb.height * 0.5;
+            if fabsf(cya - cyb) > 12.0 {
+                continue;
+            }
+            let gap_ab = bb.x - ba.right();
+            let max_w = ba.width.max(bb.width);
+            if gap_ab < -4.0 || gap_ab > max_w * 1.6 {
+                continue;
+            }
+            let s_fwd =
+                score_glyph_or_label(glyphs[b].as_ref(), &elements[ib], CommonIcon::Forward);
+            let s_b_back =
+                score_glyph_or_label(glyphs[b].as_ref(), &elements[ib], CommonIcon::Back);
+            if s_fwd < 0.52 || s_fwd <= s_b_back {
+                continue;
+            }
+
+            let boosted = (0.86 + ((s_back + s_fwd) * 0.5 - 0.52).max(0.0) * 0.15).clamp(0.86, 0.93);
+            updates.push((ia, CommonIcon::Back, boosted));
+            updates.push((ib, CommonIcon::Forward, boosted));
+
+            // Look for adjacent Up or Refresh to the right of Forward.
+            let mut prev_right = bb.right();
+            let mut prev_w = bb.width;
+            for c in (b + 1)..cands.len() {
+                let ic = cands[c];
+                let bc = elements[ic].bounds;
+                let cyc = bc.y + bc.height * 0.5;
+                if fabsf(cyb - cyc) > 12.0 {
+                    continue;
+                }
+                let gap = bc.x - prev_right;
+                if gap < -4.0 || gap > prev_w.max(bc.width) * 1.8 {
+                    continue;
+                }
+                let s_up = score_glyph_or_label(glyphs[c].as_ref(), &elements[ic], CommonIcon::Up);
+                let s_ref =
+                    score_glyph_or_label(glyphs[c].as_ref(), &elements[ic], CommonIcon::Refresh);
+                if s_up >= 0.52 && s_up >= s_ref {
+                    updates.push((ic, CommonIcon::Up, boosted));
+                    prev_right = bc.right();
+                    prev_w = bc.width;
+                } else if s_ref >= 0.52 {
+                    updates.push((ic, CommonIcon::Refresh, boosted));
+                    break;
+                }
+            }
+            break;
+        }
+    }
+
+    for (idx, icon, conf) in updates {
+        assign_icon_prior(&mut elements[idx], icon, conf);
+    }
+}
+
+fn apply_search_textbox_prior(elements: &mut [UiElement], frame: RawFrameView<'_>) {
+    let textboxes: Vec<BoundingBox> = elements
+        .iter()
+        .filter(|el| {
+            el.role == ElementRole::TextBox
+                && el.bounds.width >= 120.0
+                && el.bounds.width >= el.bounds.height * 2.4
+        })
+        .map(|el| el.bounds)
+        .collect();
+
+    if textboxes.is_empty() {
+        return;
+    }
+
+    let mut updates: Vec<(usize, f32)> = Vec::new();
+    for (idx, el) in elements.iter().enumerate() {
+        if !is_icon_label_mutable(el)
+            || is_in_excluded_system_bar(el.bounds, frame)
+            || el.bounds.width < 10.0
+            || el.bounds.width > 64.0
+            || el.bounds.height < 10.0
+            || el.bounds.height > 64.0
+        {
+            continue;
+        }
+        let cx = el.bounds.x + el.bounds.width * 0.5;
+        let cy = el.bounds.y + el.bounds.height * 0.5;
+        let near_tb = textboxes.iter().any(|tb| {
+            let tb_cy = tb.y + tb.height * 0.5;
+            let inside = cx >= tb.x - 4.0
+                && cx <= tb.right() + 4.0
+                && cy >= tb.y - 4.0
+                && cy <= tb.bottom() + 4.0;
+            let beside = fabsf(cy - tb_cy) <= tb.height * 0.70
+                && (fabsf(el.bounds.right() - tb.x) <= tb.height * 1.6
+                    || fabsf(el.bounds.x - tb.right()) <= tb.height * 1.6);
+            inside || beside
+        });
+        if !near_tb {
+            continue;
+        }
+
+        if let Some(glyph) = extract_glyph(frame, el.bounds) {
+            let s_search = score_single_icon(&glyph, CommonIcon::Search);
+            if s_search >= 0.46 {
+                let conf = (0.84 + (s_search - 0.46) * 0.25).clamp(0.84, 0.93);
+                updates.push((idx, conf));
+            }
+        }
+    }
+
+    for (idx, conf) in updates {
+        assign_icon_prior(&mut elements[idx], CommonIcon::Search, conf);
+    }
+}
+
+fn apply_home_menu_prior(elements: &mut [UiElement], frame: RawFrameView<'_>) {
+    let max_icon_dim = ((frame.width.max(frame.height) as f32) * 0.12).clamp(120.0, 320.0);
+    let cands: Vec<usize> = elements
+        .iter()
+        .enumerate()
+        .filter(|(_, el)| {
+            is_icon_label_mutable(el)
+                && !is_in_excluded_system_bar(el.bounds, frame)
+                && el.bounds.width >= 12.0
+                && el.bounds.width <= max_icon_dim
+                && el.bounds.height >= 12.0
+                && el.bounds.height <= max_icon_dim
+        })
+        .map(|(idx, _)| idx)
+        .collect();
+
+    if cands.len() < 2 {
+        return;
+    }
+
+    let glyphs: Vec<Option<ExtractedGlyph>> = cands
+        .iter()
+        .map(|&idx| extract_glyph(frame, elements[idx].bounds))
+        .collect();
+
+    let mut updates: Vec<(usize, CommonIcon, f32)> = Vec::new();
+    let frame_h = frame.height.max(1) as f32;
+
+    for a in 0..cands.len() {
+        let ia = cands[a];
+        let ba = elements[ia].bounds;
+        let cxa = ba.x + ba.width * 0.5;
+        let cya = ba.y + ba.height * 0.5;
+        let a_home = score_glyph_or_label(glyphs[a].as_ref(), &elements[ia], CommonIcon::Home);
+        let a_menu = score_glyph_or_label(glyphs[a].as_ref(), &elements[ia], CommonIcon::Menu);
+        if a_home < 0.52 && a_menu < 0.52 {
+            continue;
+        }
+
+        for b in (a + 1)..cands.len() {
+            let ib = cands[b];
+            let bb = elements[ib].bounds;
+            let cxb = bb.x + bb.width * 0.5;
+            let cyb = bb.y + bb.height * 0.5;
+
+            let same_row = fabsf(cya - cyb) <= 18.0;
+            let same_col = fabsf(cxa - cxb) <= 18.0;
+            let in_nav_band = (cya <= frame_h * 0.18 && cyb <= frame_h * 0.18)
+                || (cya >= frame_h * 0.82 && cyb >= frame_h * 0.82);
+            if !same_row && !same_col {
+                continue;
+            }
+            let max_dim = ba.width.max(bb.width).max(ba.height).max(bb.height);
+            let dist = fabsf(cxa - cxb) + fabsf(cya - cyb);
+            if !in_nav_band && dist > max_dim * 6.0 {
+                continue;
+            }
+
+            let b_home = score_glyph_or_label(glyphs[b].as_ref(), &elements[ib], CommonIcon::Home);
+            let b_menu = score_glyph_or_label(glyphs[b].as_ref(), &elements[ib], CommonIcon::Menu);
+
+            if a_home >= 0.52 && b_menu >= 0.52 && a_home >= a_menu && b_menu >= b_home {
+                let conf = (0.84 + ((a_home + b_menu) * 0.5 - 0.52) * 0.20).clamp(0.84, 0.93);
+                updates.push((ia, CommonIcon::Home, conf));
+                updates.push((ib, CommonIcon::Menu, conf));
+            } else if a_menu >= 0.52 && b_home >= 0.52 && a_menu >= a_home && b_home >= b_menu {
+                let conf = (0.84 + ((a_menu + b_home) * 0.5 - 0.52) * 0.20).clamp(0.84, 0.93);
+                updates.push((ia, CommonIcon::Menu, conf));
+                updates.push((ib, CommonIcon::Home, conf));
+            }
+        }
+    }
+
+    for (idx, icon, conf) in updates {
+        assign_icon_prior(&mut elements[idx], icon, conf);
+    }
+}
+
+fn assign_icon_prior(el: &mut UiElement, icon: CommonIcon, conf: f32) {
+    el.label = Some(icon.label().to_string());
+    el.confidence = el.confidence.max(conf);
+}
+
+fn score_glyph_or_label(
+    glyph: Option<&ExtractedGlyph>,
+    el: &UiElement,
+    target: CommonIcon,
+) -> f32 {
+    let mut score = glyph.map_or(0.0, |g| score_single_icon(g, target));
+    if el
+        .label
+        .as_deref()
+        .is_some_and(|l| l.eq_ignore_ascii_case(target.label()))
+    {
+        score = score.max(0.75);
+    }
+    score
+}
+
+fn extract_glyph(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<ExtractedGlyph> {
+    let clamped = bounds.clamp_to_frame(frame.width, frame.height)?;
+    let max_glyph_dim = ((frame.width.max(frame.height) as f32) * 0.14).clamp(160.0, 340.0);
+    if clamped.width < 8.0
+        || clamped.height < 8.0
+        || clamped.width > max_glyph_dim
+        || clamped.height > max_glyph_dim
+    {
+        return None;
+    }
+
+    let x0 = clamped.x as usize;
+    let y0 = clamped.y as usize;
+    let cw = (clamped.width as usize).max(1);
+    let ch = (clamped.height as usize).max(1);
+    let x1 = (x0 + cw).min(frame.width as usize);
+    let y1 = (y0 + ch).min(frame.height as usize);
+    if x1 <= x0 + 4 || y1 <= y0 + 4 {
+        return None;
+    }
+    let w = x1 - x0;
+    let h = y1 - y0;
+
+    // 1. Sample outer border pixels to estimate background color & luma (works in dark & light mode).
+    let mut bg_r = 0.0_f32;
+    let mut bg_g = 0.0_f32;
+    let mut bg_b = 0.0_f32;
+    let mut bg_count = 0.0_f32;
+    let mut add_bg = |px: usize, py: usize| {
+        let off = (py * frame.width as usize + px) * 4;
+        if off + 2 < frame.rgba.len() {
+            bg_r += frame.rgba[off] as f32;
+            bg_g += frame.rgba[off + 1] as f32;
+            bg_b += frame.rgba[off + 2] as f32;
+            bg_count += 1.0;
+        }
+    };
+    for x in x0..x1 {
+        add_bg(x, y0);
+        add_bg(x, y1 - 1);
+    }
+    for y in (y0 + 1)..(y1 - 1) {
+        add_bg(x0, y);
+        add_bg(x1 - 1, y);
+    }
+    if bg_count <= 0.0 {
+        return None;
+    }
+    bg_r /= bg_count;
+    bg_g /= bg_count;
+    bg_b /= bg_count;
+    let bg_luma = 0.299 * bg_r + 0.587 * bg_g + 0.114 * bg_b;
+
+    // 2. Sample crop onto WORK_DIM x WORK_DIM grid, tracking multicolor hue buckets + foreground contrast.
+    let mut contrasts = [0.0_f32; WORK_DIM * WORK_DIM];
+    let mut hue_buckets = [false; 6];
+    let mut max_contrast = 0.0_f32;
+
+    for gy in 0..WORK_DIM {
+        let py = (y0 + (gy * h + h / 2) / WORK_DIM).min(y1 - 1);
+        for gx in 0..WORK_DIM {
+            let px = (x0 + (gx * w + w / 2) / WORK_DIM).min(x1 - 1);
+            let off = (py * frame.width as usize + px) * 4;
+            if off + 2 >= frame.rgba.len() {
+                continue;
+            }
+            let r = frame.rgba[off] as f32;
+            let g = frame.rgba[off + 1] as f32;
+            let b = frame.rgba[off + 2] as f32;
+
+            // Track multicolor saturation buckets to reject colorful app logos (Chrome, VSCode, etc.).
+            let max_c = r.max(g).max(b);
+            let min_c = r.min(g).min(b);
+            let delta = max_c - min_c;
+            if max_c >= 50.0 && delta / max_c >= 0.35 {
+                let hue = if fabsf(max_c - r) < 1e-3 {
+                    let mut h_deg = 60.0 * ((g - b) / delta);
+                    if h_deg < 0.0 {
+                        h_deg += 360.0;
+                    }
+                    h_deg
+                } else if fabsf(max_c - g) < 1e-3 {
+                    60.0 * ((b - r) / delta + 2.0)
+                } else {
+                    60.0 * ((r - g) / delta + 4.0)
+                };
+                let shifted = if hue + 30.0 >= 360.0 {
+                    hue + 30.0 - 360.0
+                } else {
+                    hue + 30.0
+                };
+                let bucket = ((shifted / 60.0) as usize).min(5);
+                hue_buckets[bucket] = true;
+            }
+
+            let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+            let luma_diff = fabsf(luma - bg_luma);
+            let rgb_diff = (fabsf(r - bg_r) + fabsf(g - bg_g) + fabsf(b - bg_b)) / 3.0;
+            let c = luma_diff.max(rgb_diff);
+            contrasts[gy * WORK_DIM + gx] = c;
+            if c > max_contrast {
+                max_contrast = c;
+            }
+        }
+    }
+
+    // Reject busy multicolor app logos (>= 3 distinct saturated hue buckets).
+    let sat_bucket_count = hue_buckets.iter().filter(|&&b| b).count();
+    if sat_bucket_count >= 3 {
+        return None;
+    }
+
+    if max_contrast < 22.0 {
+        return None;
+    }
+
+    let thresh = (max_contrast * 0.36).max(16.0);
+    let mut mask = [false; WORK_DIM * WORK_DIM];
+    let mut ink_count = 0usize;
+    let mut min_gx = WORK_DIM;
+    let mut max_gx = 0usize;
+    let mut min_gy = WORK_DIM;
+    let mut max_gy = 0usize;
+
+    for gy in 0..WORK_DIM {
+        for gx in 0..WORK_DIM {
+            if contrasts[gy * WORK_DIM + gx] >= thresh {
+                mask[gy * WORK_DIM + gx] = true;
+                ink_count += 1;
+                min_gx = min_gx.min(gx);
+                max_gx = max_gx.max(gx);
+                min_gy = min_gy.min(gy);
+                max_gy = max_gy.max(gy);
+            }
+        }
+    }
+
+    if ink_count == 0 || min_gx > max_gx || min_gy > max_gy {
+        return None;
+    }
+
+    let ink_w_cells = (max_gx - min_gx + 1) as f32;
+    let ink_h_cells = (max_gy - min_gy + 1) as f32;
+    let ink_px_w = ink_w_cells * (w as f32 / WORK_DIM as f32);
+    let ink_px_h = ink_h_cells * (h as f32 / WORK_DIM as f32);
+    let ink_aspect = ink_px_w / ink_px_h.max(1.0);
+
+    let ink_density = ink_count as f32 / (WORK_DIM * WORK_DIM) as f32;
+    let min_ink_density = if ink_aspect >= 2.5 { 0.010 } else { 0.025 };
+    if !(min_ink_density..=0.72).contains(&ink_density) {
+        return None;
+    }
+
+    let fill_ratio = ink_count as f32 / (ink_w_cells * ink_h_cells).max(1.0);
+
+    // 3. Structural features on the tight ink bounding box.
+    let mut center_hits = 0.0_f32;
+    let mut center_total = 0.0_f32;
+    let mut border_hits = 0.0_f32;
+    let mut border_total = 0.0_f32;
+    let mut diag_hits = 0.0_f32;
+    let mut cross_hits = 0.0_f32;
+    let mut left_hits = 0.0_f32;
+    let mut right_hits = 0.0_f32;
+    let mut top_hits = 0.0_f32;
+    let mut bottom_hits = 0.0_f32;
+
+    let mut row_counts = [0u16; WORK_DIM];
+    let mut col_counts = [0u16; WORK_DIM];
+    let mut max_row_c = 0u16;
+    let mut max_col_c = 0u16;
+
+    let mut top_min_x = WORK_DIM;
+    let mut top_max_x = 0usize;
+    let mut bot_min_x = WORK_DIM;
+    let mut bot_max_x = 0usize;
+
+    for gy in min_gy..=max_gy {
+        let ny = if max_gy == min_gy {
+            0.5
+        } else {
+            (gy - min_gy) as f32 / (max_gy - min_gy) as f32
+        };
+        for gx in min_gx..=max_gx {
+            let nx = if max_gx == min_gx {
+                0.5
+            } else {
+                (gx - min_gx) as f32 / (max_gx - min_gx) as f32
+            };
+            let on = mask[gy * WORK_DIM + gx];
+            let is_center = (0.28..=0.72).contains(&nx) && (0.28..=0.72).contains(&ny);
+            let is_border = nx <= 0.18 || nx >= 0.82 || ny <= 0.18 || ny >= 0.82;
+            if is_center {
+                center_total += 1.0;
+                if on {
+                    center_hits += 1.0;
+                }
+            }
+            if is_border {
+                border_total += 1.0;
+                if on {
+                    border_hits += 1.0;
+                }
+            }
+            if on {
+                if ny <= 0.25 {
+                    top_min_x = top_min_x.min(gx);
+                    top_max_x = top_max_x.max(gx);
+                }
+                if ny >= 0.50 {
+                    bot_min_x = bot_min_x.min(gx);
+                    bot_max_x = bot_max_x.max(gx);
+                }
+                row_counts[gy] += 1;
+                col_counts[gx] += 1;
+                max_row_c = max_row_c.max(row_counts[gy]);
+                max_col_c = max_col_c.max(col_counts[gx]);
+                if fabsf(nx - ny) <= 0.22 || fabsf(nx + ny - 1.0) <= 0.22 {
+                    diag_hits += 1.0;
+                }
+                if fabsf(nx - 0.5) <= 0.18 || fabsf(ny - 0.5) <= 0.18 {
+                    cross_hits += 1.0;
+                }
+                if nx < 0.5 {
+                    left_hits += 1.0;
+                } else {
+                    right_hits += 1.0;
+                }
+                if ny < 0.5 {
+                    top_hits += 1.0;
+                } else {
+                    bottom_hits += 1.0;
+                }
+            }
+        }
+    }
+
+    let ink_f = (ink_count as f32).max(1.0);
+    let center_ink = if center_total > 0.0 {
+        center_hits / center_total
+    } else {
+        0.0
+    };
+    let border_ink = if border_total > 0.0 {
+        border_hits / border_total
+    } else {
+        0.0
+    };
+    let diag_score = diag_hits / ink_f;
+    let cross_score = cross_hits / ink_f;
+    let left_mass = left_hits / ink_f;
+    let right_mass = right_hits / ink_f;
+    let top_mass = top_hits / ink_f;
+    let bottom_mass = bottom_hits / ink_f;
+
+    let horiz_bands = count_projection_bands(&row_counts[min_gy..=max_gy], max_row_c);
+    let vert_bands = count_projection_bands(&col_counts[min_gx..=max_gx], max_col_c);
+
+    // 4. Aspect-preserving rasterization into 16x16 canonical grid.
+    let mut bits = [0u16; GLYPH_DIM];
+    let max_span = ink_px_w.max(ink_px_h).max(1.0);
+    let target_w = (ink_px_w / max_span * (GLYPH_DIM as f32)).clamp(1.0, GLYPH_DIM as f32);
+    let target_h = (ink_px_h / max_span * (GLYPH_DIM as f32)).clamp(1.0, GLYPH_DIM as f32);
+    let off_x = ((GLYPH_DIM as f32 - target_w) * 0.5).max(0.0);
+    let off_y = ((GLYPH_DIM as f32 - target_h) * 0.5).max(0.0);
+
+    for gy in min_gy..=max_gy {
+        for gx in min_gx..=max_gx {
+            if !mask[gy * WORK_DIM + gx] {
+                continue;
+            }
+            let u = ((gx - min_gx) as f32 + 0.5) / ink_w_cells;
+            let v = ((gy - min_gy) as f32 + 0.5) / ink_h_cells;
+            let tx = ((off_x + u * target_w) as usize).min(GLYPH_DIM - 1);
+            let ty = ((off_y + v * target_h) as usize).min(GLYPH_DIM - 1);
+            bits[ty] |= 1u16 << (15 - tx);
+        }
+    }
+
+    let top_span = if top_min_x <= top_max_x {
+        (top_max_x - top_min_x + 1) as f32
+    } else {
+        0.0
+    };
+    let bot_span = if bot_min_x <= bot_max_x {
+        (bot_max_x - bot_min_x + 1) as f32
+    } else {
+        1.0
+    };
+    let top_width_ratio = top_span / bot_span.max(1.0);
+
+    let soft = build_soft_chamfer(&bits);
+
+    Some(ExtractedGlyph {
+        bits,
+        soft,
+        ink_aspect,
+        fill_ratio,
+        center_ink,
+        border_ink,
+        diag_score,
+        cross_score,
+        top_width_ratio,
+        horiz_bands,
+        vert_bands,
+        left_mass,
+        right_mass,
+        top_mass,
+        bottom_mass,
+    })
+}
+
+fn count_projection_bands(proj: &[u16], max_val: u16) -> u8 {
+    if max_val == 0 {
+        return 0;
+    }
+    let thresh = ((max_val as f32) * 0.22).max(1.0) as u16;
+    let mut bands = 0u8;
+    let mut in_band = false;
+    for &v in proj {
+        if v >= thresh {
+            if !in_band {
+                bands = bands.saturating_add(1);
+                in_band = true;
+            }
+        } else {
+            in_band = false;
+        }
+    }
+    bands
+}
+
+fn build_soft_chamfer(bits: &[u16; GLYPH_DIM]) -> [f32; GLYPH_DIM * GLYPH_DIM] {
+    let mut soft = [0.0_f32; GLYPH_DIM * GLYPH_DIM];
+    for (y, &row) in bits.iter().enumerate() {
+        for x in 0..GLYPH_DIM {
+            if (row >> (15 - x)) & 1 == 1 {
+                soft[y * GLYPH_DIM + x] = 1.0;
+                // 4-connected neighbors = 0.55, diagonal neighbors = 0.25.
+                for dy in -1_i32..=1 {
+                    for dx in -1_i32..=1 {
+                        if dx == 0 && dy == 0 {
+                            continue;
+                        }
+                        let nx = x as i32 + dx;
+                        let ny = y as i32 + dy;
+                        if (0..GLYPH_DIM as i32).contains(&nx)
+                            && (0..GLYPH_DIM as i32).contains(&ny)
+                        {
+                            let val = if dx == 0 || dy == 0 { 0.55 } else { 0.25 };
+                            let idx = ny as usize * GLYPH_DIM + nx as usize;
+                            if val > soft[idx] {
+                                soft[idx] = val;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    soft
+}
+
+fn chamfer_f1(glyph: &ExtractedGlyph, proto_bits: &[u16; GLYPH_DIM]) -> f32 {
+    let proto_soft = build_soft_chamfer(proto_bits);
+    let mut g_count = 0.0_f32;
+    let mut p_count = 0.0_f32;
+    let mut g_hit = 0.0_f32;
+    let mut p_hit = 0.0_f32;
+
+    for (y, (&g_row, &p_row)) in glyph.bits.iter().zip(proto_bits.iter()).enumerate() {
+        for x in 0..GLYPH_DIM {
+            let idx = y * GLYPH_DIM + x;
+            let shift = 15 - x;
+            if (g_row >> shift) & 1 == 1 {
+                g_count += 1.0;
+                g_hit += proto_soft[idx];
+            }
+            if (p_row >> shift) & 1 == 1 {
+                p_count += 1.0;
+                p_hit += glyph.soft[idx];
+            }
+        }
+    }
+
+    if g_count <= 0.0 || p_count <= 0.0 {
+        return 0.0;
+    }
+    let precision = g_hit / g_count;
+    let recall = p_hit / p_count;
+    if precision + recall <= 1e-6 {
+        0.0
+    } else {
+        2.0 * precision * recall / (precision + recall)
+    }
+}
+
+fn structural_adjustment(glyph: &ExtractedGlyph, icon: CommonIcon) -> f32 {
+    match icon {
+        CommonIcon::Minimize => {
+            if glyph.ink_aspect >= 2.6 && glyph.horiz_bands == 1 && glyph.vert_bands == 1 {
+                0.14
+            } else if glyph.ink_aspect < 2.0 || glyph.horiz_bands > 1 {
+                -0.45
+            } else {
+                0.0
+            }
+        }
+        CommonIcon::Maximize => {
+            if (0.65..=1.55).contains(&glyph.ink_aspect)
+                && glyph.border_ink >= 0.35
+                && glyph.center_ink <= 0.32
+            {
+                0.10
+            } else if glyph.center_ink > 0.45 || glyph.ink_aspect > 1.8 || glyph.ink_aspect < 0.55 {
+                -0.35
+            } else {
+                0.0
+            }
+        }
+        CommonIcon::Close => {
+            if (0.65..=1.55).contains(&glyph.ink_aspect)
+                && glyph.diag_score >= 0.48
+                && glyph.center_ink >= 0.10
+            {
+                0.10
+            } else if glyph.diag_score < 0.32 {
+                -0.30
+            } else {
+                0.0
+            }
+        }
+        CommonIcon::Menu => {
+            if glyph.horiz_bands >= 3 && (0.65..=2.2).contains(&glyph.ink_aspect) {
+                0.14
+            } else if glyph.horiz_bands < 2 {
+                -0.35
+            } else {
+                0.0
+            }
+        }
+        CommonIcon::More => {
+            let horiz_dots = glyph.ink_aspect >= 1.8 && glyph.vert_bands >= 3;
+            let vert_dots = glyph.ink_aspect <= 0.60 && glyph.horiz_bands >= 3;
+            if horiz_dots || vert_dots {
+                0.14
+            } else if glyph.vert_bands < 2 && glyph.horiz_bands < 2 {
+                -0.35
+            } else {
+                0.0
+            }
+        }
+        CommonIcon::Add => {
+            if (0.65..=1.55).contains(&glyph.ink_aspect)
+                && glyph.cross_score >= 0.55
+                && glyph.center_ink >= 0.15
+            {
+                0.10
+            } else if glyph.cross_score < 0.35 {
+                -0.30
+            } else {
+                0.0
+            }
+        }
+        CommonIcon::Back => {
+            if glyph.left_mass > glyph.right_mass + 0.06 {
+                0.06
+            } else if glyph.right_mass > glyph.left_mass + 0.05 {
+                -0.25
+            } else {
+                0.0
+            }
+        }
+        CommonIcon::Forward => {
+            if glyph.right_mass > glyph.left_mass + 0.06 {
+                0.06
+            } else if glyph.left_mass > glyph.right_mass + 0.05 {
+                -0.25
+            } else {
+                0.0
+            }
+        }
+        CommonIcon::Up => {
+            if glyph.top_mass > glyph.bottom_mass + 0.03 {
+                0.05
+            } else if glyph.bottom_mass > glyph.top_mass + 0.12 {
+                -0.25
+            } else {
+                0.0
+            }
+        }
+        CommonIcon::ChevronLeft => {
+            if glyph.ink_aspect <= 0.95 && glyph.left_mass >= glyph.right_mass - 0.05 {
+                0.05
+            } else if glyph.ink_aspect > 1.35 {
+                -0.20
+            } else {
+                0.0
+            }
+        }
+        CommonIcon::ChevronRight => {
+            if glyph.ink_aspect <= 0.95 && glyph.right_mass >= glyph.left_mass - 0.05 {
+                0.05
+            } else if glyph.ink_aspect > 1.35 {
+                -0.20
+            } else {
+                0.0
+            }
+        }
+        CommonIcon::ChevronUp
+            if glyph.ink_aspect >= 1.15 && glyph.top_mass <= glyph.bottom_mass + 0.25 =>
+        {
+            0.04
+        }
+        CommonIcon::ChevronDown
+            if glyph.ink_aspect >= 1.15 && glyph.bottom_mass <= glyph.top_mass + 0.25 =>
+        {
+            0.04
+        }
+        CommonIcon::Home => {
+            if (0.65..=1.45).contains(&glyph.ink_aspect)
+                && glyph.top_width_ratio <= 0.72
+                && glyph.bottom_mass >= glyph.top_mass
+            {
+                0.06
+            } else if glyph.top_width_ratio > 0.78 || glyph.bottom_mass < glyph.top_mass {
+                -0.35
+            } else {
+                0.0
+            }
+        }
+        CommonIcon::Settings => {
+            let radial_sym = fabsf(glyph.left_mass - glyph.right_mass) <= 0.10
+                && fabsf(glyph.top_mass - glyph.bottom_mass) <= 0.10;
+            if (0.75..=1.35).contains(&glyph.ink_aspect)
+                && radial_sym
+                && glyph.border_ink < 0.65
+                && (0.08..=0.48).contains(&glyph.center_ink)
+            {
+                0.06
+            } else if !radial_sym || glyph.border_ink >= 0.65 || glyph.center_ink < 0.08 {
+                -0.35
+            } else {
+                0.0
+            }
+        }
+        CommonIcon::Search
+            if (0.65..=1.45).contains(&glyph.ink_aspect)
+                && glyph.top_mass >= glyph.bottom_mass
+                && glyph.fill_ratio <= 0.55 =>
+        {
+            0.06
+        }
+        _ => 0.0,
+    }
+}
+
+fn score_single_icon(glyph: &ExtractedGlyph, icon: CommonIcon) -> f32 {
+    let mut best_f1 = 0.0_f32;
+    for proto in PROTOTYPES {
+        if proto.icon == icon {
+            let f1 = chamfer_f1(glyph, &proto.rows);
+            if f1 > best_f1 {
+                best_f1 = f1;
+            }
+        }
+    }
+    (best_f1 + structural_adjustment(glyph, icon)).clamp(0.0, 1.0)
+}
+
+fn score_all_icons(glyph: &ExtractedGlyph) -> (CommonIcon, f32, f32) {
+    let mut best_icon = CommonIcon::Close;
+    let mut best_score = 0.0_f32;
+    let mut second_score = 0.0_f32;
+
+    for &icon in &ALL_ICONS {
+        let score = score_single_icon(glyph, icon);
+        if score > best_score {
+            second_score = best_score;
+            best_score = score;
+            best_icon = icon;
+        } else if score > second_score {
+            second_score = score;
+        }
+    }
+
+    (best_icon, best_score, second_score)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contracts::{RawFrame, TierLevel};
+
+    fn render_proto_to_frame(
+        icon: CommonIcon,
+        variant: usize,
+        bg: [u8; 4],
+        fg: [u8; 4],
+        scale: usize,
+        pad: usize,
+    ) -> (RawFrame, BoundingBox) {
+        let proto = PROTOTYPES
+            .iter()
+            .filter(|p| p.icon == icon)
+            .nth(variant)
+            .expect("prototype exists");
+        let w = GLYPH_DIM * scale + pad * 2;
+        let h = GLYPH_DIM * scale + pad * 2;
+        let mut frame = RawFrame::solid(w as u32, h as u32, bg, 100);
+        for (y, &row) in proto.rows.iter().enumerate() {
+            for x in 0..GLYPH_DIM {
+                if (row >> (15 - x)) & 1 == 1 {
+                    for sy in 0..scale {
+                        for sx in 0..scale {
+                            let px = pad + x * scale + sx;
+                            let py = pad + y * scale + sy;
+                            let off = (py * w + px) * 4;
+                            frame.rgba[off..off + 4].copy_from_slice(&fg);
+                        }
+                    }
+                }
+            }
+        }
+        let bounds = BoundingBox::new(0.0, 0.0, w as f32, h as f32).unwrap();
+        (frame, bounds)
+    }
+
+    fn blit_proto(
+        frame: &mut RawFrame,
+        icon: CommonIcon,
+        ox: usize,
+        oy: usize,
+        scale: usize,
+        fg: [u8; 4],
+    ) -> BoundingBox {
+        let proto = PROTOTYPES.iter().find(|p| p.icon == icon).unwrap();
+        let pad = 4usize;
+        for (y, &row) in proto.rows.iter().enumerate() {
+            for x in 0..GLYPH_DIM {
+                if (row >> (15 - x)) & 1 == 1 {
+                    for sy in 0..scale {
+                        for sx in 0..scale {
+                            let px = ox + pad + x * scale + sx;
+                            let py = oy + pad + y * scale + sy;
+                            if px < frame.width as usize && py < frame.height as usize {
+                                let off = (py * frame.width as usize + px) * 4;
+                                frame.rgba[off..off + 4].copy_from_slice(&fg);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let size = (GLYPH_DIM * scale + pad * 2) as f32;
+        BoundingBox::new(ox as f32, oy as f32, size, size).unwrap()
+    }
+
+    #[test]
+    fn classifies_common_icons_in_both_dark_and_light_mode() {
+        let targets = [
+            CommonIcon::Back,
+            CommonIcon::Forward,
+            CommonIcon::Minimize,
+            CommonIcon::Maximize,
+            CommonIcon::Close,
+            CommonIcon::Menu,
+            CommonIcon::Home,
+            CommonIcon::Search,
+            CommonIcon::Add,
+        ];
+
+        let themes = [
+            ("dark", [24, 24, 28, 255], [235, 238, 245, 255]),
+            ("light", [246, 246, 248, 255], [32, 34, 40, 255]),
+        ];
+
+        for (theme_name, bg, fg) in themes {
+            for icon in targets {
+                let (frame, bounds) = render_proto_to_frame(icon, 0, bg, fg, 2, 4);
+                let matched = classify_icon_crop(frame.as_view(), bounds)
+                    .unwrap_or_else(|| panic!("{theme_name} mode failed to classify {icon:?}"));
+                assert_eq!(
+                    matched.icon, icon,
+                    "{theme_name} mode misclassified {icon:?} as {:?} (conf={})",
+                    matched.icon, matched.confidence
+                );
+                assert!(
+                    matched.confidence >= 0.70,
+                    "{theme_name} mode low confidence for {icon:?}: {}",
+                    matched.confidence
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_multicolor_app_logo_and_solid_rectangle() {
+        // Multicolor logo with 5 distinct saturated hues.
+        let mut logo = RawFrame::solid(40, 40, [255, 255, 255, 255], 100);
+        let colors = [
+            [230, 30, 30, 255],  // red
+            [230, 220, 30, 255], // yellow
+            [30, 210, 40, 255],  // green
+            [30, 210, 220, 255], // cyan
+            [40, 60, 230, 255],  // blue
+        ];
+        for (idx, c) in colors.iter().enumerate() {
+            for y in 6..34 {
+                for x in (6 + idx * 5)..(11 + idx * 5) {
+                    let off = (y * 40 + x) * 4;
+                    logo.rgba[off..off + 4].copy_from_slice(c);
+                }
+            }
+        }
+        let b = BoundingBox::new(0.0, 0.0, 40.0, 40.0).unwrap();
+        assert!(classify_icon_crop(logo.as_view(), b).is_none());
+
+        // Solid filled monochrome rectangle (>72% ink density).
+        let mut solid = RawFrame::solid(40, 40, [250, 250, 250, 255], 100);
+        for y in 2..38 {
+            for x in 2..38 {
+                let off = (y * 40 + x) * 4;
+                solid.rgba[off..off + 4].copy_from_slice(&[20, 20, 20, 255]);
+            }
+        }
+        assert!(classify_icon_crop(solid.as_view(), b).is_none());
+    }
+
+    #[test]
+    fn spatial_window_chrome_trio_prior_labels_and_boosts_without_clobbering_text() {
+        let mut frame = RawFrame::solid(320, 80, [30, 32, 36, 255], 100);
+        let fg = [235, 235, 240, 255];
+        let b_min = blit_proto(&mut frame, CommonIcon::Minimize, 180, 12, 1, fg);
+        let b_max = blit_proto(&mut frame, CommonIcon::Maximize, 210, 12, 1, fg);
+        let b_cls = blit_proto(&mut frame, CommonIcon::Close, 240, 12, 1, fg);
+
+        let mut elements = alloc::vec![
+            UiElement {
+                id: "t1:title".to_string(),
+                role: ElementRole::Button,
+                label: Some("Save".to_string()),
+                bounds: BoundingBox::new(10.0, 12.0, 60.0, 24.0).unwrap(),
+                safe_point: None,
+                calibrated: None,
+                confidence: 0.90,
+                provenance: TierLevel::T1Onnx,
+                state: None,
+            },
+            UiElement {
+                id: "t1:min".to_string(),
+                role: ElementRole::Icon,
+                label: None,
+                bounds: b_min,
+                safe_point: None,
+                calibrated: None,
+                confidence: 0.55,
+                provenance: TierLevel::T1Onnx,
+                state: None,
+            },
+            UiElement {
+                id: "t1:max".to_string(),
+                role: ElementRole::Icon,
+                label: None,
+                bounds: b_max,
+                safe_point: None,
+                calibrated: None,
+                confidence: 0.55,
+                provenance: TierLevel::T1Onnx,
+                state: None,
+            },
+            UiElement {
+                id: "t1:cls".to_string(),
+                role: ElementRole::Icon,
+                label: None,
+                bounds: b_cls,
+                safe_point: None,
+                calibrated: None,
+                confidence: 0.55,
+                provenance: TierLevel::T1Onnx,
+                state: None,
+            },
+        ];
+
+        apply_spatial_icon_priors(&mut elements, frame.as_view());
+
+        assert_eq!(elements[0].label.as_deref(), Some("Save"));
+        assert_eq!(elements[1].label.as_deref(), Some("Minimize"));
+        assert_eq!(elements[2].label.as_deref(), Some("Maximize"));
+        assert_eq!(elements[3].label.as_deref(), Some("Close"));
+        assert!(elements[1].confidence >= 0.88);
+        assert!(elements[2].confidence >= 0.88);
+        assert!(elements[3].confidence >= 0.88);
+    }
+
+    #[test]
+    fn empty_checkbox_detected_as_checkbox_and_never_mislabeled_settings() {
+        let mut frame = RawFrame::solid(40, 40, [245, 245, 245, 255], 100);
+        let fg = [40, 40, 44, 255];
+        // Draw 18x18 empty hollow square checkbox at (10, 10).
+        for y in 12..28 {
+            for x in 12..28 {
+                if x <= 13 || x >= 26 || y <= 13 || y >= 26 {
+                    let off = (y * 40 + x) * 4;
+                    frame.rgba[off..off + 4].copy_from_slice(&fg);
+                }
+            }
+        }
+        let b = BoundingBox::new(10.0, 10.0, 20.0, 20.0).unwrap();
+        assert_eq!(detect_checkbox(frame.as_view(), b), Some(false));
+        assert!(
+            classify_icon_crop(frame.as_view(), b).is_none(),
+            "empty checkbox must not be mislabeled as Settings/Maximize"
+        );
+    }
+}

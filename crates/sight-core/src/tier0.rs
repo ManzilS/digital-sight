@@ -1,0 +1,886 @@
+use alloc::collections::VecDeque;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use serde::{Deserialize, Serialize};
+
+use crate::contracts::{BoundingBox, ElementRole, FrameHealth, RawFrameView};
+use crate::math::{fabsf, sqrtf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TileDiffConfig {
+    pub tile_size: u32,
+    pub luma_diff_threshold: f32,
+    pub edge_diff_threshold: f32,
+    pub occlusion_coverage_threshold: f32,
+    pub motion_blur_sharpness_min: f32,
+    pub glare_dark_ratio_threshold: f32,
+}
+
+impl Default for TileDiffConfig {
+    fn default() -> Self {
+        Self {
+            tile_size: 32,
+            luma_diff_threshold: 12.0,
+            edge_diff_threshold: 10.0,
+            occlusion_coverage_threshold: 0.25,
+            motion_blur_sharpness_min: 3.0,
+            glare_dark_ratio_threshold: 0.985,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct TileSummary {
+    mean_luma: f32,
+    edge_energy: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TileDiffReport {
+    pub changed_tile_ratio: f32,
+    pub motion_blur_score: f32,
+    pub occlusion_coverage: f32,
+    pub glare_dark_ratio: f32,
+    pub mean_edge_energy: f32,
+    pub health: FrameHealth,
+    pub dirty_regions: Vec<BoundingBox>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TileDiffGate {
+    config: TileDiffConfig,
+    prev_width: u32,
+    prev_height: u32,
+    prev_tiles_x: usize,
+    prev_tiles_y: usize,
+    prev_tiles: Vec<TileSummary>,
+    prev_mean_edge: f32,
+}
+
+impl Default for TileDiffGate {
+    fn default() -> Self {
+        Self::new(TileDiffConfig::default())
+    }
+}
+
+impl TileDiffGate {
+    pub fn new(config: TileDiffConfig) -> Self {
+        let mut cfg = config;
+        if cfg.tile_size == 0 {
+            cfg.tile_size = 32;
+        }
+        Self {
+            config: cfg,
+            prev_width: 0,
+            prev_height: 0,
+            prev_tiles_x: 0,
+            prev_tiles_y: 0,
+            prev_tiles: Vec::new(),
+            prev_mean_edge: 0.0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.prev_width = 0;
+        self.prev_height = 0;
+        self.prev_tiles_x = 0;
+        self.prev_tiles_y = 0;
+        self.prev_tiles.clear();
+        self.prev_mean_edge = 0.0;
+    }
+
+    pub fn evaluate(&mut self, frame: RawFrameView<'_>) -> TileDiffReport {
+        let ts = self.config.tile_size;
+        let tiles_x = frame.width.div_ceil(ts) as usize;
+        let tiles_y = frame.height.div_ceil(ts) as usize;
+        let total_tiles = tiles_x * tiles_y;
+
+        let mut curr_tiles = Vec::with_capacity(total_tiles);
+        let mut total_clipped: u64 = 0;
+        let mut total_samples: u64 = 0;
+        let mut total_edge_energy = 0.0_f32;
+
+        // Sample stride 2 inside 32x32 tiles keeps full 1080p tile diffing well under 1 ms.
+        for ty in 0..tiles_y {
+            let y0 = (ty as u32) * ts;
+            let y1 = (y0 + ts).min(frame.height);
+            for tx in 0..tiles_x {
+                let x0 = (tx as u32) * ts;
+                let x1 = (x0 + ts).min(frame.width);
+
+                let mut luma_sum = 0.0_f32;
+                let mut edge_sum = 0.0_f32;
+                let mut count = 0_u32;
+
+                let mut y = y0;
+                while y < y1 {
+                    let y_next = (y + 1).min(frame.height - 1);
+                    let mut x = x0;
+                    while x < x1 {
+                        let x_next = (x + 1).min(frame.width - 1);
+                        let l0 = frame.luma_at(x, y);
+                        let lx = frame.luma_at(x_next, y);
+                        let ly = frame.luma_at(x, y_next);
+
+                        luma_sum += l0;
+                        edge_sum += fabsf(lx - l0) + fabsf(ly - l0);
+                        if l0 <= 3.0 || l0 >= 252.0 {
+                            total_clipped += 1;
+                        }
+                        count += 1;
+                        x += 2;
+                    }
+                    y += 2;
+                }
+
+                total_samples += count as u64;
+                let denom = (count.max(1)) as f32;
+                let summary = TileSummary {
+                    mean_luma: luma_sum / denom,
+                    edge_energy: edge_sum / denom,
+                };
+                total_edge_energy += summary.edge_energy;
+                curr_tiles.push(summary);
+            }
+        }
+
+        let mean_edge_energy = if total_tiles > 0 {
+            total_edge_energy / (total_tiles as f32)
+        } else {
+            0.0
+        };
+        let glare_dark_ratio = if total_samples > 0 {
+            (total_clipped as f32) / (total_samples as f32)
+        } else {
+            0.0
+        };
+
+        let same_geometry = self.prev_width == frame.width
+            && self.prev_height == frame.height
+            && self.prev_tiles_x == tiles_x
+            && self.prev_tiles_y == tiles_y
+            && self.prev_tiles.len() == total_tiles;
+
+        if !same_geometry {
+            self.prev_width = frame.width;
+            self.prev_height = frame.height;
+            self.prev_tiles_x = tiles_x;
+            self.prev_tiles_y = tiles_y;
+            self.prev_tiles = curr_tiles;
+            self.prev_mean_edge = mean_edge_energy;
+
+            let health = if glare_dark_ratio >= self.config.glare_dark_ratio_threshold
+                && mean_edge_energy < 1.5
+            {
+                FrameHealth::GlareOrDark {
+                    ratio: glare_dark_ratio,
+                }
+            } else {
+                FrameHealth::Clear
+            };
+
+            let dirty_regions = BoundingBox::new(0.0, 0.0, frame.width as f32, frame.height as f32)
+                .into_iter()
+                .collect();
+
+            return TileDiffReport {
+                changed_tile_ratio: 1.0,
+                motion_blur_score: 0.0,
+                occlusion_coverage: 0.0,
+                glare_dark_ratio,
+                mean_edge_energy,
+                health,
+                dirty_regions,
+            };
+        }
+
+        let mut dirty_mask = vec![false; total_tiles];
+        let mut dirty_count = 0usize;
+        let mut dirty_edge_sum = 0.0_f32;
+
+        for (dirty, (prev, curr)) in dirty_mask
+            .iter_mut()
+            .zip(self.prev_tiles.iter().zip(curr_tiles.iter()))
+        {
+            let luma_delta = fabsf(curr.mean_luma - prev.mean_luma);
+            let edge_delta = fabsf(curr.edge_energy - prev.edge_energy);
+            if luma_delta >= self.config.luma_diff_threshold
+                || edge_delta >= self.config.edge_diff_threshold
+            {
+                *dirty = true;
+                dirty_count += 1;
+                dirty_edge_sum += curr.edge_energy;
+            }
+        }
+
+        let changed_tile_ratio = if total_tiles > 0 {
+            (dirty_count as f32) / (total_tiles as f32)
+        } else {
+            0.0
+        };
+        let dirty_mean_edge = if dirty_count > 0 {
+            dirty_edge_sum / (dirty_count as f32)
+        } else {
+            mean_edge_energy
+        };
+
+        let (dirty_regions, largest_component_tiles, largest_component_box) =
+            merge_dirty_tiles(&dirty_mask, tiles_x, tiles_y, ts, frame.width, frame.height);
+
+        let occlusion_coverage = if total_tiles > 0 {
+            (largest_component_tiles as f32) / (total_tiles as f32)
+        } else {
+            0.0
+        };
+
+        // Estimate motion blur when a large portion of the frame changed AND edge sharpness dropped sharply.
+        let sharpness_drop = if self.prev_mean_edge > 4.0 {
+            ((self.prev_mean_edge - mean_edge_energy) / self.prev_mean_edge).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let low_dirty_sharpness = (1.0
+            - (dirty_mean_edge / self.config.motion_blur_sharpness_min.max(1.0)))
+        .clamp(0.0, 1.0);
+        let motion_blur_score = if changed_tile_ratio > 0.30 {
+            (0.6 * sharpness_drop + 0.4 * low_dirty_sharpness).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+
+        let health = if glare_dark_ratio >= self.config.glare_dark_ratio_threshold
+            && mean_edge_energy < 1.5
+        {
+            FrameHealth::GlareOrDark {
+                ratio: glare_dark_ratio,
+            }
+        } else if changed_tile_ratio > 0.35 && sharpness_drop > 0.50 && mean_edge_energy < self.config.motion_blur_sharpness_min {
+            FrameHealth::MotionBlur {
+                score: motion_blur_score.max(0.55),
+            }
+        } else if occlusion_coverage > self.config.occlusion_coverage_threshold {
+            if let Some(region) = largest_component_box {
+                FrameHealth::Occluded {
+                    coverage: occlusion_coverage,
+                    region,
+                }
+            } else {
+                FrameHealth::Clear
+            }
+        } else {
+            FrameHealth::Clear
+        };
+
+        self.prev_tiles = curr_tiles;
+        self.prev_mean_edge = mean_edge_energy;
+
+        TileDiffReport {
+            changed_tile_ratio,
+            motion_blur_score,
+            occlusion_coverage,
+            glare_dark_ratio,
+            mean_edge_energy,
+            health,
+            dirty_regions,
+        }
+    }
+}
+
+fn merge_dirty_tiles(
+    dirty_mask: &[bool],
+    tiles_x: usize,
+    tiles_y: usize,
+    tile_size: u32,
+    frame_width: u32,
+    frame_height: u32,
+) -> (Vec<BoundingBox>, usize, Option<BoundingBox>) {
+    let mut visited = vec![false; dirty_mask.len()];
+    let mut regions = Vec::new();
+    let mut queue = VecDeque::new();
+    let mut largest_tiles = 0usize;
+    let mut largest_box = None;
+
+    for start_y in 0..tiles_y {
+        for start_x in 0..tiles_x {
+            let start_idx = start_y * tiles_x + start_x;
+            if !dirty_mask[start_idx] || visited[start_idx] {
+                continue;
+            }
+
+            visited[start_idx] = true;
+            queue.push_back((start_x, start_y));
+
+            let mut min_x = start_x;
+            let mut max_x = start_x;
+            let mut min_y = start_y;
+            let mut max_y = start_y;
+            let mut comp_tiles = 0usize;
+
+            while let Some((cx, cy)) = queue.pop_front() {
+                comp_tiles += 1;
+                min_x = min_x.min(cx);
+                max_x = max_x.max(cx);
+                min_y = min_y.min(cy);
+                max_y = max_y.max(cy);
+
+                let x_lo = cx.saturating_sub(1);
+                let x_hi = (cx + 1).min(tiles_x - 1);
+                let y_lo = cy.saturating_sub(1);
+                let y_hi = (cy + 1).min(tiles_y - 1);
+
+                for ny in y_lo..=y_hi {
+                    for nx in x_lo..=x_hi {
+                        let nidx = ny * tiles_x + nx;
+                        if dirty_mask[nidx] && !visited[nidx] {
+                            visited[nidx] = true;
+                            queue.push_back((nx, ny));
+                        }
+                    }
+                }
+            }
+
+            let px_x = (min_x as u32 * tile_size) as f32;
+            let px_y = (min_y as u32 * tile_size) as f32;
+            let px_r = (((max_x as u32) + 1) * tile_size).min(frame_width) as f32;
+            let px_b = (((max_y as u32) + 1) * tile_size).min(frame_height) as f32;
+
+            if let Ok(bbox) = BoundingBox::new(px_x, px_y, px_r - px_x, px_b - px_y) {
+                if comp_tiles > largest_tiles {
+                    largest_tiles = comp_tiles;
+                    largest_box = Some(bbox);
+                }
+                regions.push(bbox);
+            }
+        }
+    }
+
+    (regions, largest_tiles, largest_box)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Proposal {
+    pub bounds: BoundingBox,
+    pub edge_density: f32,
+    pub contrast: f32,
+    pub mean_rgb: [f32; 3],
+    pub aspect_ratio: f32,
+    pub estimated_role: ElementRole,
+}
+
+#[derive(Debug, Clone)]
+pub struct ClassicalProposer {
+    pub gradient_threshold: f32,
+    pub min_box_size: f32,
+    pub max_proposals: usize,
+}
+
+impl Default for ClassicalProposer {
+    fn default() -> Self {
+        Self {
+            gradient_threshold: 24.0,
+            min_box_size: 10.0,
+            max_proposals: 256,
+        }
+    }
+}
+
+impl ClassicalProposer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn propose(
+        &self,
+        frame: RawFrameView<'_>,
+        rois: Option<&[BoundingBox]>,
+    ) -> Vec<Proposal> {
+        let mut proposals = Vec::new();
+
+        let search_regions: Vec<BoundingBox> = match rois {
+            Some(list) if !list.is_empty() => list
+                .iter()
+                .filter_map(|r| r.clamp_to_frame(frame.width, frame.height))
+                .collect(),
+            _ => BoundingBox::new(0.0, 0.0, frame.width as f32, frame.height as f32)
+                .into_iter()
+                .collect(),
+        };
+
+        for roi in search_regions {
+            self.propose_in_roi(frame, roi, &mut proposals);
+        }
+
+        // Rank by edge_density * contrast so sharp UI controls appear first.
+        proposals.sort_by(|a, b| {
+            let sa = a.edge_density * (0.25 + a.contrast);
+            let sb = b.edge_density * (0.25 + b.contrast);
+            sb.total_cmp(&sa)
+        });
+
+        // Non-maximum suppression (IoU > 0.65).
+        let mut kept: Vec<Proposal> = Vec::new();
+        for cand in proposals {
+            if kept.len() >= self.max_proposals {
+                break;
+            }
+            if !kept.iter().any(|k| k.bounds.iou(&cand.bounds) > 0.65) {
+                kept.push(cand);
+            }
+        }
+        kept
+    }
+
+    fn propose_in_roi(
+        &self,
+        frame: RawFrameView<'_>,
+        roi: BoundingBox,
+        out: &mut Vec<Proposal>,
+    ) {
+        let rx0 = (roi.x as u32).min(frame.width.saturating_sub(1));
+        let ry0 = (roi.y as u32).min(frame.height.saturating_sub(1));
+        let rx1 = (roi.right() as u32).min(frame.width);
+        let ry1 = (roi.bottom() as u32).min(frame.height);
+        let rw = rx1.saturating_sub(rx0);
+        let rh = ry1.saturating_sub(ry0);
+        if rw < 6 || rh < 6 {
+            return;
+        }
+
+        // Downsample large ROIs by 2x so Sobel + integral image stays < 2 ms even on 1080p.
+        let step: u32 = if rw > 480 || rh > 480 { 2 } else { 1 };
+        let gw = (rw / step) as usize;
+        let gh = (rh / step) as usize;
+        if gw < 4 || gh < 4 {
+            return;
+        }
+
+        let mut luma = vec![0.0_f32; gw * gh];
+        let mut r_ch = vec![0.0_f32; gw * gh];
+        let mut g_ch = vec![0.0_f32; gw * gh];
+        let mut b_ch = vec![0.0_f32; gw * gh];
+        for gy in 0..gh {
+            let py = ry0 + (gy as u32) * step;
+            for gx in 0..gw {
+                let px = rx0 + (gx as u32) * step;
+                let [r, g, b, _] = frame.rgba_at(px, py);
+                let rf = r as f32;
+                let gf = g as f32;
+                let bf = b as f32;
+                let idx = gy * gw + gx;
+                r_ch[idx] = rf;
+                g_ch[idx] = gf;
+                b_ch[idx] = bf;
+                luma[idx] = 0.299 * rf + 0.587 * gf + 0.114 * bf;
+            }
+        }
+
+        // Build integral image of luma for O(1) interior/border contrast queries.
+        let iw = gw + 1;
+        let mut integral = vec![0.0_f32; iw * (gh + 1)];
+        for gy in 0..gh {
+            let mut row_acc = 0.0_f32;
+            for gx in 0..gw {
+                row_acc += luma[gy * gw + gx];
+                integral[(gy + 1) * iw + (gx + 1)] = integral[gy * iw + (gx + 1)] + row_acc;
+            }
+        }
+
+        // Compute max-channel (luma, R, G, B) Sobel gradient magnitude so dark-mode colored icons
+        // (e.g. dark red on dark grey with matched luma) still produce strong edges.
+        let sobel_at = |ch: &[f32], gx: usize, gy: usize| -> f32 {
+            let tl = ch[(gy - 1) * gw + (gx - 1)];
+            let tc = ch[(gy - 1) * gw + gx];
+            let tr = ch[(gy - 1) * gw + (gx + 1)];
+            let ml = ch[gy * gw + (gx - 1)];
+            let mr = ch[gy * gw + (gx + 1)];
+            let bl = ch[(gy + 1) * gw + (gx - 1)];
+            let bc = ch[(gy + 1) * gw + gx];
+            let br = ch[(gy + 1) * gw + (gx + 1)];
+            let gx_val = -tl + tr - 2.0 * ml + 2.0 * mr - bl + br;
+            let gy_val = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
+            sqrtf(gx_val * gx_val + gy_val * gy_val) * 0.25
+        };
+
+        let mut edge_mask = vec![false; gw * gh];
+        for gy in 1..(gh - 1) {
+            for gx in 1..(gw - 1) {
+                let mag = sobel_at(&luma, gx, gy)
+                    .max(sobel_at(&r_ch, gx, gy))
+                    .max(sobel_at(&g_ch, gx, gy))
+                    .max(sobel_at(&b_ch, gx, gy));
+                if mag >= self.gradient_threshold {
+                    edge_mask[gy * gw + gx] = true;
+                }
+            }
+        }
+
+        // 1-pixel morphological dilation connects slightly broken UI borders/glyphs.
+        let mut dilated = vec![false; gw * gh];
+        for gy in 1..(gh - 1) {
+            for gx in 1..(gw - 1) {
+                if edge_mask[gy * gw + gx] {
+                    for dy in 0..=2 {
+                        for dx in 0..=2 {
+                            dilated[(gy + dy - 1) * gw + (gx + dx - 1)] = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Connected components on the dilated edge mask produce candidate bounding boxes.
+        let mut visited = vec![false; gw * gh];
+        let mut queue = VecDeque::new();
+        let frame_area = (frame.width as f32) * (frame.height as f32);
+
+        for sy in 0..gh {
+            for sx in 0..gw {
+                let sidx = sy * gw + sx;
+                if !dilated[sidx] || visited[sidx] {
+                    continue;
+                }
+                visited[sidx] = true;
+                queue.push_back((sx, sy));
+
+                let mut min_x = sx;
+                let mut max_x = sx;
+                let mut min_y = sy;
+                let mut max_y = sy;
+                let mut edge_pixels = 0u32;
+
+                while let Some((cx, cy)) = queue.pop_front() {
+                    if edge_mask[cy * gw + cx] {
+                        edge_pixels += 1;
+                    }
+                    min_x = min_x.min(cx);
+                    max_x = max_x.max(cx);
+                    min_y = min_y.min(cy);
+                    max_y = max_y.max(cy);
+
+                    let x_lo = cx.saturating_sub(1);
+                    let x_hi = (cx + 1).min(gw - 1);
+                    let y_lo = cy.saturating_sub(1);
+                    let y_hi = (cy + 1).min(gh - 1);
+                    for ny in y_lo..=y_hi {
+                        for nx in x_lo..=x_hi {
+                            let nidx = ny * gw + nx;
+                            if dilated[nidx] && !visited[nidx] {
+                                visited[nidx] = true;
+                                queue.push_back((nx, ny));
+                            }
+                        }
+                    }
+                }
+
+                // Shrink 1 dilation pixel back toward the true Sobel boundary.
+                let bx0 = (min_x + 1).min(max_x);
+                let by0 = (min_y + 1).min(max_y);
+                let bx1 = max_x.saturating_sub(1).max(bx0);
+                let by1 = max_y.saturating_sub(1).max(by0);
+
+                let px_x = (rx0 + (bx0 as u32) * step) as f32;
+                let px_y = (ry0 + (by0 as u32) * step) as f32;
+                let px_w = (((bx1 - bx0 + 1) as u32) * step) as f32;
+                let px_h = (((by1 - by0 + 1) as u32) * step) as f32;
+
+                if px_w < self.min_box_size || px_h < self.min_box_size {
+                    continue;
+                }
+                if px_w * px_h > frame_area * 0.85 {
+                    continue;
+                }
+
+                let Ok(bounds) = BoundingBox::new(px_x, px_y, px_w, px_h) else {
+                    continue;
+                };
+
+                let gw_box = (bx1 - bx0 + 1) as f32;
+                let gh_box = (by1 - by0 + 1) as f32;
+                let perimeter = 2.0 * (gw_box + gh_box);
+                let edge_density = ((edge_pixels as f32) / perimeter.max(1.0)).clamp(0.0, 1.0);
+
+                // Integral-image contrast between box interior and surrounding ring.
+                let inner_mean = rect_mean(&integral, iw, bx0, by0, bx1 + 1, by1 + 1);
+                let pad = 2usize;
+                let ox0 = bx0.saturating_sub(pad);
+                let oy0 = by0.saturating_sub(pad);
+                let ox1 = (bx1 + 1 + pad).min(gw);
+                let oy1 = (by1 + 1 + pad).min(gh);
+                let outer_mean = rect_mean(&integral, iw, ox0, oy0, ox1, oy1);
+                let contrast = (fabsf(inner_mean - outer_mean) / 128.0).clamp(0.0, 1.0);
+
+                let mean_rgb = sample_mean_rgb(frame, bounds);
+                let aspect_ratio = px_w / px_h;
+                let estimated_role = classify_box_role(px_w, px_h, aspect_ratio, edge_density);
+
+                out.push(Proposal {
+                    bounds,
+                    edge_density,
+                    contrast,
+                    mean_rgb,
+                    aspect_ratio,
+                    estimated_role,
+                });
+            }
+        }
+    }
+}
+
+#[inline]
+fn rect_mean(integral: &[f32], iw: usize, x0: usize, y0: usize, x1: usize, y1: usize) -> f32 {
+    if x1 <= x0 || y1 <= y0 {
+        return 0.0;
+    }
+    let sum = integral[y1 * iw + x1]
+        - integral[y0 * iw + x1]
+        - integral[y1 * iw + x0]
+        + integral[y0 * iw + x0];
+    sum / (((x1 - x0) * (y1 - y0)) as f32)
+}
+
+fn sample_mean_rgb(frame: RawFrameView<'_>, bounds: BoundingBox) -> [f32; 3] {
+    let x0 = (bounds.x as u32).min(frame.width - 1);
+    let y0 = (bounds.y as u32).min(frame.height - 1);
+    let x1 = (bounds.right() as u32).min(frame.width);
+    let y1 = (bounds.bottom() as u32).min(frame.height);
+    let step_x = ((x1 - x0) / 8).max(1);
+    let step_y = ((y1 - y0) / 8).max(1);
+
+    let mut r_sum = 0.0_f32;
+    let mut g_sum = 0.0_f32;
+    let mut b_sum = 0.0_f32;
+    let mut count = 0u32;
+
+    let mut y = y0;
+    while y < y1 {
+        let mut x = x0;
+        while x < x1 {
+            let [r, g, b, _] = frame.rgba_at(x, y);
+            r_sum += r as f32;
+            g_sum += g as f32;
+            b_sum += b as f32;
+            count += 1;
+            x += step_x;
+        }
+        y += step_y;
+    }
+
+    let denom = (count.max(1) as f32) * 255.0;
+    [r_sum / denom, g_sum / denom, b_sum / denom]
+}
+
+fn classify_box_role(width: f32, height: f32, aspect_ratio: f32, edge_density: f32) -> ElementRole {
+    if width >= 260.0 && height >= 160.0 {
+        ElementRole::Container
+    } else if (0.65..=1.5).contains(&aspect_ratio) && width <= 110.0 && height <= 110.0 {
+        ElementRole::Icon
+    } else if aspect_ratio > 3.2 && height <= 56.0 && edge_density < 0.75 {
+        ElementRole::TextBox
+    } else if (1.4..=6.0).contains(&aspect_ratio) && height <= 72.0 {
+        ElementRole::Button
+    } else {
+        ElementRole::Unknown
+    }
+}
+
+pub fn fuzzy_match_score(query: &str, label: &str) -> f32 {
+    let q_norm = normalize_tokens(query);
+    let l_norm = normalize_tokens(label);
+    if q_norm.is_empty() || l_norm.is_empty() {
+        return 0.0;
+    }
+    if q_norm == l_norm {
+        return 1.0;
+    }
+
+    // Space-stripped exact match (e.g. "16384 mb" == "16384mb").
+    let q_compact: String = q_norm.chars().filter(|&c| c != ' ').collect();
+    let l_compact: String = l_norm.chars().filter(|&c| c != ' ').collect();
+    if !q_compact.is_empty() && q_compact == l_compact {
+        return 0.97;
+    }
+
+    let q_tokens: Vec<&str> = q_norm.split(' ').filter(|s| !s.is_empty()).collect();
+    let l_tokens: Vec<&str> = l_norm.split(' ').filter(|s| !s.is_empty()).collect();
+
+    // Exact token subset match (e.g. "chrome" in "google chrome" or "save" in "save draft").
+    let mut matched_tokens = 0usize;
+    let mut best_token_sum = 0.0_f32;
+    for qt in &q_tokens {
+        let mut best = 0.0_f32;
+        for lt in &l_tokens {
+            if qt == lt {
+                best = 1.0;
+                break;
+            }
+            let forward_sub = qt.len() >= 2
+                && lt.contains(qt)
+                && (qt.len() >= 3 || qt.len() * 3 >= lt.len());
+            let reverse_sub = lt.len() >= 4
+                && lt.len() * 3 >= qt.len()
+                && qt.contains(lt);
+            if forward_sub || reverse_sub {
+                let ratio = (qt.len().min(lt.len()) as f32) / (qt.len().max(lt.len()) as f32);
+                best = best.max(0.75 + 0.2 * ratio);
+            } else {
+                best = best.max(levenshtein_similarity(qt, lt));
+            }
+        }
+        if best >= 0.99 {
+            matched_tokens += 1;
+        }
+        best_token_sum += best;
+    }
+
+    let token_avg = best_token_sum / (q_tokens.len() as f32);
+    if matched_tokens == q_tokens.len() {
+        let len_ratio = (q_norm.len() as f32) / (l_norm.len().max(q_norm.len()) as f32);
+        return (0.85 + 0.14 * len_ratio).clamp(0.0, 0.99);
+    }
+
+    let full_forward_sub = q_norm.len() >= 2 && l_norm.contains(&q_norm);
+    let full_reverse_sub = l_norm.len() >= 4
+        && l_norm.len() * 3 >= q_norm.len()
+        && q_norm.contains(&l_norm);
+    if full_forward_sub || full_reverse_sub {
+        let ratio = (q_norm.len().min(l_norm.len()) as f32)
+            / (q_norm.len().max(l_norm.len()) as f32);
+        return (0.78 + 0.18 * ratio).max(token_avg * 0.92).clamp(0.0, 0.98);
+    }
+
+    let full_lev = levenshtein_similarity(&q_norm, &l_norm);
+    full_lev.max(token_avg * 0.9).clamp(0.0, 0.95)
+}
+
+fn normalize_tokens(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut last_space = true;
+    for ch in input.chars() {
+        if ch.is_alphanumeric() {
+            for lc in ch.to_lowercase() {
+                out.push(lc);
+            }
+            last_space = false;
+        } else if !last_space {
+            out.push(' ');
+            last_space = true;
+        }
+    }
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
+fn levenshtein_similarity(a: &str, b: &str) -> f32 {
+    let a_chars: Vec<char> = a.chars().collect();
+    let b_chars: Vec<char> = b.chars().collect();
+    let m = a_chars.len();
+    let n = b_chars.len();
+    if m == 0 && n == 0 {
+        return 1.0;
+    }
+    if m == 0 || n == 0 {
+        return 0.0;
+    }
+
+    let mut prev: Vec<usize> = (0..=n).collect();
+    let mut curr = vec![0usize; n + 1];
+
+    for i in 1..=m {
+        curr[0] = i;
+        for j in 1..=n {
+            let cost = usize::from(a_chars[i - 1] != b_chars[j - 1]);
+            curr[j] = (prev[j] + 1).min(curr[j - 1] + 1).min(prev[j - 1] + cost);
+        }
+        core::mem::swap(&mut prev, &mut curr);
+    }
+
+    let dist = prev[n] as f32;
+    let max_len = (m.max(n)) as f32;
+    (1.0 - dist / max_len).clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contracts::RawFrame;
+
+    fn draw_rect(frame: &mut RawFrame, x0: u32, y0: u32, w: u32, h: u32, color: [u8; 4]) {
+        for y in y0..(y0 + h).min(frame.height) {
+            for x in x0..(x0 + w).min(frame.width) {
+                let idx = ((y as usize) * (frame.width as usize) + (x as usize)) * 4;
+                frame.rgba[idx..idx + 4].copy_from_slice(&color);
+            }
+        }
+    }
+
+    #[test]
+    fn tile_diff_gate_static_popup_and_arm_occlusion() {
+        let mut gate = TileDiffGate::default();
+        let mut base = RawFrame::solid(320, 240, [240, 240, 240, 255], 100);
+        draw_rect(&mut base, 20, 20, 48, 48, [40, 120, 220, 255]);
+
+        // Cold frame seeds baseline.
+        let r0 = gate.evaluate(base.as_view());
+        assert_eq!(r0.health, FrameHealth::Clear);
+        assert_eq!(r0.dirty_regions.len(), 1);
+
+        // Identical static frame -> 0 dirty regions.
+        let r1 = gate.evaluate(base.as_view());
+        assert_eq!(r1.health, FrameHealth::Clear);
+        assert!(r1.dirty_regions.is_empty());
+        assert_eq!(r1.changed_tile_ratio, 0.0);
+
+        // Localized popup (64x48 = 4% area) -> 1 tight dirty region, Clear health.
+        let mut with_popup = base.clone();
+        draw_rect(&mut with_popup, 180, 100, 64, 48, [30, 160, 80, 255]);
+        let r2 = gate.evaluate(with_popup.as_view());
+        assert_eq!(r2.health, FrameHealth::Clear);
+        assert_eq!(r2.dirty_regions.len(), 1);
+        assert!(r2.dirty_regions[0].contains(200.0, 120.0));
+
+        // Large robotic arm sweeping across >35% of frame -> FrameHealth::Occluded.
+        let mut occluded = with_popup.clone();
+        draw_rect(&mut occluded, 0, 0, 160, 200, [50, 50, 55, 255]);
+        let r3 = gate.evaluate(occluded.as_view());
+        assert!(matches!(r3.health, FrameHealth::Occluded { coverage, .. } if coverage > 0.25));
+    }
+
+    #[test]
+    fn classical_proposer_finds_synthetic_ui_buttons_and_icons() {
+        let mut frame = RawFrame::solid(320, 240, [245, 245, 245, 255], 100);
+        // Square icon
+        draw_rect(&mut frame, 30, 30, 48, 48, [220, 60, 50, 255]);
+        // Wide button
+        draw_rect(&mut frame, 140, 120, 110, 36, [30, 110, 230, 255]);
+
+        let proposer = ClassicalProposer::default();
+        let proposals = proposer.propose(frame.as_view(), None);
+
+        assert!(
+            proposals.iter().any(|p| p.bounds.contains(54.0, 54.0) && p.estimated_role == ElementRole::Icon),
+            "expected icon proposal, got: {proposals:?}"
+        );
+        assert!(
+            proposals.iter().any(|p| p.bounds.contains(195.0, 138.0) && p.estimated_role == ElementRole::Button),
+            "expected button proposal, got: {proposals:?}"
+        );
+    }
+
+    #[test]
+    fn fuzzy_match_scores_exact_substring_and_typos() {
+        assert_eq!(fuzzy_match_score("Save", "  save  "), 1.0);
+        assert!((fuzzy_match_score("16384 MB", "16384MB") - 0.97).abs() < 1e-5);
+        let sub = fuzzy_match_score("chrome", "Google Chrome");
+        assert!(sub > 0.85, "expected > 0.85, got {sub}");
+        let typo = fuzzy_match_score("Chrom", "Chrome");
+        assert!(typo > 0.75, "expected > 0.75, got {typo}");
+        assert!(fuzzy_match_score("Settings", "Calculator") < 0.35);
+        // Single-character OCR noise tokens must not reverse-match multi-letter queries!
+        assert!(fuzzy_match_score("Save", "s") < 0.35);
+        assert!(fuzzy_match_score("Comments", "o") < 0.35);
+        assert!(fuzzy_match_score("Discord", "d") < 0.35);
+    }
+}

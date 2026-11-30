@@ -1,0 +1,960 @@
+use sight_core::{
+    apply_spatial_icon_priors, classify_icon_crop, detect_checkbox, fuzzy_match_score, BoundingBox,
+    ClassicalProposer, ElementRole, ElementState, Proposal, QueryRequest, RawFrameView, TierLevel,
+    UiElement,
+};
+
+use crate::detector::RawDetection;
+use crate::ocr::{
+    compact_alnum, deduplicate_text_spans, sort_reading_order, GlyphOcr, OnnxOcrEngine, TextSpan,
+};
+
+const MAX_OUTPUT_ELEMENTS: usize = 512;
+
+#[derive(Debug, Clone, Copy)]
+struct HsvSignature {
+    dominant_hue: u8, // 0=red, 1=yellow, 2=green, 3=cyan, 4=blue, 5=magenta
+    saturated_buckets: u8,
+    mean_saturation: f32,
+    mean_value: f32,
+}
+
+impl HsvSignature {
+    fn is_multicolor_icon(&self) -> bool {
+        self.saturated_buckets >= 3 && self.mean_saturation >= 0.35
+    }
+
+    fn is_red_badge(&self) -> bool {
+        self.dominant_hue == 0 && self.saturated_buckets <= 2 && self.mean_saturation >= 0.45
+    }
+
+    fn is_green_accent(&self) -> bool {
+        self.dominant_hue == 2 && self.saturated_buckets <= 2 && self.mean_saturation >= 0.35
+    }
+}
+
+pub(crate) fn analyze_structural_and_fuse(
+    frame: RawFrameView<'_>,
+    rois: &[BoundingBox],
+    onnx_detections: Vec<RawDetection>,
+    onnx_ocr: Option<&OnnxOcrEngine>,
+    query: Option<&QueryRequest>,
+) -> Vec<UiElement> {
+    let search_rois: Vec<BoundingBox> = if rois.is_empty() {
+        BoundingBox::new(0.0, 0.0, frame.width as f32, frame.height as f32)
+            .into_iter()
+            .collect()
+    } else {
+        rois.iter()
+            .filter_map(|r| r.clamp_to_frame(frame.width, frame.height))
+            .collect()
+    };
+
+    let has_onnx_dets = !onnx_detections.is_empty();
+    let mut controls: Vec<(BoundingBox, ElementRole, f32, HsvSignature)> = Vec::new();
+
+    for det in onnx_detections {
+        let hsv = analyze_hsv(frame, det.bounds);
+        let role = if det.single_class_model {
+            refine_single_class_role(det.bounds, det.role, &hsv)
+        } else {
+            det.role
+        };
+        controls.push((det.bounds, role, det.confidence, hsv));
+    }
+
+    // Only run heuristic Sobel ClassicalProposer when ONNX UI detector returned no detections
+    // (offline/no-model mode), avoiding Sobel edge clutter on real desktop/browser screenshots.
+    if !has_onnx_dets {
+        let proposer = ClassicalProposer::default();
+        let classical: Vec<Proposal> = proposer.propose(frame, Some(&search_rois));
+        for prop in classical {
+            if controls
+                .iter()
+                .any(|(b, _, _, _)| b.iou(&prop.bounds) > 0.60)
+            {
+                continue;
+            }
+            let hsv = analyze_hsv(frame, prop.bounds);
+            let refined_role = refine_role_with_hsv(&prop, &hsv);
+            let base_conf =
+                (0.45 + 0.30 * prop.edge_density + 0.20 * prop.contrast).clamp(0.30, 0.85);
+            controls.push((prop.bounds, refined_role, base_conf, hsv));
+        }
+    }
+
+    // Collect and deduplicate text spans across all search ROIs (including 2D tile overlap twins).
+    // When ONNX OCR is loaded, NEVER fall back to 5x7 GlyphOcr (prevents noisy glyph hallucinations on icons/images).
+    let mut roi_spans: Vec<TextSpan> = Vec::new();
+    for &roi in &search_rois {
+        let spans = match onnx_ocr {
+            Some(engine) => engine.detect_and_recognize(frame, roi).unwrap_or_default(),
+            None => GlyphOcr::recognize_region(frame, roi),
+        };
+        roi_spans.extend(spans);
+    }
+    let roi_spans = deduplicate_text_spans(roi_spans, frame.width, frame.height);
+
+    // Assign each text span (in top-to-bottom reading order) to:
+    // 1) The SMALLEST enclosing genuine control (skipping tight text-only boxes that merely wrap an
+    //    under-icon caption so "CHROME" fuses onto the Icon above rather than becoming a TextBox!), OR
+    // 2) The closest Icon directly above the span — including 2-line stacked centered captions
+    //    (gap <= 14 px below line 1, e.g. "Visual Studio" + "Code" -> "Visual Studio Code"), OR
+    // 3) A small favicon/sidebar Icon immediately to the left on the same row.
+    let mut control_spans: Vec<Vec<(BoundingBox, String, f32)>> = vec![Vec::new(); controls.len()];
+    let mut suppressed_controls = vec![false; controls.len()];
+    let mut attached_span_indices = vec![false; roi_spans.len()];
+
+    for (s_idx, span) in roi_spans.iter().enumerate() {
+        let has_icon_above = controls
+            .iter()
+            .enumerate()
+            .any(|(c_idx, (c_bounds, c_role, _, _))| {
+                *c_role == ElementRole::Icon
+                    && (caption_below_icon_distance(&span.bounds, &span.text, c_bounds).is_some()
+                        || stacked_caption_line_distance(
+                            &span.bounds,
+                            &span.text,
+                            c_bounds,
+                            &control_spans[c_idx],
+                        )
+                        .is_some())
+            });
+
+        // 1. Smallest enclosing non-Container control (unless it's just a tight glyph wrapper for an icon caption).
+        let mut best_enclosing: Option<(usize, f32)> = None;
+        for (c_idx, (c_bounds, c_role, _, _)) in controls.iter().enumerate() {
+            if suppressed_controls[c_idx] || *c_role == ElementRole::Container {
+                continue;
+            }
+            if has_icon_above
+                && *c_role != ElementRole::Icon
+                && (c_bounds.area() <= span.bounds.area() * 2.2
+                    || c_bounds.iou(&span.bounds) >= 0.40)
+            {
+                continue;
+            }
+            // Small Icon boxes (<= 64x64) must never steal wide/long overlapping prose spans.
+            if *c_role == ElementRole::Icon
+                && c_bounds.width <= 64.0
+                && c_bounds.height <= 64.0
+                && (span.bounds.width > c_bounds.width * 1.4 || span.text.len() > 24)
+            {
+                continue;
+            }
+            if span_inside_control(&span.bounds, c_bounds) {
+                let area = c_bounds.area();
+                if best_enclosing.map(|(_, ba)| area < ba).unwrap_or(true) {
+                    best_enclosing = Some((c_idx, area));
+                }
+            }
+        }
+        if let Some((c_idx, _)) = best_enclosing {
+            control_spans[c_idx].push((span.bounds, span.text.clone(), span.confidence));
+            attached_span_indices[s_idx] = true;
+            continue;
+        }
+
+        // 2. Caption directly beneath an Icon (single-line or 2-line stacked continuation).
+        let mut best_icon_above: Option<(usize, f32)> = None;
+        for (c_idx, (c_bounds, c_role, _, _)) in controls.iter().enumerate() {
+            if suppressed_controls[c_idx] || *c_role != ElementRole::Icon {
+                continue;
+            }
+            let direct = caption_below_icon_distance(&span.bounds, &span.text, c_bounds);
+            let stacked = stacked_caption_line_distance(
+                &span.bounds,
+                &span.text,
+                c_bounds,
+                &control_spans[c_idx],
+            );
+            let dist_opt = match (direct, stacked) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            };
+            if let Some(dist) = dist_opt {
+                if best_icon_above.map(|(_, bd)| dist < bd).unwrap_or(true) {
+                    best_icon_above = Some((c_idx, dist));
+                }
+            }
+        }
+        if let Some((icon_idx, _)) = best_icon_above {
+            control_spans[icon_idx].push((span.bounds, span.text.clone(), span.confidence));
+            attached_span_indices[s_idx] = true;
+            // Suppress any standalone non-Icon proposal that merely wraps this fused caption!
+            for (other_idx, (o_bounds, o_role, _, _)) in controls.iter().enumerate() {
+                if other_idx != icon_idx
+                    && *o_role != ElementRole::Icon
+                    && *o_role != ElementRole::Container
+                    && o_bounds.area() <= span.bounds.area() * 2.5
+                    && (o_bounds.iou(&span.bounds) >= 0.40
+                        || containment_ratio(&span.bounds, o_bounds) >= 0.70
+                        || containment_ratio(o_bounds, &span.bounds) >= 0.70)
+                {
+                    suppressed_controls[other_idx] = true;
+                }
+            }
+            continue;
+        }
+
+        // 3. Label immediately to the right of a small favicon/sidebar Icon on the same row.
+        let mut best_icon_left: Option<(usize, f32)> = None;
+        for (c_idx, (c_bounds, c_role, _, _)) in controls.iter().enumerate() {
+            if suppressed_controls[c_idx]
+                || *c_role != ElementRole::Icon
+                || c_bounds.width > 36.0
+                || c_bounds.height > 36.0
+            {
+                continue;
+            }
+            if let Some(gap) = label_right_of_icon_gap(&span.bounds, c_bounds) {
+                if best_icon_left.map(|(_, bg)| gap < bg).unwrap_or(true) {
+                    best_icon_left = Some((c_idx, gap));
+                }
+            }
+        }
+        if let Some((c_idx, _)) = best_icon_left {
+            if control_spans[c_idx].is_empty() {
+                control_spans[c_idx].push((span.bounds, span.text.clone(), span.confidence));
+                attached_span_indices[s_idx] = true;
+            }
+        }
+    }
+
+    let mut elements: Vec<UiElement> = Vec::with_capacity(controls.len() + roi_spans.len());
+
+    for (idx, (((bounds, mut role, base_conf, hsv), mut attached), is_suppressed)) in controls
+        .into_iter()
+        .zip(control_spans)
+        .zip(suppressed_controls)
+        .enumerate()
+    {
+        if is_suppressed {
+            continue;
+        }
+        let mut label: Option<String> = None;
+        let mut label_conf = 0.0_f32;
+
+        if !attached.is_empty() {
+            // Drop punctuation-only noise spans (e.g. "." from an icon center dot) whenever real
+            // alphanumeric text is present, and drop 1-char interior icon noise when a multi-char
+            // caption exists outside/below the Icon.
+            let has_alnum = attached
+                .iter()
+                .any(|(_, t, _)| t.chars().any(char::is_alphanumeric));
+            if has_alnum {
+                attached.retain(|(_, t, _)| t.chars().any(char::is_alphanumeric));
+            }
+            if role == ElementRole::Icon {
+                let has_external_caption = attached.iter().any(|(b, t, _)| {
+                    !span_inside_control(b, &bounds) && compact_alnum(t).len() >= 2
+                });
+                if has_external_caption {
+                    attached.retain(|(b, t, _)| {
+                        !span_inside_control(b, &bounds) || compact_alnum(t).len() >= 2
+                    });
+                }
+            }
+
+            sort_reading_order(&mut attached, |a| a.0);
+
+            // If a wide control contains multiple horizontally separated text spans on the same row
+            // (gap >= span_h * 1.2, e.g. navbar "Donate  Create account  Log in"), emit each span
+            // as an individual clickable Button instead of concatenating them into one blob.
+            if attached.len() >= 2 && bounds.width > bounds.height * 2.0 {
+                let has_wide_horiz_split = attached.windows(2).any(|w| {
+                    let a = w[0].0;
+                    let b = w[1].0;
+                    let same_row = (a.center().1 - b.center().1).abs() <= a.height.min(b.height) * 0.6;
+                    let h_gap = b.x - a.right();
+                    same_row && h_gap >= a.height.min(b.height) * 1.2
+                });
+                if has_wide_horiz_split {
+                    for (sub_i, (s_bounds, s_text, s_conf)) in attached.into_iter().enumerate() {
+                        let s_hsv = analyze_hsv(frame, s_bounds);
+                        let conf = score_element(
+                            ElementRole::Button,
+                            Some(&s_text),
+                            s_conf,
+                            base_conf,
+                            &s_hsv,
+                            query,
+                        );
+                        let safe_point = s_bounds
+                            .safe_interior_point(1.5)
+                            .or_else(|| s_bounds.safe_interior_point(0.0));
+                        let elem = UiElement {
+                            id: format!("t1:{idx}:{sub_i}"),
+                            role: ElementRole::Button,
+                            label: Some(s_text),
+                            bounds: s_bounds,
+                            safe_point,
+                            calibrated: None,
+                            confidence: conf,
+                            provenance: TierLevel::T1Onnx,
+                            state: Some(estimate_button_state(frame, s_bounds, &s_hsv)),
+                        };
+                        if elem.validate().is_ok() {
+                            elements.push(elem);
+                        }
+                    }
+                    continue;
+                }
+            }
+
+            let joined = attached
+                .iter()
+                .map(|(_, t, _)| t.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let avg_conf =
+                attached.iter().map(|(_, _, c)| *c).sum::<f32>() / (attached.len() as f32);
+            if !joined.is_empty() {
+                label = Some(joined);
+                label_conf = avg_conf;
+            }
+        } else if onnx_ocr.is_none() {
+            // In offline 5x7 fallback mode, also probe interior button crop directly (with 4px border inset).
+            let inner_spans = GlyphOcr::recognize_region(frame, bounds);
+            if let Some(best_inner) = inner_spans
+                .into_iter()
+                .max_by(|a, b| a.confidence.total_cmp(&b.confidence))
+            {
+                if !best_inner.text.is_empty() {
+                    label = Some(best_inner.text);
+                    label_conf = best_inner.confidence;
+                }
+            }
+        }
+
+        let mut elem_state: Option<ElementState> = None;
+
+        // Detect small square checkboxes (10..=32px) before generic icon classification.
+        if label.is_none()
+            && matches!(role, ElementRole::Icon | ElementRole::Button)
+            && bounds.width <= 32.0
+            && bounds.height <= 32.0
+        {
+            if let Some(is_checked) = detect_checkbox(frame, bounds) {
+                role = ElementRole::Checkbox;
+                elem_state = Some(ElementState {
+                    enabled: true,
+                    checked: Some(is_checked),
+                });
+            }
+        }
+
+        // Layer 1 pure-Rust polarity-invariant common icon recognition for unlabeled icons/small buttons.
+        let max_icon_dim = ((frame.width.max(frame.height) as f32) * 0.12).clamp(120.0, 320.0);
+        if label.is_none()
+            && matches!(role, ElementRole::Icon | ElementRole::Button)
+            && bounds.width.max(bounds.height) <= max_icon_dim
+            && bounds.width.min(bounds.height) >= 10.0
+        {
+            if let Some(icon_match) =
+                classify_icon_crop(frame, bounds).filter(|m| m.confidence >= 0.76)
+            {
+                label = Some(icon_match.label.to_string());
+                label_conf = icon_match.confidence;
+            }
+        }
+
+        // Refine Button vs TextBox vs Icon roles:
+        // - Filled colored rectangles (sat >= 0.22) or centered-text bordered buttons are Button, not TextBox.
+        // - Plain horizontal text links (aspect >= 2.2) with a text label are Button, not Icon.
+        if role == ElementRole::TextBox
+            && (hsv.mean_saturation >= 0.22
+                || (label.is_some()
+                    && attached.len() == 1
+                    && (attached[0].0.center().0 - bounds.center().0).abs() <= bounds.width * 0.18))
+        {
+            role = ElementRole::Button;
+        }
+        if role == ElementRole::Icon && label.is_some() && bounds.width >= bounds.height * 2.2 {
+            role = ElementRole::Button;
+        }
+
+        if elem_state.is_none()
+            && matches!(
+                role,
+                ElementRole::Button | ElementRole::Toggle | ElementRole::Dropdown | ElementRole::TextBox
+            )
+        {
+            elem_state = Some(estimate_button_state(frame, bounds, &hsv));
+        }
+
+        let safe_point = bounds
+            .safe_interior_point(2.0)
+            .or_else(|| bounds.safe_interior_point(0.5));
+        let conf = score_element(
+            role,
+            label.as_deref(),
+            label_conf,
+            base_conf,
+            &hsv,
+            query,
+        );
+
+        let elem = UiElement {
+            id: format!("t1:{idx}"),
+            role,
+            label,
+            bounds,
+            safe_point,
+            calibrated: None,
+            confidence: conf,
+            provenance: TierLevel::T1Onnx,
+            state: elem_state,
+        };
+        if elem.validate().is_ok() {
+            elements.push(elem);
+        }
+    }
+
+    // Emit remaining unattached text spans as TextLabel elements.
+    let mut next_id = elements.len();
+    for (s_idx, span) in roi_spans.into_iter().enumerate() {
+        if attached_span_indices[s_idx] || span.text.is_empty() {
+            continue;
+        }
+        let hsv = analyze_hsv(frame, span.bounds);
+        let conf = score_element(
+            ElementRole::TextLabel,
+            Some(&span.text),
+            span.confidence,
+            span.confidence,
+            &hsv,
+            query,
+        );
+        let safe_point = span
+            .bounds
+            .safe_interior_point(1.0)
+            .or_else(|| span.bounds.safe_interior_point(0.0));
+        let elem = UiElement {
+            id: format!("t1:{next_id}"),
+            role: ElementRole::TextLabel,
+            label: Some(span.text),
+            bounds: span.bounds,
+            safe_point,
+            calibrated: None,
+            confidence: conf,
+            provenance: TierLevel::T1Onnx,
+            state: None,
+        };
+        if elem.validate().is_ok() {
+            elements.push(elem);
+            next_id += 1;
+        }
+    }
+
+    // Label-to-Input association: when an empty/unlabeled TextBox sits directly beneath (2..=40 px,
+    // left-aligned within 28 px) a TextLabel, copy that label onto the TextBox so querying the field
+    // label targets the actual <input> box!
+    let text_labels: Vec<(BoundingBox, String, f32)> = elements
+        .iter()
+        .filter(|e| e.role == ElementRole::TextLabel)
+        .filter_map(|e| {
+            e.label
+                .as_ref()
+                .filter(|l| !l.trim().is_empty())
+                .map(|l| (e.bounds, l.clone(), e.confidence))
+        })
+        .collect();
+    for el in &mut elements {
+        if el.role != ElementRole::TextBox || el.label.is_some() {
+            continue;
+        }
+        let mut best: Option<(f32, &str, f32)> = None;
+        for (lb, ltext, lconf) in &text_labels {
+            let v_gap = el.bounds.y - lb.bottom();
+            let x_diff = (el.bounds.x - lb.x).abs();
+            if (2.0..=40.0).contains(&v_gap) && x_diff <= 28.0 {
+                let dist = v_gap + x_diff * 0.5;
+                if best.is_none_or(|(bd, _, _)| dist < bd) {
+                    best = Some((dist, ltext.as_str(), *lconf));
+                }
+            }
+        }
+        if let Some((_, ltext, lconf)) = best {
+            el.label = Some(ltext.to_string());
+            el.confidence = el.confidence.max(lconf * 0.95);
+        }
+    }
+
+    // Suppress inner TextBox/TextLabel boxes (>= 80% contained) inside a larger Button/Toggle/Dropdown,
+    // promoting the inner text onto the outer control when it has no label or a lower-score one.
+    let mut suppressed = vec![false; elements.len()];
+    let mut promotions: Vec<(usize, String, f32)> = Vec::new();
+    for (i, inner) in elements.iter().enumerate() {
+        if !matches!(inner.role, ElementRole::TextBox | ElementRole::TextLabel) {
+            continue;
+        }
+        for (j, outer) in elements.iter().enumerate() {
+            if i == j
+                || !matches!(
+                    outer.role,
+                    ElementRole::Button | ElementRole::Toggle | ElementRole::Dropdown
+                )
+                || outer.bounds.area() < inner.bounds.area() * 1.5
+                || containment_ratio(&inner.bounds, &outer.bounds) < 0.80
+            {
+                continue;
+            }
+            suppressed[i] = true;
+            if let Some(text) = &inner.label {
+                if outer.label.is_none() || outer.confidence < inner.confidence {
+                    promotions.push((j, text.clone(), inner.confidence));
+                }
+            }
+            break;
+        }
+    }
+    for (j, text, conf) in promotions {
+        if let Some(outer) = elements.get_mut(j) {
+            if outer.label.is_none() || outer.confidence < conf {
+                outer.label = Some(text);
+                outer.confidence = outer.confidence.max(conf);
+            }
+        }
+    }
+    let mut keep_iter = suppressed.into_iter();
+    elements.retain(|_| !keep_iter.next().unwrap_or(false));
+
+    let role_hint = query.and_then(|q| q.role_hint);
+    elements.sort_by(|a, b| {
+        b.confidence
+            .total_cmp(&a.confidence)
+            .then_with(|| (role_hint == Some(b.role)).cmp(&(role_hint == Some(a.role))))
+            .then_with(|| role_priority(b.role).cmp(&role_priority(a.role)))
+            .then_with(|| b.bounds.area().total_cmp(&a.bounds.area()))
+    });
+
+    // Deduplicate overlapping/same-control duplicates while preserving small interactive icons
+    // nested inside wide search bars/toolbars (where outer.area() > inner.area() * 4.0 and roles differ).
+    let mut deduped: Vec<UiElement> = Vec::with_capacity(elements.len());
+    for mut cand in elements {
+        let mut drop_cand = false;
+        let mut i = 0usize;
+        while i < deduped.len() {
+            let kept = &deduped[i];
+            let iou = kept.bounds.iou(&cand.bounds);
+            let same_label = labels_equivalent_or_contained(kept.label.as_deref(), cand.label.as_deref());
+
+            if iou >= 0.55 {
+                drop_cand = true;
+                break;
+            }
+
+            // Suppress overlap-band TextLabel/TextBox twins with equal/contained normalized text.
+            let max_cont = containment_ratio(&cand.bounds, &kept.bounds)
+                .max(containment_ratio(&kept.bounds, &cand.bounds));
+            if same_label && (iou >= 0.30 || max_cont >= 0.65) {
+                drop_cand = true;
+                break;
+            }
+
+            // Suppress sub-icon fragments >= 80% inside a larger Icon (area >= 2x).
+            if kept.role == ElementRole::Icon
+                && cand.role == ElementRole::Icon
+                && kept.bounds.area() >= cand.bounds.area() * 2.0
+                && containment_ratio(&cand.bounds, &kept.bounds) >= 0.80
+            {
+                drop_cand = true;
+                break;
+            }
+            if cand.role == ElementRole::Icon
+                && kept.role == ElementRole::Icon
+                && cand.bounds.area() >= kept.bounds.area() * 2.0
+                && containment_ratio(&kept.bounds, &cand.bounds) >= 0.80
+            {
+                cand.confidence = cand.confidence.max(kept.confidence);
+                deduped.remove(i);
+                continue;
+            }
+
+            let kept_wraps_cand = kept.role != ElementRole::Container
+                && containment_ratio(&cand.bounds, &kept.bounds) >= 0.75
+                && (same_label
+                    || cand.role == ElementRole::TextLabel
+                    || (cand.label.is_none()
+                        && kept.bounds.area() <= cand.bounds.area() * 3.5));
+            if kept_wraps_cand {
+                drop_cand = true;
+                break;
+            }
+
+            let cand_wraps_kept = cand.role != ElementRole::Container
+                && containment_ratio(&kept.bounds, &cand.bounds) >= 0.75
+                && (same_label
+                    || kept.role == ElementRole::TextLabel
+                    || (kept.label.is_none()
+                        && cand.bounds.area() <= kept.bounds.area() * 3.5));
+            if cand_wraps_kept {
+                cand.confidence = cand.confidence.max(kept.confidence);
+                deduped.remove(i);
+                continue;
+            }
+
+            if kept.role == ElementRole::Icon
+                && same_label
+                && caption_below_icon_distance(
+                    &cand.bounds,
+                    cand.label.as_deref().unwrap_or(""),
+                    &kept.bounds,
+                )
+                .is_some()
+            {
+                drop_cand = true;
+                break;
+            }
+            if cand.role == ElementRole::Icon
+                && same_label
+                && caption_below_icon_distance(
+                    &kept.bounds,
+                    kept.label.as_deref().unwrap_or(""),
+                    &cand.bounds,
+                )
+                .is_some()
+            {
+                cand.confidence = cand.confidence.max(kept.confidence);
+                deduped.remove(i);
+                continue;
+            }
+
+            i += 1;
+        }
+        if !drop_cand {
+            deduped.push(cand);
+        }
+    }
+
+    // Apply spatial context priors (window-chrome trio, nav cluster, search-in-textbox, Home+Menu)
+    // after deduplication without clobbering existing OCR text labels.
+    apply_spatial_icon_priors(&mut deduped, frame);
+
+    deduped.sort_by(|a, b| {
+        b.confidence
+            .total_cmp(&a.confidence)
+            .then_with(|| (role_hint == Some(b.role)).cmp(&(role_hint == Some(a.role))))
+            .then_with(|| role_priority(b.role).cmp(&role_priority(a.role)))
+            .then_with(|| b.bounds.area().total_cmp(&a.bounds.area()))
+    });
+    deduped.truncate(MAX_OUTPUT_ELEMENTS);
+
+    deduped
+}
+
+fn refine_single_class_role(
+    bounds: BoundingBox,
+    initial: ElementRole,
+    hsv: &HsvSignature,
+) -> ElementRole {
+    let aspect = bounds.width / bounds.height.max(1.0);
+    if bounds.width >= 340.0 && bounds.height >= 160.0 {
+        ElementRole::Container
+    } else if (0.60..=1.60).contains(&aspect) && bounds.width <= 120.0 && bounds.height <= 120.0 {
+        ElementRole::Icon
+    } else if hsv.is_green_accent() && (1.5..=2.8).contains(&aspect) && bounds.height <= 42.0 {
+        ElementRole::Toggle
+    } else if aspect >= 4.0 && bounds.height <= 64.0 && bounds.width >= 180.0 {
+        ElementRole::TextBox
+    } else {
+        initial
+    }
+}
+
+fn role_priority(role: ElementRole) -> u8 {
+    match role {
+        ElementRole::Button
+        | ElementRole::Icon
+        | ElementRole::TextBox
+        | ElementRole::Toggle
+        | ElementRole::Checkbox
+        | ElementRole::Radio
+        | ElementRole::Dropdown
+        | ElementRole::Slider => 3,
+        ElementRole::TextLabel => 2,
+        ElementRole::Container => 1,
+        ElementRole::Unknown => 0,
+    }
+}
+
+fn estimate_button_state(
+    frame: RawFrameView<'_>,
+    bounds: BoundingBox,
+    hsv: &HsvSignature,
+) -> ElementState {
+    let x0 = (bounds.x as u32).min(frame.width.saturating_sub(1));
+    let y0 = (bounds.y as u32).min(frame.height.saturating_sub(1));
+    let x1 = (bounds.right() as u32).min(frame.width);
+    let y1 = (bounds.bottom() as u32).min(frame.height);
+    let step_x = ((x1.saturating_sub(x0)) / 10).max(1);
+    let step_y = ((y1.saturating_sub(y0)) / 10).max(1);
+
+    let mut min_l = 1.0_f32;
+    let mut max_l = 0.0_f32;
+    let mut y = y0;
+    while y < y1 {
+        let mut x = x0;
+        while x < x1 {
+            let [r, g, b, _] = frame.rgba_at(x, y);
+            let luma = (0.299 * (r as f32) + 0.587 * (g as f32) + 0.114 * (b as f32)) / 255.0;
+            min_l = min_l.min(luma);
+            max_l = max_l.max(luma);
+            x += step_x;
+        }
+        y += step_y;
+    }
+    let contrast = (max_l - min_l).max(0.0);
+    ElementState {
+        enabled: contrast >= 0.16 || hsv.mean_saturation >= 0.14,
+        checked: None,
+    }
+}
+
+fn containment_ratio(inner: &BoundingBox, outer: &BoundingBox) -> f32 {
+    let inner_area = inner.area();
+    if inner_area <= 0.0 {
+        return 0.0;
+    }
+    inner
+        .intersection(outer)
+        .map(|inter| (inter.area() / inner_area).clamp(0.0, 1.0))
+        .unwrap_or(0.0)
+}
+
+fn score_element(
+    role: ElementRole,
+    label: Option<&str>,
+    label_conf: f32,
+    base_conf: f32,
+    hsv: &HsvSignature,
+    query: Option<&QueryRequest>,
+) -> f32 {
+    let Some(q) = query else {
+        return if label.is_some() {
+            (0.55 * base_conf + 0.45 * label_conf).clamp(0.0, 1.0)
+        } else {
+            base_conf.clamp(0.0, 1.0)
+        };
+    };
+
+    let role_bonus = match q.role_hint {
+        Some(hint) if hint == role => 0.12,
+        Some(_) => -0.08,
+        None => 0.0,
+    };
+
+    if let Some(text) = label {
+        let match_score = fuzzy_match_score(&q.target, text);
+        let combined = if match_score >= 0.75 {
+            0.65 * match_score + 0.20 * label_conf + 0.15 * base_conf + role_bonus
+        } else {
+            0.50 * match_score + 0.10 * base_conf + role_bonus
+        };
+        return combined.clamp(0.0, 1.0);
+    }
+
+    let q_lower = q.target.to_ascii_lowercase();
+    let visual_hint = if hsv.is_multicolor_icon()
+        && role == ElementRole::Icon
+        && (q_lower.contains("chrome") || q_lower.contains("browser") || q_lower.contains("icon"))
+    {
+        0.78
+    } else if hsv.is_red_badge()
+        && (q_lower.contains("close") || q_lower.contains("delete") || q_lower.contains("cancel"))
+    {
+        0.70
+    } else if hsv.is_green_accent()
+        && (q_lower.contains("toggle") || q_lower.contains("enable") || q_lower.contains("confirm"))
+    {
+        0.68
+    } else {
+        0.18 * base_conf
+    };
+
+    (visual_hint + role_bonus).clamp(0.0, 1.0)
+}
+
+fn refine_role_with_hsv(prop: &Proposal, hsv: &HsvSignature) -> ElementRole {
+    if hsv.is_multicolor_icon() && prop.bounds.width <= 128.0 && prop.bounds.height <= 128.0 {
+        return ElementRole::Icon;
+    }
+    if hsv.is_green_accent()
+        && (1.5..=2.8).contains(&prop.aspect_ratio)
+        && prop.bounds.height <= 40.0
+    {
+        return ElementRole::Toggle;
+    }
+    if prop.aspect_ratio >= 2.8
+        && prop.bounds.height <= 54.0
+        && hsv.mean_value > 0.82
+        && hsv.mean_saturation < 0.12
+    {
+        return ElementRole::TextBox;
+    }
+    prop.estimated_role
+}
+
+fn span_inside_control(span: &BoundingBox, control: &BoundingBox) -> bool {
+    let (cx, cy) = span.center();
+    control.contains(cx, cy)
+}
+
+fn labels_equivalent_or_contained(a: Option<&str>, b: Option<&str>) -> bool {
+    let (Some(sa), Some(sb)) = (a, b) else {
+        return false;
+    };
+    if sa == sb {
+        return true;
+    }
+    let na = compact_alnum(sa);
+    let nb = compact_alnum(sb);
+    !na.is_empty()
+        && (na == nb
+            || (na.len() >= 3 && nb.contains(&na))
+            || (nb.len() >= 3 && na.contains(&nb)))
+}
+
+fn stacked_caption_line_distance(
+    span: &BoundingBox,
+    text: &str,
+    icon: &BoundingBox,
+    existing_lines: &[(BoundingBox, String, f32)],
+) -> Option<f32> {
+    if text.len() > 32 || span.width > (icon.width * 2.4).max(110.0) {
+        return None;
+    }
+    let last_line = &existing_lines.last()?.0;
+    let gap = span.y - last_line.bottom();
+    if !(-4.0..=14.0).contains(&gap) {
+        return None;
+    }
+    let (scx, _) = span.center();
+    let (icx, _) = icon.center();
+    let horiz_offset = (scx - icx).abs();
+    let horiz_tol = (icon.width * 0.75).max(last_line.width * 0.55).min(110.0);
+    if horiz_offset <= horiz_tol {
+        Some(gap.abs() + horiz_offset * 0.5)
+    } else {
+        None
+    }
+}
+
+fn caption_below_icon_distance(
+    span: &BoundingBox,
+    text: &str,
+    icon: &BoundingBox,
+) -> Option<f32> {
+    if text.len() > 32 || span.width > (icon.width * 2.4).max(110.0) {
+        return None;
+    }
+    let max_gap = (icon.height * 0.35).clamp(4.0, 22.0);
+    let vertical_gap = span.y - icon.bottom();
+    if !(0.0..=max_gap).contains(&vertical_gap) {
+        return None;
+    }
+    let (scx, _) = span.center();
+    let (icx, _) = icon.center();
+    let horiz_offset = (scx - icx).abs();
+    if horiz_offset <= icon.width * 0.75 {
+        Some(vertical_gap + horiz_offset * 0.5)
+    } else {
+        None
+    }
+}
+
+fn label_right_of_icon_gap(span: &BoundingBox, icon: &BoundingBox) -> Option<f32> {
+    let horiz_gap = span.x - icon.right();
+    if !(-4.0..=24.0).contains(&horiz_gap) || span.width > 260.0 {
+        return None;
+    }
+    let (_, scy) = span.center();
+    let (_, icy) = icon.center();
+    if (scy - icy).abs() <= icon.height.max(span.height) * 0.65 {
+        Some(horiz_gap.abs() + (scy - icy).abs())
+    } else {
+        None
+    }
+}
+
+fn analyze_hsv(frame: RawFrameView<'_>, bounds: BoundingBox) -> HsvSignature {
+    let x0 = (bounds.x as u32).min(frame.width - 1);
+    let y0 = (bounds.y as u32).min(frame.height - 1);
+    let x1 = (bounds.right() as u32).min(frame.width);
+    let y1 = (bounds.bottom() as u32).min(frame.height);
+    let step_x = ((x1 - x0) / 12).max(1);
+    let step_y = ((y1 - y0) / 12).max(1);
+
+    let mut buckets = [0u32; 6];
+    let mut sat_sum = 0.0_f32;
+    let mut val_sum = 0.0_f32;
+    let mut count = 0u32;
+
+    let mut y = y0;
+    while y < y1 {
+        let mut x = x0;
+        while x < x1 {
+            let [r8, g8, b8, _] = frame.rgba_at(x, y);
+            let r = (r8 as f32) / 255.0;
+            let g = (g8 as f32) / 255.0;
+            let b = (b8 as f32) / 255.0;
+            let max_c = r.max(g).max(b);
+            let min_c = r.min(g).min(b);
+            let delta = max_c - min_c;
+            let sat = if max_c > 1e-4 { delta / max_c } else { 0.0 };
+
+            sat_sum += sat;
+            val_sum += max_c;
+            count += 1;
+
+            if sat >= 0.30 && max_c >= 0.20 && delta > 1e-4 {
+                let mut hue = if (max_c - r).abs() < 1e-5 {
+                    60.0 * (((g - b) / delta) % 6.0)
+                } else if (max_c - g).abs() < 1e-5 {
+                    60.0 * ((b - r) / delta + 2.0)
+                } else {
+                    60.0 * ((r - g) / delta + 4.0)
+                };
+                if hue < 0.0 {
+                    hue += 360.0;
+                }
+                let bucket = match hue as u32 {
+                    0..=29 | 330..=360 => 0,
+                    30..=89 => 1,
+                    90..=149 => 2,
+                    150..=209 => 3,
+                    210..=269 => 4,
+                    _ => 5,
+                };
+                buckets[bucket] += 1;
+            }
+            x += step_x;
+        }
+        y += step_y;
+    }
+
+    let min_bucket_hits = (count / 16).max(2);
+    let mut saturated_buckets = 0u8;
+    let mut dominant_hue = 0u8;
+    let mut dominant_hits = 0u32;
+    for (i, &hits) in buckets.iter().enumerate() {
+        if hits >= min_bucket_hits {
+            saturated_buckets += 1;
+        }
+        if hits > dominant_hits {
+            dominant_hits = hits;
+            dominant_hue = i as u8;
+        }
+    }
+
+    let denom = count.max(1) as f32;
+    HsvSignature {
+        dominant_hue,
+        saturated_buckets,
+        mean_saturation: sat_sum / denom,
+        mean_value: val_sum / denom,
+    }
+}

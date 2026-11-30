@@ -1,0 +1,1387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AgentDigitalSight v2 — Visual-Only Perception HUD</title>
+<style>
+  :root {
+    --bg: #0b0f17;
+    --panel: #121826;
+    --panel-alt: #182032;
+    --border: #263147;
+    --text: #e6edf7;
+    --muted: #8b9bb8;
+    --accent: #38bdf8;
+    --green: #22c55e;
+    --amber: #f59e0b;
+    --violet: #a855f7;
+    --magenta: #ec4899;
+    --red: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 18px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+  }
+  .brand .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 10px var(--green);
+  }
+  .pills {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .pill {
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .pill.visual-only { color: #86efac; border-color: #166534; background: rgba(34,197,94,0.12); font-weight: 600; }
+  .pill.gpu-ready { color: #86efac; border-color: #16a34a; background: rgba(34,197,94,0.16); font-weight: 700; box-shadow: 0 0 10px rgba(34,197,94,0.18); }
+  .pill.fallback-mode { color: #fcd34d; border-color: #b45309; background: rgba(245,158,11,0.14); font-weight: 600; }
+  .pill.active { color: #7dd3fc; border-color: #0284c7; }
+  main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1.75fr) minmax(350px, 1fr);
+    gap: 14px;
+    padding: 14px;
+  }
+  @media (max-width: 1080px) {
+    main { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .card h2 {
+    margin: 0;
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .toolbar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .overlay-bar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 7px 10px;
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 12px;
+  }
+  .overlay-bar label {
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  select, input[type="text"], input[type="number"] {
+    background: var(--panel-alt);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-size: 12.5px;
+  }
+  .overlay-bar select {
+    background: #0d1320;
+    padding: 5px 8px;
+    min-width: 120px;
+  }
+  select { min-width: 150px; }
+  button {
+    background: #1d4ed8;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+  button:hover { background: #2563eb; }
+  button.secondary {
+    background: var(--panel-alt);
+    color: var(--text);
+    border: 1px solid var(--border);
+  }
+  button.secondary:hover { background: #232e46; }
+  button.warn { background: #b45309; }
+  button.warn:hover { background: #d97706; }
+  .stage-wrap {
+    position: relative;
+    background: #05070c;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    min-height: 360px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .stage-wrap.dragover {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(56,189,248,0.35);
+  }
+  canvas#hudCanvas {
+    max-width: 100%;
+    max-height: 70vh;
+    display: block;
+    cursor: crosshair;
+  }
+  .hover-tooltip {
+    position: absolute;
+    pointer-events: none;
+    display: none;
+    z-index: 20;
+    background: rgba(8, 12, 20, 0.94);
+    border: 1px solid var(--accent);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.65);
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--text);
+    max-width: 320px;
+    white-space: nowrap;
+  }
+  .hover-tooltip .tt-title {
+    color: #7dd3fc;
+    font-weight: 700;
+  }
+  .hover-tooltip .tt-cal {
+    color: #86efac;
+  }
+  .drop-hint {
+    position: absolute;
+    bottom: 10px;
+    left: 10px;
+    font-size: 11px;
+    background: rgba(11,15,23,0.82);
+    border: 1px solid var(--border);
+    padding: 4px 8px;
+    border-radius: 6px;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .row > input[type="text"] { flex: 1; min-width: 130px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip {
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .chip:hover { color: var(--text); border-color: var(--accent); }
+  .tier-badge {
+    display: inline-block;
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 3px 9px;
+    border-radius: 6px;
+    letter-spacing: 0.5px;
+  }
+  .tier-T0Memory { background: rgba(56,189,248,0.18); color: #7dd3fc; border: 1px solid #0284c7; }
+  .tier-T0Classical { background: rgba(245,158,11,0.18); color: #fcd34d; border: 1px solid #d97706; }
+  .tier-T1Onnx { background: rgba(168,85,247,0.18); color: #d8b4fe; border: 1px solid #9333ea; }
+  .tier-T2Vlm { background: rgba(236,72,153,0.18); color: #f9a8d4; border: 1px solid #db2777; }
+  .metrics {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .metric {
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 8px;
+  }
+  .metric .label { font-size: 11px; color: var(--muted); }
+  .metric .val { font-size: 14px; font-weight: 700; margin-top: 2px; }
+  .inspector-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 10px;
+    background: #080c14;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+  }
+  .inspector-grid .full { grid-column: 1 / -1; }
+  .inspector-grid .k { color: var(--muted); }
+  .inspector-grid .v { color: #e2e8f0; font-weight: 600; }
+  .inspector-grid .v.hi { color: #7dd3fc; }
+  .inspector-grid .v.cal { color: #86efac; }
+  .bar {
+    height: 8px;
+    background: var(--panel-alt);
+    border-radius: 999px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+  }
+  .bar > div {
+    height: 100%;
+    background: linear-gradient(90deg, var(--accent), var(--green));
+    width: 0%;
+    transition: width 0.2s;
+  }
+  .trace {
+    background: #080c14;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    color: #93c5fd;
+    max-height: 115px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+  }
+  .feed {
+    background: #080c14;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    max-height: 150px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .feed-item { color: #cbd5e1; border-bottom: 1px solid rgba(38,49,71,0.45); padding-bottom: 3px; }
+  .feed-item.warn { color: #fca5a5; }
+  .status-line { font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="dot"></span>
+    <span>AgentDigitalSight v2</span>
+    <span class="pill visual-only">STRICT VISUAL-ONLY</span>
+  </div>
+  <div class="pills">
+    <span class="pill" id="pillTier1">Tier 1: loading...</span>
+    <span class="pill" id="pillTier2">Tier 2: loading...</span>
+    <span class="pill active" id="pillSession">Session: none</span>
+    <span class="pill" id="pillMemory">Memory: 0 entries / 0 hits</span>
+  </div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>
+      <span>Live Visual Viewport</span>
+      <span class="status-line" id="frameStatus">Initializing...</span>
+    </h2>
+    <div class="toolbar">
+      <select id="sourceSelect" title="Select visual source"></select>
+      <button id="btnStart">Start Observing</button>
+      <button id="btnObserve" class="secondary">Observe Now</button>
+      <button id="btnDemo" class="secondary">Generate Demo Desktop</button>
+      <label class="chip" style="cursor:pointer;">
+        Upload Image
+        <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp" style="display:none;" />
+      </label>
+      <select id="testSetSelect" title="Load benchmark image from ./test-set" style="min-width:175px;">
+        <option value="">Load Test Image...</option>
+      </select>
+    </div>
+
+    <div class="overlay-bar">
+      <label>
+        Overlay:
+        <select id="overlayMode" title="Control label density on ultrawide/dense screens">
+          <option value="auto" selected>Compact Boxes + Hover/Selected (Auto &gt;25)</option>
+          <option value="compact">Compact Boxes + Hover/Selected (Always)</option>
+          <option value="all">All Labels</option>
+        </select>
+      </label>
+      <label>
+        Role Filter:
+        <select id="roleFilter" title="Filter displayed UI element roles">
+          <option value="all" selected>All Elements</option>
+          <option value="controls">Icons &amp; Buttons</option>
+          <option value="text">Text Only</option>
+        </select>
+      </label>
+      <span class="status-line" id="visibleCountLabel" style="margin-left:auto;">Showing 0 / 0</span>
+    </div>
+
+    <div class="stage-wrap" id="dropZone">
+      <canvas id="hudCanvas" width="960" height="540"></canvas>
+      <div class="hover-tooltip" id="hoverTooltip"></div>
+      <div class="drop-hint" id="dropHint">Hover any box to inspect | Click box to fill query | Drop PNG/JPEG for Push mode</div>
+    </div>
+
+    <div class="row" style="justify-content:space-between;">
+      <span class="status-line" id="healthLine">Health: Clear</span>
+      <span class="status-line" id="calibReadout">Calibration: RawFramePixels</span>
+    </div>
+  </section>
+
+  <aside class="sidebar">
+    <section class="card">
+      <h2>
+        <span>Ask the Eye (Tiered Query)</span>
+        <span id="tierBadge" class="tier-badge tier-T0Memory">IDLE</span>
+      </h2>
+      <div class="row">
+        <input id="queryTarget" type="text" placeholder="Target e.g. YouTube, Netflix, Save" value="SAVE" />
+        <button id="btnQuery">Locate</button>
+      </div>
+      <div class="chips">
+        <span class="chip" data-q="SAVE">SAVE</span>
+        <span class="chip" data-q="CANCEL">CANCEL</span>
+        <span class="chip" data-q="SETTINGS">SETTINGS</span>
+        <span class="chip" data-q="CHROME">CHROME</span>
+      </div>
+      <div class="row">
+        <label class="status-line">Min Conf: <strong id="minConfLabel">0.55</strong></label>
+        <input id="minConf" type="range" min="0.2" max="0.95" step="0.05" value="0.55" style="flex:1;" />
+        <select id="maxTier" style="min-width:95px;">
+          <option value="0">Max T0</option>
+          <option value="1">Max T1</option>
+          <option value="2" selected>Max T2</option>
+        </select>
+      </div>
+      <div class="bar"><div id="confBar"></div></div>
+      <div class="metrics">
+        <div class="metric"><div class="label">Status</div><div class="val" id="mStatus">-</div></div>
+        <div class="metric"><div class="label">Confidence</div><div class="val" id="mConf">-</div></div>
+        <div class="metric"><div class="label">Latency</div><div class="val" id="mLatency">-</div></div>
+      </div>
+      <div class="status-line" id="matchCoords">No active match</div>
+      <div class="trace" id="routeTrace">Route trace will appear here...</div>
+    </section>
+
+    <section class="card">
+      <h2>
+        <span>Hover Inspector</span>
+        <span class="status-line" id="inspTier">-</span>
+      </h2>
+      <div class="inspector-grid">
+        <div class="full"><span class="k">Label: </span><span class="v hi" id="inspLabel">Move mouse over a detected element</span></div>
+        <div><span class="k">Role: </span><span class="v" id="inspRole">-</span></div>
+        <div><span class="k">Conf: </span><span class="v" id="inspConf">-</span></div>
+        <div class="full"><span class="k">State: </span><span class="v" id="inspState">-</span></div>
+        <div class="full"><span class="k">Pixel (x,y,w×h): </span><span class="v" id="inspBounds">-</span></div>
+        <div class="full"><span class="k">Calibrated: </span><span class="v cal" id="inspCal">-</span></div>
+      </div>
+      <div class="row" id="teachRow" style="display:none;">
+        <input id="teachInput" type="text" placeholder="Teach icon name (e.g. Minimize)" />
+        <button id="btnTeachSave" class="secondary">Save</button>
+      </div>
+      <div class="status-line" id="teachStatus"></div>
+      <div class="status-line" style="margin-top:2px;">Saved Icons:</div>
+      <div class="chips" id="savedIconsList"><span class="status-line">None</span></div>
+    </section>
+
+    <section class="card">
+      <h2>
+        <span>4-Corner Homography Calibration</span>
+        <button id="btnCalibMode" class="secondary" style="padding:4px 9px;font-size:12px;">Enter Calibration</button>
+      </h2>
+      <div class="row">
+        <input id="calibW" type="number" value="300" min="1" step="1" style="width:86px;" title="Target width" />
+        <span class="status-line">x</span>
+        <input id="calibH" type="number" value="200" min="1" step="1" style="width:86px;" title="Target height" />
+        <select id="calibSpace" style="min-width:130px;">
+          <option value="CalibratedPlaneMm">Plane (mm)</option>
+          <option value="CalibratedTargetPixels">Target (px)</option>
+        </select>
+      </div>
+      <div class="row">
+        <span class="status-line" id="calibCornersLabel">Corners: 0 / 4 (TL, TR, BR, BL)</span>
+        <button id="btnApplyCalib" class="warn" style="margin-left:auto;" disabled>Apply</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>
+        <span>Live Watch Feed (SSE)</span>
+        <span class="status-line" id="sseStatus">Disconnected</span>
+      </h2>
+      <div class="feed" id="watchFeed"></div>
+    </section>
+  </aside>
+</main>
+
+<script>
+const state = {
+  sources: [],
+  sessionId: null,
+  sessionMode: null,
+  elements: [],
+  queryMatches: [],
+  hoveredElement: null,
+  inspectedElement: null,
+  lastFrameImg: null,
+  frameW: 960,
+  frameH: 540,
+  pollTimer: null,
+  eventSource: null,
+  calibMode: false,
+  calibCorners: [],
+  demoToggle: false,
+  overlayMode: 'auto',
+  roleFilter: 'all',
+};
+
+const canvas = document.getElementById('hudCanvas');
+const ctx = canvas.getContext('2d');
+const sourceSelect = document.getElementById('sourceSelect');
+const hoverTooltip = document.getElementById('hoverTooltip');
+const dropZone = document.getElementById('dropZone');
+
+function authHeaders(extra = {}) {
+  const token = new URLSearchParams(location.search).get('token');
+  return token ? { ...extra, Authorization: 'Bearer ' + token } : extra;
+}
+
+function withTokenQuery(url) {
+  const token = new URLSearchParams(location.search).get('token');
+  if (!token) return url;
+  return url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(token);
+}
+
+async function fetchJson(url, opts = {}) {
+  const res = await fetch(url, { ...opts, headers: authHeaders(opts.headers || {}) });
+  if (!res.ok) {
+    const txt = await res.text();
+    throw new Error(res.status + ': ' + txt);
+  }
+  return res.status === 204 ? null : res.json();
+}
+
+async function loadHealthAndSources() {
+  try {
+    const health = await fetchJson('/health');
+    const pillT1 = document.getElementById('pillTier1');
+    const onnxActive = Boolean(health.tier1.detector_onnx_loaded || health.tier1.ocr_onnx_loaded);
+    const backend = health.tier1.backend_name || 'unknown';
+    const isDirectMl = /directml|dml/i.test(backend);
+    if (onnxActive) {
+      pillT1.className = 'pill gpu-ready';
+      const epTag = isDirectMl ? 'DirectML GPU' : 'ONNX Loaded';
+      pillT1.textContent = `Tier 1 [${epTag}]: ${backend}`;
+    } else {
+      pillT1.className = 'pill fallback-mode';
+      pillT1.textContent = `Tier 1 [Fallback]: ${backend}`;
+    }
+    document.getElementById('pillTier2').textContent =
+      health.tier2.configured ? `Tier 2: ${health.tier2.model}` : 'Tier 2: VLM off';
+  } catch (e) {
+    console.error('health failed', e);
+  }
+
+  try {
+    state.sources = await fetchJson('/sources');
+    sourceSelect.innerHTML = '';
+    for (const src of state.sources) {
+      const opt = document.createElement('option');
+      opt.value = JSON.stringify(src);
+      const dims = src.width && src.height ? ` (${src.width}x${src.height})` : '';
+      opt.textContent = `[${src.kind.toUpperCase()}] ${src.name}${dims}`;
+      sourceSelect.appendChild(opt);
+    }
+  } catch (e) {
+    console.error('sources failed', e);
+  }
+
+  try {
+    const testImages = await fetchJson('/test-set');
+    const tsSelect = document.getElementById('testSetSelect');
+    tsSelect.innerHTML = '<option value="">Load Test Image...</option>';
+    for (const name of testImages) {
+      const opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = `Test: ${name}`;
+      tsSelect.appendChild(opt);
+    }
+  } catch (e) {
+    console.error('test-set failed', e);
+  }
+}
+
+function sourceToConfig(src) {
+  if (src.kind === 'screen') return { mode: 'screen', monitor_id: src.id };
+  if (src.kind === 'window') return { mode: 'window', target: src.name };
+  if (src.kind === 'camera') {
+    const idx = parseInt(src.id.replace(/\D+/g, ''), 10) || 0;
+    return { mode: 'camera', device_index: idx, width: src.width || null, height: src.height || null };
+  }
+  return { mode: 'push' };
+}
+
+async function startSession(config) {
+  stopPolling();
+  if (state.sessionId) {
+    try { await fetchJson(`/sessions/${state.sessionId}`, { method: 'DELETE' }); } catch (_) {}
+    state.sessionId = null;
+    state.sessionMode = null;
+  }
+  const summary = await fetchJson('/sessions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(config),
+  });
+  state.sessionId = summary.id;
+  state.sessionMode = config.mode;
+  state.elements = [];
+  state.queryMatches = [];
+  state.hoveredElement = null;
+  updateInspector(null);
+  document.getElementById('pillSession').textContent = `Session: ${summary.id.slice(0, 8)} (${config.mode})`;
+  document.getElementById('calibReadout').textContent = 'Calibration: RawFramePixels';
+  connectWatch(summary.id);
+  if (config.mode !== 'push') {
+    try {
+      await refreshFrameAndObserve(true);
+      state.pollTimer = setInterval(refreshFrameOnly, 750);
+    } catch (err) {
+      stopPolling();
+      try { await fetchJson(`/sessions/${summary.id}`, { method: 'DELETE' }); } catch (_) {}
+      state.sessionId = null;
+      state.sessionMode = null;
+      throw err;
+    }
+  }
+}
+
+function stopPolling() {
+  if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+  if (state.eventSource) { state.eventSource.close(); state.eventSource = null; }
+}
+
+function connectWatch(sessionId) {
+  if (state.eventSource) state.eventSource.close();
+  const es = new EventSource(withTokenQuery(`/sessions/${sessionId}/watch`));
+  state.eventSource = es;
+  const sseEl = document.getElementById('sseStatus');
+  es.onopen = () => { sseEl.textContent = 'Live'; };
+  es.onerror = () => { sseEl.textContent = 'Reconnecting...'; };
+  es.addEventListener('replay', (e) => {
+    const batch = JSON.parse(e.data);
+    appendFeed(`Replay status=${batch.status} seq=${batch.latest_cursor.sequence}`);
+  });
+  es.addEventListener('diff', (e) => {
+    const ev = JSON.parse(e.data);
+    const summary = ev.changes.map(c => {
+      if (c.ElementAdded) return `+${c.ElementAdded.id}`;
+      if (c.ElementMoved) return `~move(${c.ElementMoved.id})`;
+      if (c.ElementRemoved) return `-${c.ElementRemoved.id}`;
+      if (c.LabelChanged) return `lbl(${c.ElementChanged || c.LabelChanged.id})`;
+      if (c.HealthChanged) return `HEALTH:${JSON.stringify(c.HealthChanged.current)}`;
+      return JSON.stringify(c);
+    }).slice(0, 5).join(', ');
+    const isWarn = ev.changes.some(c => c.HealthChanged);
+    appendFeed(`#${ev.sequence} (${ev.changes.length} changes): ${summary || 'no diff'}`, isWarn);
+  });
+}
+
+function appendFeed(text, warn = false) {
+  const feed = document.getElementById('watchFeed');
+  const div = document.createElement('div');
+  div.className = 'feed-item' + (warn ? ' warn' : '');
+  div.textContent = `[${new Date().toLocaleTimeString()}] ${text}`;
+  feed.prepend(div);
+  while (feed.children.length > 40) feed.removeChild(feed.lastChild);
+}
+
+async function refreshFrameOnly() {
+  if (!state.sessionId) return;
+  try {
+    const res = await fetch(`/sessions/${state.sessionId}/frame.jpg?quality=80&t=${Date.now()}`, {
+      headers: authHeaders(),
+    });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const img = await createImageBitmap(blob);
+    state.lastFrameImg = img;
+    state.frameW = img.width;
+    state.frameH = img.height;
+    canvas.width = img.width;
+    canvas.height = img.height;
+    document.getElementById('frameStatus').textContent = `${img.width}x${img.height}`;
+    drawOverlay();
+  } catch (_) {}
+}
+
+function formatHealthLine(env) {
+  const unknownIcons = typeof env.unknown_icon_count === 'number'
+    ? env.unknown_icon_count
+    : (env.elements || []).filter(el => el.role === 'Icon' && !el.label).length;
+  const healthText = typeof env.health === 'string' ? env.health : Object.keys(env.health)[0];
+  return `Seq #${env.revision.sequence} | Detected: ${(env.elements || []).length} | Unknown Icons: ${unknownIcons} | Health: ${healthText}`;
+}
+
+async function refreshFrameAndObserve(rethrow = false) {
+  if (!state.sessionId) return;
+  try {
+    await refreshFrameOnly();
+    const env = await fetchJson(`/sessions/${state.sessionId}/observe`);
+    state.elements = env.elements || [];
+    state.hoveredElement = null;
+    state.inspectedElement = null;
+    updateInspector(null);
+    document.getElementById('healthLine').textContent = formatHealthLine(env);
+    drawOverlay();
+  } catch (e) {
+    document.getElementById('frameStatus').textContent = 'Observe error: ' + e.message;
+    if (rethrow === true) throw e;
+  }
+}
+
+async function runQuery() {
+  if (!state.sessionId) return;
+  const target = document.getElementById('queryTarget').value.trim();
+  if (!target) return;
+  const min_confidence = parseFloat(document.getElementById('minConf').value);
+  const max_tier = parseInt(document.getElementById('maxTier').value, 10);
+  try {
+    const resp = await fetchJson(`/sessions/${state.sessionId}/query`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target, min_confidence, max_tier }),
+    });
+    state.queryMatches = resp.candidates || [];
+    const tier = resp.tier_used || 'T0Classical';
+    const badge = document.getElementById('tierBadge');
+    badge.className = 'tier-badge tier-' + tier;
+    badge.textContent = tier.replace('T0Memory', 'T0 MEMORY').replace('T0Classical', 'T0 CV')
+      .replace('T1Onnx', 'T1 ONNX').replace('T2Vlm', 'T2 VLM');
+
+    const top = state.queryMatches[0];
+    const conf = top ? top.confidence : 0;
+    document.getElementById('mStatus').textContent = resp.status;
+    document.getElementById('mConf').textContent = top ? `${(conf * 100).toFixed(1)}%` : '0%';
+    document.getElementById('mLatency').textContent =
+      resp.latency_us < 1000 ? `${resp.latency_us} us` : `${(resp.latency_us / 1000).toFixed(2)} ms`;
+    document.getElementById('confBar').style.width = `${Math.round(conf * 100)}%`;
+    document.getElementById('pillMemory').textContent =
+      `Memory: ${resp.memory_entries} entries / ${resp.memory_hits} hits`;
+    document.getElementById('routeTrace').textContent = (resp.route_trace || []).join('\n');
+
+    if (top) {
+      let msg = `Top match: ${top.label || top.id} @ (${top.bounds.x.toFixed(0)}, ${top.bounds.y.toFixed(0)}, ${top.bounds.width.toFixed(0)}x${top.bounds.height.toFixed(0)})`;
+      if (top.calibrated) {
+        const unit = top.calibrated.space === 'CalibratedPlaneMm' ? 'mm' : 'px';
+        msg += ` -> Calibrated (${top.calibrated.target_x.toFixed(1)} ${unit}, ${top.calibrated.target_y.toFixed(1)} ${unit})`;
+      }
+      document.getElementById('matchCoords').textContent = msg;
+      updateInspector(top);
+    } else {
+      document.getElementById('matchCoords').textContent = 'No candidate met confidence threshold';
+    }
+    await refreshFrameOnly();
+    drawOverlay();
+  } catch (e) {
+    document.getElementById('routeTrace').textContent = 'Query error: ' + e.message;
+  }
+}
+
+function matchesRoleFilter(el) {
+  if (state.roleFilter === 'all') return true;
+  if (state.roleFilter === 'text') return el.role === 'TextLabel';
+  if (state.roleFilter === 'controls') {
+    return el.role === 'Icon' || el.role === 'Button' || el.role === 'TextBox' ||
+           el.role === 'Toggle' || el.role === 'Dropdown' || el.role === 'Slider' ||
+           el.role === 'Checkbox' || el.role === 'Radio';
+  }
+  return true;
+}
+
+function getFilteredElements() {
+  return state.elements.filter(matchesRoleFilter);
+}
+
+function isCompactOverlayActive(visibleCount) {
+  if (state.overlayMode === 'compact') return true;
+  if (state.overlayMode === 'all') return false;
+  return visibleCount > 25;
+}
+
+function tierColor(tier) {
+  if (tier === 'T0Memory') return '#38bdf8';
+  if (tier === 'T0Classical') return '#f59e0b';
+  if (tier === 'T1Onnx') return '#a855f7';
+  return '#ec4899';
+}
+
+function drawOverlay() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (state.lastFrameImg) {
+    ctx.drawImage(state.lastFrameImg, 0, 0, canvas.width, canvas.height);
+  } else {
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#64748b';
+    ctx.font = '16px sans-serif';
+    ctx.fillText('Select a source and click Start Observing, or click Generate Demo Desktop.', 28, 48);
+  }
+
+  const visible = getFilteredElements();
+  const compact = isCompactOverlayActive(visible.length);
+  document.getElementById('visibleCountLabel').textContent =
+    `Showing ${visible.length} / ${state.elements.length}${compact ? ' (Compact)' : ''}`;
+
+  for (const el of visible) {
+    if (state.hoveredElement && state.hoveredElement.id === el.id) continue;
+    drawElement(el, { mode: compact ? 'compact' : 'full' });
+  }
+  for (const el of state.queryMatches) {
+    drawElement(el, { mode: 'selected' });
+  }
+  if (state.hoveredElement) {
+    drawElement(state.hoveredElement, { mode: 'hover' });
+  }
+
+  if (state.calibCorners.length > 0) {
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = Math.max(2, canvas.width / 800);
+    ctx.beginPath();
+    state.calibCorners.forEach(([x, y], i) => {
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    if (state.calibCorners.length === 4) ctx.closePath();
+    ctx.stroke();
+
+    const names = ['TL', 'TR', 'BR', 'BL'];
+    state.calibCorners.forEach(([x, y], i) => {
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.arc(x, y, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#000';
+      ctx.font = 'bold 12px monospace';
+      ctx.fillText(names[i], x + 8, y - 6);
+    });
+  }
+}
+
+function drawElement(el, opts) {
+  const b = el.bounds;
+  const mode = opts.mode; // 'compact' | 'full' | 'selected' | 'hover'
+  const isSelected = mode === 'selected';
+  const isHover = mode === 'hover';
+  const showLabel = mode !== 'compact';
+  const uiScale = Math.max(1, Math.min(1.6, canvas.width / 1280));
+
+  const color = isSelected ? '#22c55e' : (isHover ? '#38bdf8' : tierColor(el.provenance));
+  ctx.strokeStyle = color;
+  ctx.lineWidth = (isSelected || isHover) ? 2.8 * uiScale : 1.5 * uiScale;
+  ctx.strokeRect(b.x, b.y, b.width, b.height);
+
+  if (isSelected) {
+    ctx.fillStyle = 'rgba(34, 197, 94, 0.16)';
+    ctx.fillRect(b.x, b.y, b.width, b.height);
+  } else if (isHover) {
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+    ctx.fillRect(b.x, b.y, b.width, b.height);
+  }
+
+  if (el.safe_point) {
+    const sp = el.safe_point;
+    ctx.strokeStyle = isHover ? '#38bdf8' : '#22c55e';
+    if (!showLabel) {
+      // Subtle compact center crosshair on dense 2560x1080 desktops
+      const r = 3 * uiScale;
+      ctx.lineWidth = 1.2 * uiScale;
+      ctx.beginPath();
+      ctx.moveTo(sp.x - r, sp.y); ctx.lineTo(sp.x + r, sp.y);
+      ctx.moveTo(sp.x, sp.y - r); ctx.lineTo(sp.x, sp.y + r);
+      ctx.stroke();
+    } else {
+      const r = 5 * uiScale;
+      const arm = 9 * uiScale;
+      ctx.lineWidth = 1.6 * uiScale;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, r, 0, Math.PI * 2);
+      ctx.moveTo(sp.x - arm, sp.y); ctx.lineTo(sp.x + arm, sp.y);
+      ctx.moveTo(sp.x, sp.y - arm); ctx.lineTo(sp.x, sp.y + arm);
+      ctx.stroke();
+    }
+  }
+
+  if (!showLabel) return;
+
+  const fontPx = Math.round(12 * uiScale);
+  ctx.font = `bold ${fontPx}px monospace`;
+  const rawLabel = el.label ? `${el.label} (${el.role})` : el.role;
+  const clippedLabel = rawLabel.length > 36 ? rawLabel.slice(0, 35) + '…' : rawLabel;
+  const badgeText = `${clippedLabel} ${(el.confidence * 100).toFixed(0)}%`;
+  const padX = 6 * uiScale;
+  const boxH = fontPx + 6 * uiScale;
+  const tw = ctx.measureText(badgeText).width + padX * 2;
+  const lx = Math.max(2, Math.min(canvas.width - tw - 2, b.x));
+  const ly = b.y >= boxH + 4 ? b.y - boxH - 2 : Math.min(canvas.height - boxH - 2, b.y + b.height + 2);
+
+  ctx.fillStyle = 'rgba(8, 12, 20, 0.92)';
+  ctx.fillRect(lx, ly, tw, boxH);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(lx, ly, tw, boxH);
+  ctx.fillStyle = color;
+  ctx.fillText(badgeText, lx + padX, ly + fontPx + 1 * uiScale);
+
+  if (el.safe_point && el.calibrated) {
+    const sp = el.safe_point;
+    const unit = el.calibrated.space === 'CalibratedPlaneMm' ? 'mm' : 'px';
+    const cText = `(${el.calibrated.target_x.toFixed(1)}, ${el.calibrated.target_y.toFixed(1)} ${unit})`;
+    const cw = ctx.measureText(cText).width + padX * 2;
+    const cx = Math.max(2, Math.min(canvas.width - cw - 2, sp.x + 8 * uiScale));
+    const cy = Math.max(2, Math.min(canvas.height - boxH - 2, sp.y + 6 * uiScale));
+    ctx.fillStyle = 'rgba(8, 12, 20, 0.92)';
+    ctx.fillRect(cx, cy, cw, boxH);
+    ctx.fillStyle = '#86efac';
+    ctx.fillText(cText, cx + padX, cy + fontPx + 1 * uiScale);
+  }
+}
+
+function findHoveredElement(fx, fy) {
+  const candidates = getFilteredElements();
+  let best = null;
+  let bestArea = Infinity;
+  for (const el of candidates) {
+    const b = el.bounds;
+    if (fx >= b.x && fx <= b.x + b.width && fy >= b.y && fy <= b.y + b.height) {
+      const area = b.width * b.height;
+      if (area < bestArea) {
+        bestArea = area;
+        best = el;
+      }
+    }
+  }
+  return best;
+}
+
+function formatElementState(el) {
+  if (!el || !el.state) return 'Normal';
+  const parts = [];
+  parts.push(el.state.enabled ? 'Enabled' : 'Disabled');
+  if (el.state.checked === true) parts.push('Checked');
+  else if (el.state.checked === false) parts.push('Unchecked');
+  return parts.join(' • ');
+}
+
+function updateInspector(el) {
+  const teachRow = document.getElementById('teachRow');
+  const teachInput = document.getElementById('teachInput');
+  if (!el) {
+    document.getElementById('inspTier').textContent = '-';
+    document.getElementById('inspLabel').textContent = 'Move mouse over a detected element';
+    document.getElementById('inspRole').textContent = '-';
+    document.getElementById('inspConf').textContent = '-';
+    document.getElementById('inspState').textContent = '-';
+    document.getElementById('inspBounds').textContent = '-';
+    document.getElementById('inspCal').textContent = '-';
+    teachRow.style.display = 'none';
+    return;
+  }
+  state.inspectedElement = el;
+  const b = el.bounds;
+  document.getElementById('inspTier').textContent = el.provenance;
+  document.getElementById('inspLabel').textContent = el.label || `<unlabeled ${el.role}>`;
+  document.getElementById('inspRole').textContent = el.role;
+  document.getElementById('inspConf').textContent = `${(el.confidence * 100).toFixed(1)}%`;
+  document.getElementById('inspState').textContent = formatElementState(el);
+  const spText = el.safe_point ? ` | sp(${el.safe_point.x.toFixed(0)}, ${el.safe_point.y.toFixed(0)})` : '';
+  document.getElementById('inspBounds').textContent =
+    `(${b.x.toFixed(0)}, ${b.y.toFixed(0)}) ${b.width.toFixed(0)}×${b.height.toFixed(0)}${spText}`;
+  if (el.calibrated) {
+    const unit = el.calibrated.space === 'CalibratedPlaneMm' ? 'mm' : 'px';
+    document.getElementById('inspCal').textContent =
+      `(${el.calibrated.target_x.toFixed(2)} ${unit}, ${el.calibrated.target_y.toFixed(2)} ${unit})`;
+  } else {
+    document.getElementById('inspCal').textContent = 'Uncalibrated (RawFramePixels)';
+  }
+  teachRow.style.display = (!el.label || el.role === 'Icon') ? 'flex' : 'none';
+  if (!el.label && document.activeElement !== teachInput) {
+    teachInput.value = '';
+  }
+}
+
+async function refreshSavedIcons() {
+  const listEl = document.getElementById('savedIconsList');
+  try {
+    const items = await fetchJson('/memory');
+    listEl.innerHTML = '';
+    if (!items || items.length === 0) {
+      const empty = document.createElement('span');
+      empty.className = 'status-line';
+      empty.textContent = 'None';
+      listEl.appendChild(empty);
+      return;
+    }
+    for (const item of items) {
+      const chip = document.createElement('span');
+      chip.className = 'chip';
+      chip.style.display = 'inline-flex';
+      chip.style.alignItems = 'center';
+      chip.style.gap = '6px';
+      const lbl = document.createElement('span');
+      lbl.textContent = item.label;
+      lbl.title = `Query "${item.label}"`;
+      lbl.addEventListener('click', () => {
+        document.getElementById('queryTarget').value = item.label;
+        runQuery();
+      });
+      const del = document.createElement('span');
+      del.textContent = '×';
+      del.title = `Delete "${item.label}" from persistent memory`;
+      del.style.color = '#fca5a5';
+      del.style.fontWeight = '700';
+      del.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        await deleteSavedIcon(item.label);
+      });
+      chip.appendChild(lbl);
+      chip.appendChild(del);
+      listEl.appendChild(chip);
+    }
+  } catch (e) {
+    console.error('saved icons load failed', e);
+  }
+}
+
+async function deleteSavedIcon(label) {
+  const statusEl = document.getElementById('teachStatus');
+  try {
+    await fetchJson(`/memory/${encodeURIComponent(label)}`, { method: 'DELETE' });
+    statusEl.textContent = `Removed "${label}" from persistent icon memory.`;
+    await refreshSavedIcons();
+  } catch (e) {
+    statusEl.textContent = 'Delete failed: ' + e.message;
+  }
+}
+
+async function saveTaughtIcon() {
+  const el = state.inspectedElement;
+  const label = document.getElementById('teachInput').value.trim();
+  const statusEl = document.getElementById('teachStatus');
+  if (!state.sessionId || !el || !label) return;
+  try {
+    const resp = await fetchJson('/memory/teach', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        session_id: state.sessionId,
+        label,
+        bounds: el.bounds,
+        role: el.role,
+      }),
+    });
+    el.label = resp.label;
+    updateInspector(el);
+    document.getElementById('teachInput').value = '';
+    statusEl.textContent = `Saved "${resp.label}" to persistent icon memory (${resp.persistent_entries} icons).`;
+    await refreshSavedIcons();
+    drawOverlay();
+  } catch (e) {
+    statusEl.textContent = 'Teach failed: ' + e.message;
+  }
+}
+
+const DEMO_FONT_5X7 = {
+  A: [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+  C: [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
+  D: [0b11100, 0b10010, 0b10001, 0b10001, 0b10001, 0b10010, 0b11100],
+  E: [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
+  G: [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110],
+  H: [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+  I: [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+  K: [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
+  L: [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
+  M: [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001],
+  N: [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001],
+  O: [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+  P: [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
+  R: [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
+  S: [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
+  T: [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
+  V: [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
+  W: [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001],
+};
+
+function drawGlyphText5x7(g, x0, y0, scale, text, color) {
+  g.fillStyle = color;
+  let cx = Math.round(x0);
+  const py = Math.round(y0);
+  for (const rawCh of text.toUpperCase()) {
+    if (rawCh === ' ') {
+      cx += 4 * scale;
+      continue;
+    }
+    const rows = DEMO_FONT_5X7[rawCh];
+    if (rows) {
+      for (let ry = 0; ry < 7; ry++) {
+        const bits = rows[ry];
+        for (let rx = 0; rx < 5; rx++) {
+          if (((bits >> (4 - rx)) & 1) === 1) {
+            g.fillRect(cx + rx * scale, py + ry * scale, scale, scale);
+          }
+        }
+      }
+      cx += 7 * scale;
+    } else {
+      cx += 5 * scale;
+    }
+  }
+}
+
+async function generateDemoDesktop() {
+  if (!state.sessionId || state.sessionMode !== 'push') {
+    await startSession({ mode: 'push' });
+    const pushOpt = Array.from(sourceSelect.options).find(o => {
+      try { return JSON.parse(o.value).kind === 'push'; } catch (_) { return false; }
+    });
+    if (pushOpt) sourceSelect.value = pushOpt.value;
+  }
+  const off = document.createElement('canvas');
+  off.width = 640;
+  off.height = 360;
+  const g = off.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  g.fillStyle = '#eef2f7';
+  g.fillRect(0, 0, off.width, off.height);
+
+  // Top bar
+  g.fillStyle = '#1e293b';
+  g.fillRect(0, 0, off.width, 36);
+  drawGlyphText5x7(g, 16, 11, 2, 'DEMO DESKTOP WORKSPACE', '#f8fafc');
+
+  const shift = state.demoToggle ? 210 : 0;
+  state.demoToggle = !state.demoToggle;
+
+  // Multicolor Chrome-like icon + crisp "CHROME" caption directly beneath it
+  const ix = 56 + shift, iy = 58, isz = 48;
+  g.fillStyle = '#e53935'; g.fillRect(ix, iy, isz, 24);
+  g.fillStyle = '#43a047'; g.fillRect(ix, iy + 24, 24, 24);
+  g.fillStyle = '#fdd835'; g.fillRect(ix + 24, iy + 24, 24, 24);
+  g.fillStyle = '#1e88e5'; g.fillRect(ix + 12, iy + 12, 24, 24);
+  drawGlyphText5x7(g, ix - 16, iy + isz + 8, 2, 'CHROME', '#0f172a');
+
+  const drawBtn = (x, y, w, h, text, fill) => {
+    g.fillStyle = fill;
+    g.fillRect(x, y, w, h);
+    const scale = 2;
+    const textW = text.length * 7 * scale - 2 * scale;
+    const tx = x + Math.floor((w - textW) / 2);
+    const ty = y + Math.floor((h - 7 * scale) / 2);
+    drawGlyphText5x7(g, tx, ty, scale, text, '#ffffff');
+  };
+
+  drawBtn(44 + shift, 158, 120, 42, 'SAVE', '#2563eb');
+  drawBtn(190, 246, 136, 42, 'CANCEL', '#dc2626');
+  drawBtn(360, 246, 164, 42, 'SETTINGS', '#334155');
+
+  const blob = await new Promise(resolve => off.toBlob(resolve, 'image/png'));
+  await uploadBlob(blob);
+}
+
+async function uploadBlob(blob, resetMemory = false) {
+  if (!state.sessionId || state.sessionMode !== 'push') {
+    await startSession({ mode: 'push' });
+  }
+  const buf = await blob.arrayBuffer();
+  const suffix = resetMemory ? '?reset_memory=true' : '';
+  await fetchJson(`/sessions/${state.sessionId}/frame${suffix}`, {
+    method: 'POST',
+    headers: { 'Content-Type': blob.type || 'image/png' },
+    body: buf,
+  });
+  if (resetMemory) {
+    state.queryMatches = [];
+    document.getElementById('pillMemory').textContent = 'Memory: 0 entries / 0 hits';
+  }
+  await refreshFrameAndObserve();
+}
+
+async function loadTestSetImage(name) {
+  if (!name) return;
+  document.getElementById('frameStatus').textContent = `Loading ${name}...`;
+  try {
+    if (!state.sessionId || state.sessionMode !== 'push') {
+      await startSession({ mode: 'push' });
+      const pushOpt = Array.from(sourceSelect.options).find(o => {
+        try { return JSON.parse(o.value).kind === 'push'; } catch (_) { return false; }
+      });
+      if (pushOpt) sourceSelect.value = pushOpt.value;
+    }
+    const env = await fetchJson(`/sessions/${state.sessionId}/test-image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+    state.elements = env.elements || [];
+    state.queryMatches = [];
+    state.hoveredElement = null;
+    state.inspectedElement = null;
+    updateInspector(null);
+    await refreshFrameOnly();
+    document.getElementById('frameStatus').textContent = `${name} • ${env.frame_width}x${env.frame_height}`;
+    document.getElementById('healthLine').textContent = formatHealthLine(env);
+    drawOverlay();
+  } catch (e) {
+    document.getElementById('frameStatus').textContent = 'Test image error: ' + e.message;
+  } finally {
+    document.getElementById('testSetSelect').value = '';
+  }
+}
+
+// Canvas Hover Inspector + Calibration / Click-to-Query
+canvas.addEventListener('mousemove', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+  const fx = (e.clientX - rect.left) * (canvas.width / rect.width);
+  const fy = (e.clientY - rect.top) * (canvas.height / rect.height);
+  const hit = findHoveredElement(fx, fy);
+  const prevId = state.hoveredElement ? state.hoveredElement.id : null;
+  const nextId = hit ? hit.id : null;
+  state.hoveredElement = hit;
+
+  if (hit) {
+    updateInspector(hit);
+    const zoneRect = dropZone.getBoundingClientRect();
+    const tx = Math.min(zoneRect.width - 260, Math.max(8, e.clientX - zoneRect.left + 14));
+    const ty = Math.min(zoneRect.height - 86, Math.max(8, e.clientY - zoneRect.top + 14));
+    hoverTooltip.style.left = `${tx}px`;
+    hoverTooltip.style.top = `${ty}px`;
+    hoverTooltip.style.display = 'block';
+
+    const title = hit.label ? `${hit.label} [${hit.role}]` : `<unlabeled ${hit.role}>`;
+    const sp = hit.safe_point ? `sp(${hit.safe_point.x.toFixed(0)}, ${hit.safe_point.y.toFixed(0)})` : `box(${hit.bounds.x.toFixed(0)}, ${hit.bounds.y.toFixed(0)})`;
+    hoverTooltip.innerHTML = '';
+    const line1 = document.createElement('div');
+    line1.className = 'tt-title';
+    line1.textContent = `${title} • ${(hit.confidence * 100).toFixed(1)}%`;
+    const line2 = document.createElement('div');
+    line2.textContent = `Px: ${sp} (${hit.bounds.width.toFixed(0)}×${hit.bounds.height.toFixed(0)})`;
+    hoverTooltip.appendChild(line1);
+    hoverTooltip.appendChild(line2);
+    if (hit.calibrated) {
+      const line3 = document.createElement('div');
+      line3.className = 'tt-cal';
+      const unit = hit.calibrated.space === 'CalibratedPlaneMm' ? 'mm' : 'px';
+      line3.textContent = `Cal: (${hit.calibrated.target_x.toFixed(1)} ${unit}, ${hit.calibrated.target_y.toFixed(1)} ${unit})`;
+      hoverTooltip.appendChild(line3);
+    }
+  } else {
+    hoverTooltip.style.display = 'none';
+  }
+
+  if (prevId !== nextId) {
+    drawOverlay();
+  }
+});
+
+canvas.addEventListener('mouseleave', () => {
+  hoverTooltip.style.display = 'none';
+  if (state.hoveredElement) {
+    state.hoveredElement = null;
+    drawOverlay();
+  }
+});
+
+document.getElementById('btnCalibMode').addEventListener('click', () => {
+  state.calibMode = !state.calibMode;
+  state.calibCorners = [];
+  document.getElementById('btnCalibMode').textContent = state.calibMode ? 'Cancel Calibration' : 'Enter Calibration';
+  document.getElementById('calibCornersLabel').textContent = 'Corners: 0 / 4 (TL, TR, BR, BL)';
+  document.getElementById('btnApplyCalib').disabled = true;
+  drawOverlay();
+});
+
+canvas.addEventListener('click', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const x = (e.clientX - rect.left) * (canvas.width / rect.width);
+  const y = (e.clientY - rect.top) * (canvas.height / rect.height);
+
+  if (state.calibMode) {
+    if (state.calibCorners.length >= 4) return;
+    state.calibCorners.push([x, y]);
+    document.getElementById('calibCornersLabel').textContent =
+      `Corners: ${state.calibCorners.length} / 4 (TL, TR, BR, BL)`;
+    document.getElementById('btnApplyCalib').disabled = state.calibCorners.length !== 4;
+    drawOverlay();
+    return;
+  }
+
+  const hit = findHoveredElement(x, y);
+  if (hit && hit.label) {
+    document.getElementById('queryTarget').value = hit.label;
+    runQuery();
+  } else if (hit) {
+    updateInspector(hit);
+    document.getElementById('teachInput').focus();
+  }
+});
+
+document.getElementById('btnApplyCalib').addEventListener('click', async () => {
+  if (!state.sessionId || state.calibCorners.length !== 4) return;
+  const target_width = parseFloat(document.getElementById('calibW').value);
+  const target_height = parseFloat(document.getElementById('calibH').value);
+  const space = document.getElementById('calibSpace').value;
+  try {
+    const resp = await fetchJson(`/sessions/${state.sessionId}/calibrate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ corners: state.calibCorners, target_width, target_height, space }),
+    });
+    state.calibMode = false;
+    state.calibCorners = [];
+    document.getElementById('btnCalibMode').textContent = 'Enter Calibration';
+    document.getElementById('btnApplyCalib').disabled = true;
+    document.getElementById('calibReadout').textContent =
+      `Calibration v${resp.transform_version}: ${resp.target_width}x${resp.target_height} (${resp.space}) RMSE=${resp.reprojection_error.toFixed(3)}`;
+    await refreshFrameAndObserve();
+  } catch (e) {
+    alert('Calibration failed: ' + e.message);
+  }
+});
+
+// Wire controls
+document.getElementById('overlayMode').addEventListener('change', (e) => {
+  state.overlayMode = e.target.value;
+  drawOverlay();
+});
+document.getElementById('roleFilter').addEventListener('change', (e) => {
+  state.roleFilter = e.target.value;
+  state.hoveredElement = null;
+  hoverTooltip.style.display = 'none';
+  drawOverlay();
+});
+document.getElementById('btnStart').addEventListener('click', async () => {
+  if (!sourceSelect.value) return;
+  const src = JSON.parse(sourceSelect.value);
+  try {
+    await startSession(sourceToConfig(src));
+  } catch (e) {
+    document.getElementById('frameStatus').textContent = 'Start error: ' + e.message;
+  }
+});
+document.getElementById('btnObserve').addEventListener('click', refreshFrameAndObserve);
+document.getElementById('btnDemo').addEventListener('click', generateDemoDesktop);
+document.getElementById('btnQuery').addEventListener('click', runQuery);
+document.getElementById('btnTeachSave').addEventListener('click', saveTaughtIcon);
+document.getElementById('teachInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') saveTaughtIcon();
+});
+document.getElementById('queryTarget').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') runQuery();
+});
+document.getElementById('minConf').addEventListener('input', (e) => {
+  document.getElementById('minConfLabel').textContent = parseFloat(e.target.value).toFixed(2);
+});
+document.querySelectorAll('.chip[data-q]').forEach(chip => {
+  chip.addEventListener('click', () => {
+    document.getElementById('queryTarget').value = chip.dataset.q;
+    runQuery();
+  });
+});
+
+document.getElementById('fileInput').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (file) await uploadBlob(file, true);
+});
+
+document.getElementById('testSetSelect').addEventListener('change', async (e) => {
+  const name = e.target.value;
+  if (name) await loadTestSetImage(name);
+});
+
+dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+dropZone.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  dropZone.classList.remove('dragover');
+  const file = e.dataTransfer.files[0];
+  if (file) await uploadBlob(file, true);
+});
+
+// Auto-connect to primary Screen on load (fallback cleanly to Demo Desktop if unavailable)
+(async function init() {
+  await loadHealthAndSources();
+  await refreshSavedIcons();
+  const primaryScreen = state.sources.find(s => s.kind === 'screen');
+  if (primaryScreen) {
+    sourceSelect.value = JSON.stringify(primaryScreen);
+    try {
+      await startSession(sourceToConfig(primaryScreen));
+      return;
+    } catch (_) {}
+  }
+  await generateDemoDesktop();
+})();
+</script>
+</body>
+</html>

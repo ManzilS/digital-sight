@@ -1,0 +1,1402 @@
+use std::collections::VecDeque;
+use std::path::Path;
+
+use sight_core::{BoundingBox, RawFrame, RawFrameView};
+
+use crate::ort_backend::OrtSession;
+use crate::Tier1Error;
+
+const REC_HEIGHT: usize = 48;
+const REC_MAX_WIDTH: usize = 1280;
+const REC_MAX_BATCH: usize = 24;
+const DET_MAX_TILE_DIM: f32 = 1280.0;
+const DET_MAX_SIDE: usize = 1280;
+const DET_TILE_OVERLAP: f32 = 160.0;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextSpan {
+    pub bounds: BoundingBox,
+    pub text: String,
+    pub confidence: f32,
+}
+
+pub(crate) struct OnnxOcrEngine {
+    det_session: Option<OrtSession>,
+    rec_session: OrtSession,
+    charset: Vec<char>,
+}
+
+impl OnnxOcrEngine {
+    pub fn load(
+        det_path: Option<&Path>,
+        rec_path: &Path,
+        keys_path: Option<&Path>,
+    ) -> Result<Self, Tier1Error> {
+        let det_session = match det_path {
+            Some(p) if p.exists() => Some(OrtSession::load(p, true)?),
+            _ => None,
+        };
+        let rec_session = OrtSession::load(rec_path, true)?;
+        let charset = load_charset(keys_path);
+        Ok(Self {
+            det_session,
+            rec_session,
+            charset,
+        })
+    }
+
+    pub fn provider_name(&self) -> &'static str {
+        if let Some(det) = &self.det_session {
+            if det.provider_name() == "directml" || self.rec_session.provider_name() == "directml" {
+                return "directml";
+            }
+        }
+        self.rec_session.provider_name()
+    }
+
+    pub fn detect_and_recognize(
+        &self,
+        frame: RawFrameView<'_>,
+        roi: BoundingBox,
+    ) -> Result<Vec<TextSpan>, Tier1Error> {
+        let Some(clamped) = roi.clamp_to_frame(frame.width, frame.height) else {
+            return Ok(Vec::new());
+        };
+        let boxes = if let Some(det) = &self.det_session {
+            detect_text_boxes_dbnet(det, frame, clamped)?
+        } else {
+            vec![clamped]
+        };
+
+        let spans = self.recognize_crops_batched(frame, &boxes)?;
+        Ok(deduplicate_text_spans(spans, frame.width, frame.height))
+    }
+
+    fn recognize_crops_batched(
+        &self,
+        frame: RawFrameView<'_>,
+        boxes: &[BoundingBox],
+    ) -> Result<Vec<TextSpan>, Tier1Error> {
+        // Group preprocessed crops by bucket_w (160, 320, 640, 960, 1280) for batched DirectML execution.
+        // Long text lines whose proportional width at height 48 exceeds REC_MAX_WIDTH (1280) are split
+        // into overlapping horizontal chunks and stitched back cleanly; +2 px horizontal padding avoids
+        // clipping first/last letters.
+        type RecBucketItem = (usize, usize, BoundingBox, Vec<f32>);
+        let mut bucket_groups: std::collections::BTreeMap<usize, Vec<RecBucketItem>> =
+            std::collections::BTreeMap::new();
+        let mut orig_bounds: Vec<Option<BoundingBox>> = vec![None; boxes.len()];
+
+        for (orig_idx, &b) in boxes.iter().enumerate() {
+            let Some(clamped) = b.clamp_to_frame(frame.width, frame.height) else {
+                continue;
+            };
+            if clamped.width < 4.0 || clamped.height < 4.0 {
+                continue;
+            }
+            orig_bounds[orig_idx] = Some(clamped);
+
+            let padded = pad_crop_horizontal(clamped, 2.0, frame.width, frame.height);
+            let chunks = split_long_ocr_crop(padded, frame.width, frame.height);
+            for (chunk_idx, chunk_box) in chunks.into_iter().enumerate() {
+                let (buf, bucket_w) = preprocess_ocr_rec(frame, chunk_box);
+                bucket_groups
+                    .entry(bucket_w)
+                    .or_default()
+                    .push((orig_idx, chunk_idx, chunk_box, buf));
+            }
+        }
+
+        let mut chunk_results: std::collections::BTreeMap<usize, Vec<(usize, TextSpan)>> =
+            std::collections::BTreeMap::new();
+
+        for (bucket_w, items) in bucket_groups {
+            let item_elems = 3 * REC_HEIGHT * bucket_w;
+            for chunk in items.chunks(REC_MAX_BATCH) {
+                let batch_n = chunk.len();
+                if batch_n == 1 {
+                    let (orig_idx, chunk_idx, clamped, ref buf) = chunk[0];
+                    if let Ok((shape, out)) =
+                        self.rec_session.run_nchw([1, 3, REC_HEIGHT, bucket_w], buf)
+                    {
+                        if let Some(span) = self.decode_single_rec_item(&shape, &out, 0, clamped) {
+                            chunk_results
+                                .entry(orig_idx)
+                                .or_default()
+                                .push((chunk_idx, span));
+                        }
+                    }
+                    continue;
+                }
+
+                let mut batch_buf = Vec::with_capacity(batch_n * item_elems);
+                for (_, _, _, buf) in chunk {
+                    batch_buf.extend_from_slice(buf);
+                }
+
+                match self
+                    .rec_session
+                    .run_nchw([batch_n, 3, REC_HEIGHT, bucket_w], &batch_buf)
+                {
+                    Ok((shape, out)) if shape.len() == 3 && shape[0] == batch_n => {
+                        for (b_i, &(orig_idx, chunk_idx, clamped, _)) in chunk.iter().enumerate() {
+                            if let Some(span) =
+                                self.decode_single_rec_item(&shape, &out, b_i, clamped)
+                            {
+                                chunk_results
+                                    .entry(orig_idx)
+                                    .or_default()
+                                    .push((chunk_idx, span));
+                            }
+                        }
+                    }
+                    _ => {
+                        // Fallback to batch-1 if model has static batch=1 dimension.
+                        for &(orig_idx, chunk_idx, clamped, ref buf) in chunk {
+                            if let Ok((shape, out)) =
+                                self.rec_session.run_nchw([1, 3, REC_HEIGHT, bucket_w], buf)
+                            {
+                                if let Some(span) =
+                                    self.decode_single_rec_item(&shape, &out, 0, clamped)
+                                {
+                                    chunk_results
+                                        .entry(orig_idx)
+                                        .or_default()
+                                        .push((chunk_idx, span));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut out_spans: Vec<TextSpan> = Vec::with_capacity(chunk_results.len());
+        for (orig_idx, mut parts) in chunk_results {
+            parts.sort_by_key(|(c_idx, _)| *c_idx);
+            let Some(bounds) = orig_bounds[orig_idx] else {
+                continue;
+            };
+            if parts.len() == 1 {
+                let mut span = parts.remove(0).1;
+                span.bounds = bounds;
+                out_spans.push(span);
+            } else {
+                let texts: Vec<&str> = parts.iter().map(|(_, s)| s.text.as_str()).collect();
+                let stitched = stitch_overlapping_ocr_chunks(&texts);
+                let mean_conf = parts.iter().map(|(_, s)| s.confidence).sum::<f32>()
+                    / (parts.len() as f32);
+                if !stitched.is_empty() {
+                    out_spans.push(TextSpan {
+                        bounds,
+                        text: stitched,
+                        confidence: mean_conf,
+                    });
+                }
+            }
+        }
+
+        Ok(out_spans)
+    }
+
+    fn decode_single_rec_item(
+        &self,
+        shape: &[usize],
+        out: &[f32],
+        batch_index: usize,
+        bounds: BoundingBox,
+    ) -> Option<TextSpan> {
+        if shape.len() != 3 {
+            return None;
+        }
+        let time_steps = shape[1];
+        let num_classes = shape[2];
+        let stride = time_steps * num_classes;
+        let start = batch_index.checked_mul(stride)?;
+        let end = start.checked_add(stride)?;
+        let slice = out.get(start..end)?;
+        let (text, conf) = decode_ctc_greedy(slice, time_steps, num_classes, &self.charset);
+        let cleaned = text.trim();
+        if cleaned.is_empty() || conf < 0.45 {
+            None
+        } else {
+            Some(TextSpan {
+                bounds,
+                text: cleaned.to_string(),
+                confidence: conf,
+            })
+        }
+    }
+}
+
+/// Loads `ppocr_keys.txt` preserving literal space lines (line 95 in `en_dict.txt` is `" "`).
+/// Strips ONLY `\r` and `\n`, never `.trim()`.
+pub(crate) fn load_charset(keys_path: Option<&Path>) -> Vec<char> {
+    if let Some(path) = keys_path {
+        if let Ok(contents) = std::fs::read_to_string(path) {
+            let mut raw_lines: Vec<&str> = contents.split('\n').collect();
+            if raw_lines.last().copied() == Some("") {
+                raw_lines.pop();
+            }
+            let chars: Vec<char> = raw_lines
+                .into_iter()
+                .filter_map(|line| line.trim_end_matches('\r').chars().next())
+                .collect();
+            if !chars.is_empty() {
+                return chars;
+            }
+        }
+    }
+    (32u8..=126u8).map(char::from).collect()
+}
+
+fn pad_crop_horizontal(
+    crop: BoundingBox,
+    pad_px: f32,
+    frame_width: u32,
+    frame_height: u32,
+) -> BoundingBox {
+    let fw = frame_width as f32;
+    let x0 = (crop.x - pad_px).max(0.0);
+    let x1 = (crop.right() + pad_px).min(fw);
+    BoundingBox::new(x0, crop.y, (x1 - x0).max(1.0), crop.height)
+        .ok()
+        .and_then(|b| b.clamp_to_frame(frame_width, frame_height))
+        .unwrap_or(crop)
+}
+
+pub(crate) fn split_long_ocr_crop(
+    crop: BoundingBox,
+    frame_width: u32,
+    frame_height: u32,
+) -> Vec<BoundingBox> {
+    let scale = (REC_HEIGHT as f32) / crop.height.max(1.0);
+    let scaled_w = crop.width * scale;
+    if scaled_w <= REC_MAX_WIDTH as f32 {
+        return vec![crop];
+    }
+
+    let max_chunk_w = ((REC_MAX_WIDTH as f32) / scale).max(24.0);
+    let overlap_w = (max_chunk_w * 0.12).clamp(12.0, 96.0);
+    let step_w = (max_chunk_w - overlap_w).max(12.0);
+    let mut chunks = Vec::new();
+    let mut x = crop.x;
+    let end_x = crop.right();
+
+    while x < end_x {
+        let w = (end_x - x).min(max_chunk_w);
+        if let Ok(b) = BoundingBox::new(x, crop.y, w, crop.height) {
+            if let Some(c) = b.clamp_to_frame(frame_width, frame_height) {
+                chunks.push(c);
+            }
+        }
+        if x + w >= end_x - 0.5 {
+            break;
+        }
+        x += step_w;
+    }
+
+    if chunks.is_empty() {
+        vec![crop]
+    } else {
+        chunks
+    }
+}
+
+pub(crate) fn stitch_overlapping_ocr_chunks(chunks: &[&str]) -> String {
+    let mut out = String::new();
+    for &part in chunks {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        if out.is_empty() {
+            out.push_str(part);
+            continue;
+        }
+        // Deduplicate overlapping suffix/prefix (case-insensitive) of length 2..=24 chars.
+        let out_chars: Vec<char> = out.chars().collect();
+        let part_chars: Vec<char> = part.chars().collect();
+        let max_k = out_chars.len().min(part_chars.len()).min(24);
+        let mut overlap = 0usize;
+        for k in (2..=max_k).rev() {
+            let tail = &out_chars[out_chars.len() - k..];
+            let head = &part_chars[..k];
+            if tail
+                .iter()
+                .zip(head.iter())
+                .all(|(a, b)| a.eq_ignore_ascii_case(b))
+            {
+                overlap = k;
+                break;
+            }
+        }
+        if overlap > 0 {
+            for &ch in &part_chars[overlap..] {
+                out.push(ch);
+            }
+        } else {
+            if !out.ends_with(' ') {
+                out.push(' ');
+            }
+            out.push_str(part);
+        }
+    }
+    out
+}
+
+/// Resizes `crop` proportionally to height `48` (preserving glyph aspect ratio without squishing!)
+/// and pads right into one of 5 fixed width buckets (`160`, `320`, `640`, `960`, `1280`) in PaddleOCR BGR order.
+fn preprocess_ocr_rec(frame: RawFrameView<'_>, crop: BoundingBox) -> (Vec<f32>, usize) {
+    let scale = (REC_HEIGHT as f32) / crop.height.max(1.0);
+    let content_w = ((crop.width * scale).round() as usize).clamp(16, REC_MAX_WIDTH);
+    let bucket_w = if content_w <= 160 {
+        160
+    } else if content_w <= 320 {
+        320
+    } else if content_w <= 640 {
+        640
+    } else if content_w <= 960 {
+        960
+    } else {
+        1280
+    };
+
+    let plane = REC_HEIGHT * bucket_w;
+    let mut buf = vec![0.0_f32; 3 * plane];
+    let max_fx = (frame.width - 1) as f32;
+    let max_fy = (frame.height - 1) as f32;
+
+    for dy in 0..REC_HEIGHT {
+        let sy = (crop.y + ((dy as f32) + 0.5) / scale).clamp(0.0, max_fy);
+        let y0 = sy.floor() as u32;
+        let y1 = (y0 + 1).min(frame.height - 1);
+        let wy = sy - (y0 as f32);
+
+        let mut last_b_norm = 0.0_f32;
+        let mut last_g_norm = 0.0_f32;
+        let mut last_r_norm = 0.0_f32;
+
+        for dx in 0..content_w {
+            let sx = (crop.x + ((dx as f32) + 0.5) / scale).clamp(0.0, max_fx);
+            let x0 = sx.floor() as u32;
+            let x1 = (x0 + 1).min(frame.width - 1);
+            let wx = sx - (x0 as f32);
+
+            let c00 = frame.rgba_at(x0, y0);
+            let c10 = frame.rgba_at(x1, y0);
+            let c01 = frame.rgba_at(x0, y1);
+            let c11 = frame.rgba_at(x1, y1);
+
+            let w00 = (1.0 - wx) * (1.0 - wy);
+            let w10 = wx * (1.0 - wy);
+            let w01 = (1.0 - wx) * wy;
+            let w11 = wx * wy;
+
+            let r = (c00[0] as f32) * w00
+                + (c10[0] as f32) * w10
+                + (c01[0] as f32) * w01
+                + (c11[0] as f32) * w11;
+            let g = (c00[1] as f32) * w00
+                + (c10[1] as f32) * w10
+                + (c01[1] as f32) * w01
+                + (c11[1] as f32) * w11;
+            let b = (c00[2] as f32) * w00
+                + (c10[2] as f32) * w10
+                + (c01[2] as f32) * w01
+                + (c11[2] as f32) * w11;
+
+            last_b_norm = ((b / 255.0) - 0.5) / 0.5;
+            last_g_norm = ((g / 255.0) - 0.5) / 0.5;
+            last_r_norm = ((r / 255.0) - 0.5) / 0.5;
+
+            let idx = dy * bucket_w + dx;
+            buf[idx] = last_b_norm;
+            buf[plane + idx] = last_g_norm;
+            buf[2 * plane + idx] = last_r_norm;
+        }
+
+        // Pad remaining bucket columns smoothly with the right-edge pixel value.
+        for dx in content_w..bucket_w {
+            let idx = dy * bucket_w + dx;
+            buf[idx] = last_b_norm;
+            buf[plane + idx] = last_g_norm;
+            buf[2 * plane + idx] = last_r_norm;
+        }
+    }
+    (buf, bucket_w)
+}
+
+fn detect_text_boxes_dbnet(
+    session: &OrtSession,
+    frame: RawFrameView<'_>,
+    roi: BoundingBox,
+) -> Result<Vec<BoundingBox>, Tier1Error> {
+    if roi.width > DET_MAX_TILE_DIM || roi.height > DET_MAX_TILE_DIM {
+        // 2D overlapping grid tiling (both horizontal and vertical, <= 1280x1280 with 160px overlap)
+        // keeps ultrawide desktops (2560x1080), tall portrait phone screenshots (1080x2340),
+        // and high-res camera photos (1920x2560) at 1:1 native pixel resolution!
+        let tiles = generate_ocr_2d_tiles(roi, DET_MAX_TILE_DIM, DET_TILE_OVERLAP);
+        let mut boxes = Vec::new();
+        for tile in tiles {
+            let mut tile_boxes = detect_dbnet_single_tile(session, frame, tile)?;
+            boxes.append(&mut tile_boxes);
+        }
+        return Ok(merge_text_boxes(boxes, frame.width, frame.height));
+    }
+
+    detect_dbnet_single_tile(session, frame, roi)
+}
+
+pub(crate) fn generate_ocr_2d_tiles(
+    roi: BoundingBox,
+    max_tile_dim: f32,
+    overlap: f32,
+) -> Vec<BoundingBox> {
+    let tw = max_tile_dim.min(roi.width);
+    let th = max_tile_dim.min(roi.height);
+    let xs = compute_axis_starts(roi.x, roi.width, tw, overlap);
+    let ys = compute_axis_starts(roi.y, roi.height, th, overlap);
+
+    let mut tiles = Vec::with_capacity(xs.len() * ys.len());
+    for &y in &ys {
+        for &x in &xs {
+            if let Ok(tile) = BoundingBox::new(x, y, tw, th) {
+                tiles.push(tile);
+            }
+        }
+    }
+    tiles
+}
+
+fn compute_axis_starts(origin: f32, total: f32, tile: f32, overlap: f32) -> Vec<f32> {
+    if total <= tile + 1.0 {
+        return vec![origin];
+    }
+    let stride = (tile - overlap).max(64.0);
+    let mut starts = Vec::new();
+    let mut pos = 0.0_f32;
+    while pos + tile < total {
+        starts.push(origin + pos.round());
+        pos += stride;
+    }
+    let last = origin + (total - tile).max(0.0).round();
+    if starts
+        .last()
+        .map(|&prev| (last - prev).abs() >= 16.0)
+        .unwrap_or(true)
+    {
+        starts.push(last);
+    }
+    starts
+}
+
+fn detect_dbnet_single_tile(
+    session: &OrtSession,
+    frame: RawFrameView<'_>,
+    roi: BoundingBox,
+) -> Result<Vec<BoundingBox>, Tier1Error> {
+    // Upscale tiny button crops (< 96px) by 2x for crisp small-font detection; keep normal tiles 1:1 up to 1280,
+    // and pad into fixed DirectML-friendly spatial buckets (640, 960, 1280) so shaders never recompile per size!
+    let max_dim = roi.width.max(roi.height);
+    let scale = if max_dim < 96.0 {
+        2.0
+    } else if max_dim > DET_MAX_SIDE as f32 {
+        (DET_MAX_SIDE as f32) / max_dim
+    } else {
+        1.0
+    };
+
+    let content_w = ((roi.width * scale).round() as usize).clamp(8, DET_MAX_SIDE);
+    let content_h = ((roi.height * scale).round() as usize).clamp(8, DET_MAX_SIDE);
+    let det_w = snap_det_bucket(content_w);
+    let det_h = snap_det_bucket(content_h);
+
+    let plane = det_w * det_h;
+    let mut input = vec![0.0_f32; 3 * plane];
+    let sx_scale = roi.width / (content_w as f32);
+    let sy_scale = roi.height / (content_h as f32);
+    let max_fx = (frame.width - 1) as f32;
+    let max_fy = (frame.height - 1) as f32;
+
+    for dy in 0..det_h {
+        let clamped_dy = dy.min(content_h - 1);
+        let sy = (roi.y + ((clamped_dy as f32) + 0.5) * sy_scale).clamp(0.0, max_fy) as u32;
+        let mut last_b = 0.0_f32;
+        let mut last_g = 0.0_f32;
+        let mut last_r = 0.0_f32;
+        for dx in 0..content_w {
+            let sx = (roi.x + ((dx as f32) + 0.5) * sx_scale).clamp(0.0, max_fx) as u32;
+            let [r, g, b, _] = frame.rgba_at(sx, sy);
+            last_b = ((b as f32) / 255.0 - 0.485) / 0.229;
+            last_g = ((g as f32) / 255.0 - 0.456) / 0.224;
+            last_r = ((r as f32) / 255.0 - 0.406) / 0.225;
+            let idx = dy * det_w + dx;
+            input[idx] = last_b;
+            input[plane + idx] = last_g;
+            input[2 * plane + idx] = last_r;
+        }
+        for dx in content_w..det_w {
+            let idx = dy * det_w + dx;
+            input[idx] = last_b;
+            input[plane + idx] = last_g;
+            input[2 * plane + idx] = last_r;
+        }
+    }
+
+    let (shape, prob) = session.run_nchw([1, 3, det_h, det_w], &input)?;
+    if shape.len() < 2 {
+        return Ok(Vec::new());
+    }
+    let out_h = shape[shape.len() - 2];
+    let out_w = shape[shape.len() - 1];
+    if out_h == 0 || out_w == 0 || prob.len() < out_h * out_w {
+        return Ok(Vec::new());
+    }
+
+    let valid_out_w = ((content_w * out_w) / det_w).clamp(1, out_w);
+    let valid_out_h = ((content_h * out_h) / det_h).clamp(1, out_h);
+    let mut visited = vec![false; out_h * out_w];
+    let mut queue = VecDeque::new();
+    let mut boxes = Vec::new();
+    let map_x = roi.width / (valid_out_w as f32);
+    let map_y = roi.height / (valid_out_h as f32);
+
+    for sy in 0..valid_out_h {
+        for sx in 0..valid_out_w {
+            let idx = sy * out_w + sx;
+            if visited[idx] || prob[idx] < 0.30 {
+                continue;
+            }
+            visited[idx] = true;
+            queue.push_back((sx, sy));
+            let (mut min_x, mut max_x, mut min_y, mut max_y) = (sx, sx, sy, sy);
+            let mut score_sum = 0.0_f32;
+            let mut pix_count = 0usize;
+
+            while let Some((cx, cy)) = queue.pop_front() {
+                score_sum += prob[cy * out_w + cx];
+                pix_count += 1;
+                min_x = min_x.min(cx);
+                max_x = max_x.max(cx);
+                min_y = min_y.min(cy);
+                max_y = max_y.max(cy);
+                for ny in cy.saturating_sub(1)..=(cy + 1).min(valid_out_h - 1) {
+                    for nx in cx.saturating_sub(1)..=(cx + 1).min(valid_out_w - 1) {
+                        let nidx = ny * out_w + nx;
+                        if !visited[nidx] && prob[nidx] >= 0.30 {
+                            visited[nidx] = true;
+                            queue.push_back((nx, ny));
+                        }
+                    }
+                }
+            }
+
+            if pix_count < 3 || (score_sum / (pix_count as f32)) < 0.48 {
+                continue;
+            }
+
+            let core_x = roi.x + (min_x as f32) * map_x;
+            let core_y = roi.y + (min_y as f32) * map_y;
+            let core_w = ((max_x - min_x + 1) as f32) * map_x;
+            let core_h = ((max_y - min_y + 1) as f32) * map_y;
+            if core_w < 3.0 || core_h < 3.0 {
+                continue;
+            }
+
+            // DBNet unclip dilation proportional to text core height.
+            let pad_y = (core_h * 0.45).clamp(3.0, 24.0);
+            let pad_x = (core_h * 0.65).clamp(4.0, 32.0);
+            let bx = (core_x - pad_x).max(roi.x);
+            let by = (core_y - pad_y).max(roi.y);
+            let br = (core_x + core_w + pad_x).min(roi.right());
+            let bb = (core_y + core_h + pad_y).min(roi.bottom());
+
+            if br - bx >= 8.0 && bb - by >= 8.0 {
+                if let Ok(b) = BoundingBox::new(bx, by, br - bx, bb - by) {
+                    if let Some(c) = b.clamp_to_frame(frame.width, frame.height) {
+                        boxes.push(c);
+                    }
+                }
+            }
+        }
+    }
+
+    // Sort top-to-bottom, left-to-right for deterministic reading order.
+    sort_reading_order(&mut boxes, |b| *b);
+    Ok(boxes)
+}
+
+/// Strictly transitive two-pass reading-order sort:
+/// 1. Sort all items by vertical center `cy` (tie-break by `x`, then `y`).
+/// 2. Partition consecutive items into horizontal lines while `|item_cy - line_cy| <= line_h * 0.5`.
+/// 3. Sort each line slice strictly left-to-right by `x` (tie-break by `y`).
+pub(crate) fn sort_reading_order<T>(items: &mut [T], bounds_of: impl Fn(&T) -> BoundingBox) {
+    if items.len() <= 1 {
+        return;
+    }
+
+    items.sort_by(|a, b| {
+        let ba = bounds_of(a);
+        let bb = bounds_of(b);
+        let cy_a = ba.y + ba.height * 0.5;
+        let cy_b = bb.y + bb.height * 0.5;
+        cy_a.total_cmp(&cy_b)
+            .then_with(|| ba.x.total_cmp(&bb.x))
+            .then_with(|| ba.y.total_cmp(&bb.y))
+    });
+
+    let mut line_start = 0usize;
+    while line_start < items.len() {
+        let first_b = bounds_of(&items[line_start]);
+        let line_cy = first_b.y + first_b.height * 0.5;
+        let line_h = first_b.height.max(1.0);
+        let mut line_end = line_start + 1;
+
+        while line_end < items.len() {
+            let next_b = bounds_of(&items[line_end]);
+            let next_cy = next_b.y + next_b.height * 0.5;
+            if (next_cy - line_cy).abs() <= line_h * 0.5 {
+                line_end += 1;
+            } else {
+                break;
+            }
+        }
+
+        items[line_start..line_end].sort_by(|a, b| {
+            let ba = bounds_of(a);
+            let bb = bounds_of(b);
+            ba.x.total_cmp(&bb.x).then_with(|| ba.y.total_cmp(&bb.y))
+        });
+
+        line_start = line_end;
+    }
+}
+
+fn snap_det_bucket(v: usize) -> usize {
+    if v <= 640 {
+        640
+    } else if v <= 960 {
+        960
+    } else {
+        1280
+    }
+}
+
+pub(crate) fn deduplicate_text_spans(
+    mut spans: Vec<TextSpan>,
+    frame_width: u32,
+    frame_height: u32,
+) -> Vec<TextSpan> {
+    spans.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
+    let mut kept: Vec<TextSpan> = Vec::with_capacity(spans.len());
+
+    for cand in spans {
+        let c_norm = compact_alnum(&cand.text);
+        let mut merged = false;
+        for existing in &mut kept {
+            let iou = existing.bounds.iou(&cand.bounds);
+            let max_cont = existing
+                .bounds
+                .intersection(&cand.bounds)
+                .map(|inter| {
+                    let min_a = existing.bounds.area().min(cand.bounds.area()).max(1.0);
+                    inter.area() / min_a
+                })
+                .unwrap_or(0.0);
+
+            if iou >= 0.30 || max_cont >= 0.65 {
+                let e_norm = compact_alnum(&existing.text);
+                let text_same_or_sub = !c_norm.is_empty()
+                    && (e_norm == c_norm
+                        || (c_norm.len() >= 3 && e_norm.contains(&c_norm))
+                        || (e_norm.len() >= 3 && c_norm.contains(&e_norm)));
+                if text_same_or_sub || iou >= 0.55 {
+                    if c_norm.len() > e_norm.len() && cand.confidence >= existing.confidence * 0.85
+                    {
+                        existing.text = cand.text.clone();
+                    }
+                    existing.confidence = existing.confidence.max(cand.confidence);
+                    existing.bounds = existing
+                        .bounds
+                        .union(&cand.bounds)
+                        .clamp_to_frame(frame_width, frame_height)
+                        .unwrap_or(existing.bounds);
+                    merged = true;
+                    break;
+                }
+            }
+        }
+        if !merged {
+            kept.push(cand);
+        }
+    }
+
+    sort_reading_order(&mut kept, |s| s.bounds);
+    kept
+}
+
+pub(crate) fn compact_alnum(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+pub(crate) fn merge_text_boxes(
+    mut boxes: Vec<BoundingBox>,
+    frame_width: u32,
+    frame_height: u32,
+) -> Vec<BoundingBox> {
+    boxes.sort_by(|a, b| a.y.total_cmp(&b.y).then_with(|| a.x.total_cmp(&b.x)));
+    let mut merged: Vec<BoundingBox> = Vec::with_capacity(boxes.len());
+
+    for cand in boxes {
+        let mut absorbed = false;
+        for existing in &mut merged {
+            if should_merge_seam_text_boxes(existing, &cand) {
+                *existing = existing
+                    .union(&cand)
+                    .clamp_to_frame(frame_width, frame_height)
+                    .unwrap_or(*existing);
+                absorbed = true;
+                break;
+            }
+        }
+        if !absorbed {
+            merged.push(cand);
+        }
+    }
+    merged
+}
+
+fn should_merge_seam_text_boxes(a: &BoundingBox, b: &BoundingBox) -> bool {
+    let line_h = a.height.min(b.height).max(1.0);
+    let h_gap = (a.x.max(b.x) - a.right().min(b.right())).max(0.0);
+    // Never merge distinct navbar/toolbar links separated by >= 1.15x line height.
+    if h_gap >= line_h * 1.15 {
+        return false;
+    }
+    if a.iou(b) > 0.30 {
+        return true;
+    }
+    if let Some(inter) = a.intersection(b) {
+        let min_area = a.area().min(b.area()).max(1.0);
+        // Duplicate or seam-clipped fragment inside the 160px tile overlap band.
+        if inter.area() / min_area >= 0.70 {
+            return true;
+        }
+        // Long single text line split across a horizontal tile seam (aligned vertically + overlapping horizontally).
+        let v_overlap = (a.bottom().min(b.bottom()) - a.y.max(b.y)).max(0.0);
+        let max_h = a.height.max(b.height).max(1.0);
+        let h_overlap = (a.right().min(b.right()) - a.x.max(b.x)).max(0.0);
+        if v_overlap / line_h >= 0.65 && (max_h / line_h) <= 1.6 && h_overlap >= 8.0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// CTC greedy decoder supporting BOTH post-softmax probability outputs (like `ppocr_rec.onnx`
+/// `softmax_2.tmp_0` `[1, T, 97]`) AND raw unnormalized logits:
+/// - `0` = CTC blank
+/// - `1..=charset.len()` = `charset[idx - 1]`
+/// - `> charset.len()` (e.g. PaddleOCR class `96` = `use_space_char`) = `' '`
+pub(crate) fn decode_ctc_greedy(
+    values: &[f32],
+    time_steps: usize,
+    num_classes: usize,
+    charset: &[char],
+) -> (String, f32) {
+    if time_steps == 0 || num_classes < 2 || values.len() < time_steps * num_classes {
+        return (String::new(), 0.0);
+    }
+
+    let mut out = String::new();
+    let mut prev_idx = 0usize;
+    let mut conf_sum = 0.0_f32;
+    let mut conf_count = 0usize;
+
+    for t in 0..time_steps {
+        let row = &values[t * num_classes..(t + 1) * num_classes];
+        let mut best_idx = 0usize;
+        let mut best_val = f32::NEG_INFINITY;
+        let mut min_val = f32::INFINITY;
+        let mut row_sum = 0.0_f32;
+
+        for (idx, &val) in row.iter().enumerate() {
+            if val > best_val {
+                best_val = val;
+                best_idx = idx;
+            }
+            if val < min_val {
+                min_val = val;
+            }
+            row_sum += val;
+        }
+
+        if best_idx != 0 && best_idx != prev_idx {
+            let already_probs =
+                min_val >= -1e-3 && best_val <= 1.001 && (row_sum - 1.0).abs() <= 0.08;
+            let prob = if already_probs {
+                best_val.clamp(0.0, 1.0)
+            } else {
+                let mut exp_sum = 0.0_f32;
+                for &val in row {
+                    exp_sum += (val - best_val).clamp(-40.0, 0.0).exp();
+                }
+                if exp_sum > 0.0 {
+                    (1.0 / exp_sum).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                }
+            };
+
+            let ch_opt = if best_idx <= charset.len() {
+                charset.get(best_idx - 1).copied()
+            } else {
+                Some(' ')
+            };
+            if let Some(ch) = ch_opt {
+                out.push(ch);
+                conf_sum += prob;
+                conf_count += 1;
+            }
+        }
+        prev_idx = best_idx;
+    }
+
+    let mean_conf = if conf_count > 0 {
+        (conf_sum / (conf_count as f32)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (out, mean_conf)
+}
+
+// ============================================================================
+// Offline Zero-Download 5x7 Bitmap Font + Segmentation OCR (used ONLY when ONNX OCR is absent)
+// ============================================================================
+
+const FONT_5X7: &[(char, [u8; 7])] = &[
+    ('A', [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001]),
+    ('B', [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110]),
+    ('C', [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110]),
+    ('D', [0b11100, 0b10010, 0b10001, 0b10001, 0b10001, 0b10010, 0b11100]),
+    ('E', [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111]),
+    ('F', [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000]),
+    ('G', [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110]),
+    ('H', [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001]),
+    ('I', [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110]),
+    ('J', [0b00111, 0b00010, 0b00010, 0b00010, 0b10010, 0b10010, 0b01100]),
+    ('K', [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001]),
+    ('L', [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111]),
+    ('M', [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001]),
+    ('N', [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001]),
+    ('O', [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110]),
+    ('P', [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000]),
+    ('Q', [0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101]),
+    ('R', [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001]),
+    ('S', [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110]),
+    ('T', [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100]),
+    ('U', [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110]),
+    ('V', [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100]),
+    ('W', [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001]),
+    ('X', [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001]),
+    ('Y', [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100]),
+    ('Z', [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111]),
+    ('0', [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110]),
+    ('1', [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110]),
+    ('2', [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111]),
+    ('3', [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110]),
+    ('4', [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010]),
+    ('5', [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110]),
+    ('6', [0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110]),
+    ('7', [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000]),
+    ('8', [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110]),
+    ('9', [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110]),
+    ('-', [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000]),
+    ('+', [0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000]),
+    ('.', [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100]),
+    (':', [0b00000, 0b01100, 0b01100, 0b00000, 0b01100, 0b01100, 0b00000]),
+    ('/', [0b00001, 0b00010, 0b00100, 0b00100, 0b01000, 0b10000, 0b00000]),
+];
+
+pub fn render_text_5x7(
+    frame: &mut RawFrame,
+    x0: u32,
+    y0: u32,
+    scale: u32,
+    text: &str,
+    color: [u8; 4],
+) {
+    let s = scale.max(1);
+    let mut cursor_x = x0;
+    for ch in text.chars() {
+        let upper = ch.to_ascii_uppercase();
+        if upper == ' ' {
+            cursor_x = cursor_x.saturating_add(4 * s);
+            continue;
+        }
+        if let Some((_, rows)) = FONT_5X7.iter().find(|&&(c, _)| c == upper) {
+            for (ry, &bits) in rows.iter().enumerate() {
+                for rx in 0..5u32 {
+                    if (bits >> (4 - rx)) & 1 == 1 {
+                        for sy in 0..s {
+                            for sx in 0..s {
+                                let px = cursor_x + rx * s + sx;
+                                let py = y0 + (ry as u32) * s + sy;
+                                if px < frame.width && py < frame.height {
+                                    let idx =
+                                        ((py as usize) * (frame.width as usize) + (px as usize)) * 4;
+                                    frame.rgba[idx..idx + 4].copy_from_slice(&color);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            cursor_x = cursor_x.saturating_add(6 * s);
+        } else {
+            cursor_x = cursor_x.saturating_add(4 * s);
+        }
+    }
+}
+
+pub(crate) struct GlyphOcr;
+
+impl GlyphOcr {
+    pub fn recognize_region(frame: RawFrameView<'_>, roi: BoundingBox) -> Vec<TextSpan> {
+        let Some(clamped) = roi.clamp_to_frame(frame.width, frame.height) else {
+            return Vec::new();
+        };
+        let x0 = clamped.x as u32;
+        let y0 = clamped.y as u32;
+        let w = (clamped.width as u32).min(frame.width - x0) as usize;
+        let h = (clamped.height as u32).min(frame.height - y0) as usize;
+        if w < 5 || h < 5 {
+            return Vec::new();
+        }
+
+        let inset_x = if w >= 36 && h >= 28 {
+            4usize
+        } else if w >= 24 && h >= 22 {
+            2usize
+        } else {
+            0usize
+        };
+        let inset_y = if h >= 28 {
+            4usize
+        } else if h >= 22 {
+            2usize
+        } else {
+            0usize
+        };
+        let iw = w - 2 * inset_x;
+        let ih = h - 2 * inset_y;
+        if iw < 5 || ih < 5 {
+            return Vec::new();
+        }
+
+        let mut luma = vec![0.0_f32; iw * ih];
+        let mut border_sum = 0.0_f32;
+        let mut border_cnt = 0u32;
+        let mut min_l = 255.0_f32;
+        let mut max_l = 0.0_f32;
+
+        for y in 0..ih {
+            for x in 0..iw {
+                let l = frame.luma_at(x0 + (inset_x + x) as u32, y0 + (inset_y + y) as u32);
+                luma[y * iw + x] = l;
+                min_l = min_l.min(l);
+                max_l = max_l.max(l);
+                if x == 0 || x == iw - 1 || y == 0 || y == ih - 1 {
+                    border_sum += l;
+                    border_cnt += 1;
+                }
+            }
+        }
+
+        if max_l - min_l < 35.0 {
+            return Vec::new();
+        }
+        let bg_luma = border_sum / (border_cnt.max(1) as f32);
+        let dark_ink = (bg_luma - min_l) >= (max_l - bg_luma);
+        let threshold = if dark_ink {
+            bg_luma - (bg_luma - min_l) * 0.45
+        } else {
+            bg_luma + (max_l - bg_luma) * 0.45
+        };
+
+        let mut fg = vec![false; iw * ih];
+        let mut row_counts = vec![0usize; ih];
+        for (y, row_count) in row_counts.iter_mut().enumerate() {
+            let mut cnt = 0usize;
+            for x in 0..iw {
+                let l = luma[y * iw + x];
+                let is_fg = if dark_ink { l < threshold } else { l > threshold };
+                if is_fg {
+                    fg[y * iw + x] = true;
+                    cnt += 1;
+                }
+            }
+            *row_count = cnt;
+        }
+
+        let mut bands: Vec<(usize, usize)> = Vec::new();
+        let mut in_band = false;
+        let mut band_start = 0usize;
+        for (y, &cnt) in row_counts.iter().enumerate() {
+            let active = cnt >= 2 && cnt < (iw * 9) / 10;
+            if active && !in_band {
+                in_band = true;
+                band_start = y;
+            } else if !active && in_band {
+                if y - band_start >= 5 {
+                    bands.push((band_start, y));
+                }
+                in_band = false;
+            }
+        }
+        if in_band && ih - band_start >= 5 {
+            bands.push((band_start, ih));
+        }
+
+        let mut spans = Vec::new();
+        for (by0, by1) in bands {
+            if let Some(span) = recognize_line_band(
+                &fg,
+                iw,
+                x0 + inset_x as u32,
+                y0 + inset_y as u32,
+                by0,
+                by1,
+            ) {
+                spans.push(span);
+            }
+        }
+        spans
+    }
+}
+
+fn recognize_line_band(
+    fg: &[bool],
+    iw: usize,
+    origin_x: u32,
+    origin_y: u32,
+    by0: usize,
+    by1: usize,
+) -> Option<TextSpan> {
+    let band_h = by1 - by0;
+    let mut col_counts = vec![0usize; iw];
+    for (x, col_count) in col_counts.iter_mut().enumerate() {
+        let mut cnt = 0usize;
+        for y in by0..by1 {
+            if fg[y * iw + x] {
+                cnt += 1;
+            }
+        }
+        *col_count = cnt;
+    }
+
+    let mut char_runs: Vec<(usize, usize)> = Vec::new();
+    let mut in_char = false;
+    let mut c_start = 0usize;
+    for (x, &cnt) in col_counts.iter().enumerate() {
+        if cnt > 0 && !in_char {
+            in_char = true;
+            c_start = x;
+        } else if cnt == 0 && in_char {
+            if x - c_start >= 1 {
+                char_runs.push((c_start, x));
+            }
+            in_char = false;
+        }
+    }
+    if in_char && iw - c_start >= 1 {
+        char_runs.push((c_start, iw));
+    }
+
+    let line_h = band_h as f32;
+    let mut split_runs: Vec<(usize, usize)> = Vec::with_capacity(char_runs.len());
+    for &(a, b) in &char_runs {
+        let w = (b - a) as f32;
+        if w >= line_h * 1.25 && w <= line_h * 2.6 {
+            let parts = ((w / (line_h * 0.72)).round() as usize).clamp(2, 4);
+            for p in 0..parts {
+                let sa = a + (p * (b - a)) / parts;
+                let sb = a + ((p + 1) * (b - a)) / parts;
+                if sb > sa {
+                    split_runs.push((sa, sb));
+                }
+            }
+        } else {
+            split_runs.push((a, b));
+        }
+    }
+    let char_runs = split_runs;
+
+    if char_runs.is_empty() || char_runs.len() > 64 {
+        return None;
+    }
+
+    let mut widths: Vec<usize> = char_runs.iter().map(|&(a, b)| b - a).collect();
+    widths.sort_unstable();
+    let median_w = widths[widths.len() / 2].max(2);
+    let space_gap = ((median_w as f32) * 0.65).max(3.0);
+
+    let mut text = String::new();
+    let mut conf_sum = 0.0_f32;
+    let mut char_count = 0usize;
+    let mut prev_end: Option<usize> = None;
+
+    for &(cx0, cx1) in &char_runs {
+        if (cx1 - cx0) as f32 > (band_h as f32) * 2.6 {
+            continue;
+        }
+        let mut cy0 = by1;
+        let mut cy1 = by0;
+        for y in by0..by1 {
+            for x in cx0..cx1 {
+                if fg[y * iw + x] {
+                    cy0 = cy0.min(y);
+                    cy1 = cy1.max(y + 1);
+                }
+            }
+        }
+        if cy1 <= cy0 {
+            continue;
+        }
+
+        if let Some(pe) = prev_end {
+            if (cx0.saturating_sub(pe)) as f32 >= space_gap && !text.is_empty() {
+                text.push(' ');
+            }
+        }
+
+        let (ch, score) = match_glyph_5x7(fg, iw, cx0, cy0, cx1, cy1, band_h);
+        if score >= 0.45 {
+            text.push(ch);
+            conf_sum += score;
+            char_count += 1;
+            prev_end = Some(cx1);
+        }
+    }
+
+    if char_count == 0 {
+        return None;
+    }
+    let mean_conf = (conf_sum / (char_count as f32)).clamp(0.0, 1.0);
+    if mean_conf < 0.56 {
+        return None;
+    }
+
+    let first_x = char_runs.first()?.0;
+    let last_x = char_runs.last()?.1;
+    let bounds = BoundingBox::new(
+        (origin_x + first_x as u32) as f32,
+        (origin_y + by0 as u32) as f32,
+        (last_x - first_x).max(1) as f32,
+        band_h.max(1) as f32,
+    )
+    .ok()?;
+
+    Some(TextSpan {
+        bounds,
+        text: text.trim().to_string(),
+        confidence: mean_conf,
+    })
+}
+
+fn match_glyph_5x7(
+    fg: &[bool],
+    iw: usize,
+    cx0: usize,
+    cy0: usize,
+    cx1: usize,
+    cy1: usize,
+    band_h: usize,
+) -> (char, f32) {
+    let cw = (cx1 - cx0) as f32;
+    let ch_h = (cy1 - cy0) as f32;
+
+    let mut grid = [0.0_f32; 35];
+    for gy in 0..7usize {
+        let sy0 = cy0 + ((gy * (cy1 - cy0)) / 7);
+        let sy1 = (cy0 + (((gy + 1) * (cy1 - cy0)) / 7)).max(sy0 + 1).min(cy1);
+        for gx in 0..5usize {
+            let sx0 = cx0 + ((gx * (cx1 - cx0)) / 5);
+            let sx1 = (cx0 + (((gx + 1) * (cx1 - cx0)) / 5)).max(sx0 + 1).min(cx1);
+            let mut on = 0u32;
+            let mut tot = 0u32;
+            for y in sy0..sy1 {
+                for x in sx0..sx1 {
+                    if fg[y * iw + x] {
+                        on += 1;
+                    }
+                    tot += 1;
+                }
+            }
+            grid[gy * 5 + gx] = if tot > 0 { (on as f32) / (tot as f32) } else { 0.0 };
+        }
+    }
+
+    let height_ratio = ch_h / (band_h.max(1) as f32);
+    let aspect = cw / ch_h.max(1.0);
+
+    let mut best_char = '?';
+    let mut best_score = 0.0_f32;
+
+    for &(candidate, rows) in FONT_5X7 {
+        let mut inter = 0.0_f32;
+        let mut union = 0.0_f32;
+        let mut match_cells = 0.0_f32;
+        let mut tmpl_min_x = 5usize;
+        let mut tmpl_max_x = 0usize;
+        let mut tmpl_min_y = 7usize;
+        let mut tmpl_max_y = 0usize;
+
+        for (ry, &bits) in rows.iter().enumerate() {
+            for rx in 0..5usize {
+                if ((bits >> (4 - rx)) & 1) == 1 {
+                    tmpl_min_x = tmpl_min_x.min(rx);
+                    tmpl_max_x = tmpl_max_x.max(rx + 1);
+                    tmpl_min_y = tmpl_min_y.min(ry);
+                    tmpl_max_y = tmpl_max_y.max(ry + 1);
+                }
+            }
+        }
+        let tw = (tmpl_max_x.saturating_sub(tmpl_min_x)).max(1);
+        let th = (tmpl_max_y.saturating_sub(tmpl_min_y)).max(1);
+
+        for gy in 0..7usize {
+            let ty = (tmpl_min_y + (gy * th) / 7).min(6);
+            for gx in 0..5usize {
+                let tx = (tmpl_min_x + (gx * tw) / 5).min(4);
+                let tv = if ((rows[ty] >> (4 - tx)) & 1) == 1 {
+                    1.0_f32
+                } else {
+                    0.0_f32
+                };
+                let gv = grid[gy * 5 + gx];
+                inter += gv.min(tv);
+                union += gv.max(tv);
+                match_cells += 1.0 - (gv - tv).abs();
+            }
+        }
+
+        let iou = if union > 0.0 { inter / union } else { 0.0 };
+        let acc = match_cells / 35.0;
+
+        let expected_aspect = (tw as f32) / (th as f32);
+        let aspect_penalty = ((aspect - expected_aspect).abs() * 0.25).min(0.35);
+        let expected_height_ratio = (th as f32) / 7.0;
+        let height_penalty = ((height_ratio - expected_height_ratio).abs() * 0.3).min(0.3);
+
+        let score = (0.65 * iou + 0.35 * acc - aspect_penalty - height_penalty).clamp(0.0, 1.0);
+        if score > best_score {
+            best_score = score;
+            best_char = candidate;
+        }
+    }
+
+    (best_char, best_score)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ctc_greedy_decoder_handles_both_logits_and_post_softmax_probs_with_space_token() {
+        let charset = vec!['A', 'B', 'C', 'S', 'V', 'E'];
+        // Raw logits test: [S, S, blank, A, V, E, E] -> "SAVE"
+        let seq = [4usize, 4, 0, 1, 5, 6, 6];
+        let num_classes = 7usize;
+        let mut logits = vec![-5.0_f32; seq.len() * num_classes];
+        for (t, &cls) in seq.iter().enumerate() {
+            logits[t * num_classes + cls] = 5.0;
+        }
+
+        let (text, conf) = decode_ctc_greedy(&logits, seq.len(), num_classes, &charset);
+        assert_eq!(text, "SAVE");
+        assert!(conf > 0.95, "expected >0.95, got {conf}");
+
+        // Post-softmax probabilities test including PaddleOCR trailing space class (charset.len() + 1 = 7):
+        // [S(4), A(1), V(5), E(6), space(7), A(1)] -> "SAVE A"
+        let prob_seq = [4usize, 1, 5, 6, 7, 1];
+        let prob_classes = 8usize;
+        let mut probs = vec![0.01_f32 / 7.0; prob_seq.len() * prob_classes];
+        for (t, &cls) in prob_seq.iter().enumerate() {
+            probs[t * prob_classes + cls] = 0.99;
+        }
+        let (p_text, p_conf) = decode_ctc_greedy(&probs, prob_seq.len(), prob_classes, &charset);
+        assert_eq!(p_text, "SAVE A");
+        assert!(p_conf > 0.98, "expected >0.98, got {p_conf}");
+    }
+
+    #[test]
+    fn built_in_glyph_ocr_reads_rendered_ui_labels() {
+        let mut frame = RawFrame::solid(240, 80, [30, 110, 230, 255], 100);
+        render_text_5x7(&mut frame, 24, 24, 2, "SAVE FILE", [255, 255, 255, 255]);
+
+        let roi = BoundingBox::new(0.0, 0.0, 240.0, 80.0).unwrap();
+        let spans = GlyphOcr::recognize_region(frame.as_view(), roi);
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].text, "SAVE FILE");
+        assert!(spans[0].confidence > 0.85, "got {}", spans[0].confidence);
+    }
+
+    #[test]
+    fn ocr_2d_tiling_covers_portrait_and_merges_seam_split_lines() {
+        // Portrait 1080x2340 phone screenshot -> 1x2 tiles; 1920x2560 camera photo -> 2x3 tiles.
+        let portrait = BoundingBox::new(0.0, 0.0, 1080.0, 2340.0).unwrap();
+        let p_tiles = generate_ocr_2d_tiles(portrait, DET_MAX_TILE_DIM, DET_TILE_OVERLAP);
+        assert_eq!(p_tiles.len(), 2);
+        assert!((p_tiles.last().unwrap().bottom() - 2340.0).abs() < 1e-3);
+
+        let camera = BoundingBox::new(0.0, 0.0, 1920.0, 2560.0).unwrap();
+        let c_tiles = generate_ocr_2d_tiles(camera, DET_MAX_TILE_DIM, DET_TILE_OVERLAP);
+        assert_eq!(c_tiles.len(), 6);
+        assert!((c_tiles.last().unwrap().right() - 1920.0).abs() < 1e-3);
+        assert!((c_tiles.last().unwrap().bottom() - 2560.0).abs() < 1e-3);
+
+        // Wide BIOS header split across horizontal tile seam [0..1280] and [1120..1920] reunites into 1 box!
+        let left_half = BoundingBox::new(180.0, 40.0, 1100.0, 24.0).unwrap();
+        let right_half = BoundingBox::new(1120.0, 41.0, 560.0, 24.0).unwrap();
+        let separate_btn = BoundingBox::new(200.0, 120.0, 140.0, 28.0).unwrap();
+        let merged = merge_text_boxes(vec![left_half, right_half, separate_btn], 1920, 2560);
+        assert_eq!(merged.len(), 2);
+        assert!((merged[0].x - 180.0).abs() < 1e-3);
+        assert!((merged[0].right() - 1680.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn reading_order_sort_is_transitive_on_dense_jittered_boxes() {
+        // Construct 200 boxes with gradually drifting y-coordinates that previously tripped
+        // Rust's intransitive sort_by panic on dense desktops.
+        let mut boxes: Vec<BoundingBox> = (0..200)
+            .map(|i| {
+                let x = ((i * 73) % 1800) as f32;
+                let y = (i as f32) * 3.5;
+                let h = 16.0 + ((i % 5) as f32) * 4.0;
+                BoundingBox::new(x, y, 80.0, h).unwrap()
+            })
+            .collect();
+
+        sort_reading_order(&mut boxes, |b| *b);
+        assert_eq!(boxes.len(), 200);
+
+        // Verify simple 2-line reading order: top line left-to-right, then bottom line left-to-right.
+        let mut two_lines = vec![
+            BoundingBox::new(200.0, 102.0, 50.0, 20.0).unwrap(),
+            BoundingBox::new(10.0, 100.0, 50.0, 20.0).unwrap(),
+            BoundingBox::new(220.0, 12.0, 50.0, 20.0).unwrap(),
+            BoundingBox::new(20.0, 10.0, 50.0, 20.0).unwrap(),
+        ];
+        sort_reading_order(&mut two_lines, |b| *b);
+        assert!((two_lines[0].x - 20.0).abs() < 1e-3 && (two_lines[0].y - 10.0).abs() < 1e-3);
+        assert!((two_lines[1].x - 220.0).abs() < 1e-3 && (two_lines[1].y - 12.0).abs() < 1e-3);
+        assert!((two_lines[2].x - 10.0).abs() < 1e-3 && (two_lines[2].y - 100.0).abs() < 1e-3);
+        assert!((two_lines[3].x - 200.0).abs() < 1e-3 && (two_lines[3].y - 102.0).abs() < 1e-3);
+    }
+}
