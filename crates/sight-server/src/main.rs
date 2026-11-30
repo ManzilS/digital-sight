@@ -48,15 +48,22 @@ async fn main() {
             String::from("disabled (set SIGHT_VLM_ENDPOINT to enable)")
         }
     );
-    println!(
-        "  Auth: {}",
-        if config.token.is_some() {
-            "bearer token enabled (SIGHT_TOKEN)"
-        } else {
-            "open loopback (set SIGHT_TOKEN to require Bearer auth)"
+    match (&config.token, config.token_generated) {
+        (Some(token), true) => {
+            println!("  Auth: bearer token (generated for this run; set SIGHT_TOKEN to choose one)");
+            println!("  Token: {token}");
+            // The token goes in the URL fragment, which browsers never send to the server.
+            println!("  Live Visual HUD: http://{addr}/#token={token}");
         }
-    );
-    println!("  Live Visual HUD: http://{addr}/");
+        (Some(_), false) => {
+            println!("  Auth: bearer token (SIGHT_TOKEN)");
+            println!("  Live Visual HUD: http://{addr}/#token=<your SIGHT_TOKEN>");
+        }
+        (None, _) => {
+            println!("  Auth: OFF (SIGHT_TOKEN=none). Any local process can read the screen.");
+            println!("  Live Visual HUD: http://{addr}/");
+        }
+    }
 
     if let Err(err) = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())

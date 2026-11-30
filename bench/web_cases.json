@@ -1,0 +1,661 @@
+{
+  "images": {
+    "web_wikipedia_portal.png": [
+      1440,
+      900
+    ],
+    "web_hackernews.png": [
+      1440,
+      900
+    ],
+    "web_python_org.png": [
+      1440,
+      900
+    ],
+    "web_github_home.png": [
+      1440,
+      900
+    ],
+    "web_mdn_home.png": [
+      1440,
+      900
+    ],
+    "web_duckduckgo.png": [
+      1440,
+      900
+    ],
+    "web_weather_gov.png": [
+      1440,
+      900
+    ],
+    "web_archive_org.png": [
+      1440,
+      900
+    ],
+    "web_duckduckgo_mobile.png": [
+      1170,
+      2532
+    ],
+    "web_wikipedia_mobile.png": [
+      1170,
+      2532
+    ]
+  },
+  "cases": [
+    {
+      "id": "wikipedia-portal-search",
+      "image": "web_wikipedia_portal.png",
+      "target": "Search Wikipedia",
+      "role_hint": null,
+      "box": [
+        495,
+        472,
+        394,
+        44
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "text-field"
+      ]
+    },
+    {
+      "id": "wikipedia-portal-english",
+      "image": "web_wikipedia_portal.png",
+      "target": "English",
+      "role_hint": null,
+      "box": [
+        509,
+        137,
+        156,
+        46
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "link",
+        "distractor:language list"
+      ]
+    },
+    {
+      "id": "wikipedia-portal-search-button",
+      "image": "web_wikipedia_portal.png",
+      "target": "Search",
+      "role_hint": null,
+      "box": [
+        889,
+        472,
+        56,
+        44
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "icon-only",
+        "button"
+      ]
+    },
+    {
+      "id": "wikipedia-portal-download-app",
+      "image": "web_wikipedia_portal.png",
+      "target": "Download Wikipedia for Android or iOS",
+      "role_hint": null,
+      "box": [
+        145,
+        781,
+        244,
+        17
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "link",
+        "small-text"
+      ]
+    },
+    {
+      "id": "hackernews-login",
+      "image": "web_hackernews.png",
+      "target": "login",
+      "role_hint": null,
+      "box": [
+        1287,
+        12,
+        32,
+        16
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "link",
+        "small-text"
+      ]
+    },
+    {
+      "id": "hackernews-new",
+      "image": "web_hackernews.png",
+      "target": "new",
+      "role_hint": null,
+      "box": [
+        245,
+        12,
+        27,
+        16
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "link",
+        "small-text",
+        "distractor:many short links"
+      ]
+    },
+    {
+      "id": "hackernews-submit",
+      "image": "web_hackernews.png",
+      "target": "submit",
+      "role_hint": null,
+      "box": [
+        548,
+        12,
+        46,
+        16
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "link",
+        "small-text"
+      ]
+    },
+    {
+      "id": "python-org-donate",
+      "image": "web_python_org.png",
+      "target": "Donate",
+      "role_hint": null,
+      "box": [
+        786,
+        94,
+        75,
+        32
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "button"
+      ]
+    },
+    {
+      "id": "python-org-go",
+      "image": "web_python_org.png",
+      "target": "GO",
+      "role_hint": null,
+      "box": [
+        1157,
+        87,
+        46,
+        40
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "button"
+      ]
+    },
+    {
+      "id": "python-org-downloads",
+      "image": "web_python_org.png",
+      "target": "Downloads",
+      "role_hint": null,
+      "box": [
+        378,
+        162,
+        131,
+        53
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "nav",
+        "distractor:Downloads sections"
+      ]
+    },
+    {
+      "id": "python-org-search-field",
+      "image": "web_python_org.png",
+      "target": "Search",
+      "role_hint": null,
+      "box": [
+        922,
+        90,
+        224,
+        37
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "text-field"
+      ]
+    },
+    {
+      "id": "github-home-sign-in",
+      "image": "web_github_home.png",
+      "target": "Sign in",
+      "role_hint": null,
+      "box": [
+        1186,
+        18,
+        72,
+        32
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "link"
+      ]
+    },
+    {
+      "id": "github-home-sign-up",
+      "image": "web_github_home.png",
+      "target": "Sign up",
+      "role_hint": null,
+      "box": [
+        1266,
+        18,
+        78,
+        32
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "button",
+        "distractor:Sign up for GitHub"
+      ]
+    },
+    {
+      "id": "mdn-home-learn",
+      "image": "web_mdn_home.png",
+      "target": "Learn",
+      "role_hint": null,
+      "box": [
+        748,
+        106,
+        107,
+        37
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "nav",
+        "menu",
+        "dark-theme"
+      ]
+    },
+    {
+      "id": "mdn-home-tools",
+      "image": "web_mdn_home.png",
+      "target": "Tools",
+      "role_hint": null,
+      "box": [
+        855,
+        106,
+        105,
+        37
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "nav",
+        "menu",
+        "dark-theme"
+      ]
+    },
+    {
+      "id": "mdn-home-search",
+      "image": "web_mdn_home.png",
+      "target": "Search",
+      "role_hint": null,
+      "box": [
+        545,
+        413,
+        158,
+        78
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "web",
+        "button",
+        "dark-theme",
+        "distractor:header search icon"
+      ]
+    },
+    {
+      "id": "mdn-home-blog",
+      "image": "web_mdn_home.png",
+      "target": "Blog",
+      "role_hint": null,
+      "box": [
+        1047,
+        106,
+        56,
+        36
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "nav",
+        "dark-theme",
+        "distractor:Blog card label",
+        "dom-matches:2"
+      ]
+    },
+    {
+      "id": "duckduckgo-search-field",
+      "image": "web_duckduckgo.png",
+      "target": "Search privately",
+      "role_hint": null,
+      "box": [
+        395,
+        43,
+        462,
+        32
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "text-field",
+        "placeholder"
+      ]
+    },
+    {
+      "id": "duckduckgo-default-search",
+      "image": "web_duckduckgo.png",
+      "target": "Set As Default Search",
+      "role_hint": null,
+      "box": [
+        464,
+        545,
+        216,
+        36
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "button"
+      ]
+    },
+    {
+      "id": "duckduckgo-download-browser",
+      "image": "web_duckduckgo.png",
+      "target": "Download Browser",
+      "role_hint": null,
+      "box": [
+        760,
+        545,
+        216,
+        36
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "button"
+      ]
+    },
+    {
+      "id": "duckduckgo-ask-ai",
+      "image": "web_duckduckgo.png",
+      "target": "Ask AI",
+      "role_hint": null,
+      "box": [
+        961,
+        45,
+        94,
+        28
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "toggle",
+        "small-text"
+      ]
+    },
+    {
+      "id": "duckduckgo-ai-settings",
+      "image": "web_duckduckgo.png",
+      "target": "AI Settings",
+      "role_hint": null,
+      "box": [
+        1258,
+        780,
+        118,
+        36
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "button",
+        "small-text"
+      ]
+    },
+    {
+      "id": "weather-gov-go",
+      "image": "web_weather_gov.png",
+      "target": "Go",
+      "role_hint": null,
+      "box": [
+        355,
+        138,
+        35,
+        21
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "button",
+        "small-text"
+      ]
+    },
+    {
+      "id": "weather-gov-forecast",
+      "image": "web_weather_gov.png",
+      "target": "FORECAST",
+      "role_hint": null,
+      "box": [
+        335,
+        75,
+        69,
+        15
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "nav",
+        "all-caps"
+      ]
+    },
+    {
+      "id": "weather-gov-safety",
+      "image": "web_weather_gov.png",
+      "target": "SAFETY",
+      "role_hint": null,
+      "box": [
+        596,
+        75,
+        49,
+        15
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "nav",
+        "all-caps"
+      ]
+    },
+    {
+      "id": "weather-gov-location",
+      "image": "web_weather_gov.png",
+      "target": "Enter location",
+      "role_hint": null,
+      "box": [
+        250,
+        135,
+        101,
+        29
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "web",
+        "text-field",
+        "placeholder"
+      ]
+    },
+    {
+      "id": "archive-org-donate",
+      "image": "web_archive_org.png",
+      "target": "Donate",
+      "role_hint": null,
+      "box": [
+        747,
+        60,
+        68,
+        14
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "button",
+        "distractor:donate banner"
+      ]
+    },
+    {
+      "id": "archive-org-sign-up",
+      "image": "web_archive_org.png",
+      "target": "Sign up",
+      "role_hint": null,
+      "box": [
+        1202,
+        18,
+        57,
+        16
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "link",
+        "small-text"
+      ]
+    },
+    {
+      "id": "archive-org-log-in",
+      "image": "web_archive_org.png",
+      "target": "Log in",
+      "role_hint": null,
+      "box": [
+        1271,
+        18,
+        47,
+        16
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "link",
+        "small-text"
+      ]
+    },
+    {
+      "id": "duckduckgo-mobile-search-field",
+      "image": "web_duckduckgo_mobile.png",
+      "target": "Search privately",
+      "role_hint": null,
+      "box": [
+        126,
+        1022,
+        852,
+        60
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "text-field",
+        "mobile"
+      ]
+    },
+    {
+      "id": "duckduckgo-mobile-get-browser",
+      "image": "web_duckduckgo_mobile.png",
+      "target": "Get DuckDuckGo Browser",
+      "role_hint": null,
+      "box": [
+        138,
+        2298,
+        894,
+        102
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "button",
+        "mobile",
+        "popup"
+      ]
+    },
+    {
+      "id": "duckduckgo-mobile-duck-ai",
+      "image": "web_duckduckgo_mobile.png",
+      "target": "Duck.ai",
+      "role_hint": null,
+      "box": [
+        737,
+        36,
+        289,
+        102
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "web",
+        "link",
+        "mobile",
+        "distractor:Duck.ai tab",
+        "dom-matches:2"
+      ]
+    },
+    {
+      "id": "wikipedia-mobile-search",
+      "image": "web_wikipedia_mobile.png",
+      "target": "Search Wikipedia",
+      "role_hint": null,
+      "box": [
+        846,
+        15,
+        132,
+        132
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "web",
+        "icon-only",
+        "mobile"
+      ]
+    },
+    {
+      "id": "wikipedia-mobile-menu",
+      "image": "web_wikipedia_mobile.png",
+      "target": "Open main menu",
+      "role_hint": null,
+      "box": [
+        12,
+        15,
+        132,
+        132
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "web",
+        "icon-only",
+        "mobile",
+        "hamburger"
+      ]
+    }
+  ]
+}

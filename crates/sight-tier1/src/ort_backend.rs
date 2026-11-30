@@ -17,21 +17,65 @@ fn ort_env() -> Result<&'static Environment, Tier1Error> {
         .map_err(|msg| Tier1Error::ModelLoad(msg.clone()))
 }
 
+/// CPU inference threads: half the logical cores (about one per physical core), at least 2
+/// and at most 12. `SIGHT_CPU_THREADS` overrides it.
+fn cpu_threads() -> usize {
+    if let Some(n) = std::env::var("SIGHT_CPU_THREADS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|&n| n > 0)
+    {
+        return n;
+    }
+    let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
+    (logical / 2).clamp(2, 12)
+}
+
 fn build_cpu_session(env: &Environment, path: &Path) -> Result<Session, Tier1Error> {
     let mut builder = Session::builder(env)
         .map_err(|e| Tier1Error::ModelLoad(format!("ORT session builder error: {e}")))?
         .with_optimization_level(GraphOptimizationLevel::Level3)
         .map_err(|e| Tier1Error::ModelLoad(format!("ORT optimization level error: {e}")))?
-        .with_intra_threads(4)
+        .with_intra_threads(cpu_threads())
         .map_err(|e| Tier1Error::ModelLoad(format!("ORT intra threads error: {e}")))?;
+    // SIGHT_LOW_MEMORY=1: no CPU memory arena. Measured on the benchmark's 12 MP photos: peak
+    // memory 952 -> 664 MB, cold queries about 9% slower.
+    if std::env::var("SIGHT_LOW_MEMORY").is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes")) {
+        builder = builder
+            .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])
+            .map_err(|e| Tier1Error::ModelLoad(format!("ORT CPU provider error: {e}")))?;
+    }
 
     builder
         .commit_from_file(path)
         .map_err(|e| Tier1Error::ModelLoad(format!("failed to load ONNX model {:?}: {e}", path)))
 }
 
+/// Some graph fusions produce operators DirectML rejects ("The parameter is incorrect"), so
+/// retry with fewer optimizations before giving up on the GPU.
 #[cfg(windows)]
 fn try_build_directml_session(env: &Environment, path: &Path) -> Result<Session, String> {
+    let mut last_err = String::new();
+    for level in [
+        GraphOptimizationLevel::Level3,
+        GraphOptimizationLevel::Level2,
+        GraphOptimizationLevel::Level1,
+        GraphOptimizationLevel::Disable,
+    ] {
+        match try_build_directml_session_at(env, path, level) {
+            Ok(session) => return Ok(session),
+            Err(err) => last_err = err,
+        }
+    }
+    Err(last_err)
+}
+
+#[cfg(windows)]
+fn try_build_directml_session_at(
+    env: &Environment,
+    path: &Path,
+    level: GraphOptimizationLevel,
+) -> Result<Session, String> {
     let dml = ort::ep::DirectML::default()
         .with_performance_preference(ort::ep::directml::PerformancePreference::HighPerformance)
         .build()
@@ -43,7 +87,7 @@ fn try_build_directml_session(env: &Environment, path: &Path) -> Result<Session,
         .map_err(|e| e.to_string())?
         .with_memory_pattern(false)
         .map_err(|e| e.to_string())?
-        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .with_optimization_level(level)
         .map_err(|e| e.to_string())?
         .with_execution_providers([dml])
         .map_err(|e| e.to_string())?;
@@ -63,12 +107,22 @@ impl OrtSession {
 
         #[cfg(windows)]
         if prefer_gpu {
-            if let Ok(session) = try_build_directml_session(env, path) {
-                return Ok(Self {
-                    model_path: path.to_path_buf(),
-                    inner: Mutex::new((session, "directml")),
-                    prefer_f16_input: AtomicBool::new(false),
-                });
+            match try_build_directml_session(env, path) {
+                Ok(session) => {
+                    return Ok(Self {
+                        model_path: path.to_path_buf(),
+                        inner: Mutex::new((session, "directml")),
+                        prefer_f16_input: AtomicBool::new(false),
+                    });
+                }
+                Err(err) => {
+                    let name = path.file_name().map_or_else(
+                        || path.display().to_string(),
+                        |n| n.to_string_lossy().into_owned(),
+                    );
+                    let first = err.lines().next().unwrap_or("").trim().to_string();
+                    eprintln!("note: DirectML could not load {name}; running it on CPU ({first})");
+                }
             }
         }
 

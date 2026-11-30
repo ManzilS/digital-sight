@@ -1,0 +1,82 @@
+[1;31m2026-11-30 14:49:26.4253103 [E:onnxruntime:, inference_session.cc:3316 onnxruntime::InferenceSession::Initialize::<lambda_5>::operator ()] Exception during initialization: D:\a\ort-artifacts\ort-artifacts\onnxruntime\onnxruntime\core\providers\dml\DmlExecutionProvider\src\MLOperatorAuthorImpl.cpp(2936)\bench.exe!00007FF6EBA5D957: (caller: 00007FF6EBA779FC) Exception(1) tid(e238) 80070057 The parameter is incorrect.
+[m
+[1;31m2026-11-30 14:49:26.8258447 [E:onnxruntime:, inference_session.cc:3316 onnxruntime::InferenceSession::Initialize::<lambda_5>::operator ()] Exception during initialization: D:\a\ort-artifacts\ort-artifacts\onnxruntime\onnxruntime\core\providers\dml\DmlExecutionProvider\src\MLOperatorAuthorImpl.cpp(2936)\bench.exe!00007FF6EBA5D957: (caller: 00007FF6EBA779FC) Exception(2) tid(e238) 80070057 The parameter is incorrect.
+[m
+[1;31m2026-11-30 14:49:27.1971728 [E:onnxruntime:, inference_session.cc:3316 onnxruntime::InferenceSession::Initialize::<lambda_5>::operator ()] Exception during initialization: D:\a\ort-artifacts\ort-artifacts\onnxruntime\onnxruntime\core\providers\dml\DmlExecutionProvider\src\MLOperatorAuthorImpl.cpp(2936)\bench.exe!00007FF6EBA5D957: (caller: 00007FF6EBA779FC) Exception(3) tid(e238) 80070057 The parameter is incorrect.
+[m
+[1;31m2026-11-30 14:49:27.5457896 [E:onnxruntime:, inference_session.cc:3316 onnxruntime::InferenceSession::Initialize::<lambda_5>::operator ()] Exception during initialization: D:\a\ort-artifacts\ort-artifacts\onnxruntime\onnxruntime\core\providers\dml\DmlExecutionProvider\src\MLOperatorAuthorImpl.cpp(2936)\bench.exe!00007FF6EBA5D957: (caller: 00007FF6EBA779FC) Exception(4) tid(e238) 80070057 The parameter is incorrect.
+[m
+note: DirectML could not load ui_yolov8n.onnx; running it on CPU (Exception during initialization: D:\a\ort-artifacts\ort-artifacts\onnxruntime\onnxruntime\core\providers\dml\DmlExecutionProvider\src\MLOperatorAuthorImpl.cpp(2936)\bench.exe!00007FF6EBA5D957: (caller: 00007FF6EBA779FC) Exception(4) tid(e238) 80070057 The parameter is incorrect.)
+Tier 1: ort-directml+cpu(omniparser-yolov8+ppocr-v4) (detector_onnx=true, ocr_onnx=true) | Tier 2: off | max_tier=1 min_conf=0.70 | 87 cases
+bios-save-exit           cold miss          2108.1ms Ambiguous/T1Onnx  warm miss            48.9ms  top="F4Save&Exit"
+bios-security            cold OK            2107.2ms Found/T1Onnx  warm OK              62.6ms  top="Advanced Chipset SecurityBootSave & Exit"
+bios-system-time         cold OK            2171.4ms Found/T1Onnx  warm OK              71.6ms  top="System Time"
+web-wikipedia-portal-search cold miss          1227.5ms NotObserved/T1Onnx  warm miss            28.8ms  top="-"
+web-wikipedia-portal-english cold OK             961.0ms Found/T1Onnx  warm OK              48.2ms  top="English"
+web-wikipedia-portal-search-button cold miss           992.0ms NotObserved/T1Onnx  warm miss            26.6ms  top="-"
+web-wikipedia-portal-download-app cold OK             945.6ms Found/T1Onnx  warm OK              53.9ms  top="Download Wikipedia for Android or ios"
+web-hackernews-login     cold OK            1020.3ms Found/T1Onnx  warm OK              41.8ms  top="login"
+web-hackernews-new       cold WRONG          996.9ms Found/T1Onnx  warm WRONG           36.5ms  top="YHacker News new I past I comments I ask | show I jobs | sub bs I submit -"
+web-hackernews-submit    cold OK             979.1ms Found/T1Onnx  warm OK              35.1ms  top="YHacker News new I past I comments I ask | show I jobs | sub bs I submit -"
+web-python-org-donate    cold OK             978.0ms Found/T1Onnx  warm OK              45.5ms  top="Donate"
+web-python-org-go        cold hit/abstain    975.5ms Ambiguous/T1Onnx  warm hit/abstain     29.7ms  top="GO -"
+web-python-org-downloads cold OK             976.4ms Found/T1Onnx  warm OK              53.7ms  top="Downloads"
+web-python-org-search-field cold OK            1007.7ms Found/T1Onnx  warm OK              33.8ms  top="Search"
+web-github-home-sign-in  cold OK             983.6ms Found/T1Onnx  warm OK              32.5ms  top="Sign in"
+web-github-home-sign-up  cold miss           931.5ms Ambiguous/T1Onnx  warm miss            20.2ms  top="Sign up for GitHub"
+web-mdn-home-learn       cold OK             955.0ms Found/T1Onnx  warm OK              39.8ms  top="9Learn v"
+web-mdn-home-tools       cold OK             975.3ms Found/T1Onnx  warm OK              49.9ms  top="STools v"
+web-mdn-home-search      cold OK             972.5ms Found/T1Onnx  warm OK              36.3ms  top="Q Search"
+web-mdn-home-blog        cold hit/abstain    958.1ms Ambiguous/T1Onnx  warm hit/abstain     17.5ms  top="Blog"
+web-duckduckgo-search-field cold OK             975.6ms Found/T1Onnx  warm OK              30.9ms  top="Search privately"
+web-duckduckgo-default-search cold OK             963.0ms Found/T1Onnx  warm OK              37.9ms  top="Set As Default Search"
+web-duckduckgo-download-browser cold OK             964.4ms Found/T1Onnx  warm OK              28.8ms  top="Download Browser"
+web-duckduckgo-ask-ai    cold OK             973.3ms Found/T1Onnx  warm OK              39.3ms  top="Ask AI"
+web-duckduckgo-ai-settings cold OK             953.9ms Found/T1Onnx  warm OK              43.3ms  top="% Al Settings"
+web-weather-gov-go       cold OK            1017.2ms Found/T1Onnx  warm OK              41.1ms  top="Go"
+web-weather-gov-forecast cold hit/abstain    966.6ms Ambiguous/T1Onnx  warm hit/abstain     18.6ms  top="FORECAST"
+web-weather-gov-safety   cold OK             969.2ms Found/T1Onnx  warm OK              42.6ms  top="SAFETY"
+web-weather-gov-location cold OK             990.8ms Found/T1Onnx  warm OK              43.8ms  top="Enter location ..."
+web-archive-org-donate   cold OK             957.8ms Found/T1Onnx  warm OK              44.2ms  top="DONATE"
+web-archive-org-sign-up  cold WRONG          962.7ms Found/T1Onnx  warm WRONG           31.1ms  top="SIGN UP | LOG IN"
+web-archive-org-log-in   cold OK             950.9ms Found/T1Onnx  warm OK              43.6ms  top="SIGN UP | LOG IN"
+web-duckduckgo-mobile-search-field cold hit/abstain   2098.8ms Ambiguous/T1Onnx  warm OK              40.9ms  top="Search privately"
+web-duckduckgo-mobile-get-browser cold OK            2048.0ms Found/T1Onnx  warm OK              55.9ms  top="Get DuckDuckGo Browser ."
+web-duckduckgo-mobile-duck-ai cold miss          2081.8ms Ambiguous/T1Onnx  warm miss            44.9ms  top="Duck.ai"
+web-wikipedia-mobile-search cold miss          2194.0ms NotObserved/T1Onnx  warm miss            53.6ms  top="-"
+web-wikipedia-mobile-menu cold miss          2111.5ms NotObserved/T1Onnx  warm miss            44.2ms  top="-"
+real-pump-87             cold WRONG         3141.0ms Found/T1Onnx  warm WRONG          106.7ms  top="Prce cr a 2.999 regular gasoline- W OCTANE RATING R + M)/2 METHO 87.- R"
+real-pump-93             cold OK            3103.5ms Found/T1Onnx  warm OK             114.1ms  top="93"
+real-pump-insert-card    cold miss          3064.7ms NotObserved/T1Onnx  warm miss            85.6ms  top="-"
+real-pump-scan           cold miss          3094.5ms NotObserved/T1Onnx  warm miss           109.4ms  top="-"
+real-pump-key-5          cold miss          3065.7ms NotObserved/T1Onnx  warm miss            81.3ms  top="-"
+real-vapor-maint-switch  cold OK            3081.7ms Found/T1Onnx  warm OK             107.8ms  top="MAINT.SWITCH"
+real-vapor-power-switch  cold OK            3030.8ms Found/T1Onnx  warm OK              98.8ms  top="POWER SWITCH"
+real-vapor-f1            cold OK            3049.6ms Found/T1Onnx  warm OK              94.1ms  top="F1- V350"
+real-vapor-f4            cold OK            3055.8ms Found/T1Onnx  warm OK              98.8ms  top="F4"
+real-vapor-esc           cold OK            3086.8ms Found/T1Onnx  warm OK             109.3ms  top="ESC"
+real-vapor-maintenance   cold OK            3106.0ms Found/T1Onnx  warm OK              95.0ms  top="Maintenance"
+real-vapor-faults        cold OK            3060.9ms Found/T1Onnx  warm OK              92.1ms  top="Faults&Alarms"
+real-ais-reset           cold OK            3055.9ms Found/T1Onnx  warm OK              95.2ms  top="RESET"
+real-ais-stop            cold miss          3069.1ms Ambiguous/T1Onnx  warm miss            76.8ms  top="STOP"
+real-phone-off           cold OK            3084.0ms Found/T1Onnx  warm OK             117.9ms  top="OFF"
+real-phone-menu          cold OK            3128.2ms Found/T1Onnx  warm OK              89.1ms  top="MENU"
+real-phone-redial        cold OK            3122.2ms Found/T1Onnx  warm OK              91.1ms  top="REDIAL"
+real-phone-voice         cold OK            3098.6ms Found/T1Onnx  warm OK             106.4ms  top="VOICE"
+real-phone-key-5         cold OK            3059.6ms Found/T1Onnx  warm OK             105.8ms  top="5"
+real-phone-play-stop     cold OK            3071.7ms Found/T1Onnx  warm OK              89.5ms  top="PLAY/STOP."
+real-phone-delete        cold miss          3053.8ms Ambiguous/T1Onnx  warm miss            80.6ms  top="DELETE"
+real-tank-home           cold OK            3253.9ms Found/T1Onnx  warm OK             104.0ms  top="Home"
+real-tank-favorites      cold OK            3241.9ms Found/T1Onnx  warm OK             104.5ms  top="Favorites-"
+real-tank-menu           cold OK            3260.1ms Found/T1Onnx  warm OK              97.1ms  top="Menu"
+real-tank-actions        cold OK            3259.3ms Found/T1Onnx  warm OK              91.6ms  top="Actions"
+real-tank-overview-tab   cold OK            3237.9ms Found/T1Onnx  warm OK              97.0ms  top="Tank Overview"
+real-tank-share          cold OK            3225.1ms Found/T1Onnx  warm OK              94.8ms  top="<Share-"
+
+== Summary (top1 = top candidate inside label box; WRONG_found = Found but wrong target) ==
+cold (all)       n=87  top1= 80.5% any= 85.1% found_ok= 75.9% WRONG_found=  3.4% abstain= 20.7% p50=  2088.2ms p95=  3237.9ms
+cold/easy        n=19  top1= 94.7% any= 94.7% found_ok= 89.5% WRONG_found=  0.0% abstain= 10.5% p50=  1227.5ms p95=  2113.8ms
+cold/hard        n=30  top1= 60.0% any= 70.0% found_ok= 60.0% WRONG_found=  3.3% abstain= 36.7% p50=  3064.7ms p95=  3225.1ms
+cold/medium      n=38  top1= 89.5% any= 92.1% found_ok= 81.6% WRONG_found=  5.3% abstain= 13.2% p50=  1764.7ms p95=  3253.9ms
+warm (repeat)    n=87  top1= 80.5% any= 85.1% found_ok= 77.0% WRONG_found=  3.4% abstain= 19.5% p50=    62.0ms p95=   109.3ms
+wrote bench/results/final_tier1.json

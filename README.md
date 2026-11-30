@@ -31,7 +31,7 @@ Tier 0: Tile Diff Gate (32×32) + Frame Health (blur / glare / occlusion) + Clas
 Visual Memory (Bounded LRU 32×32 NCC Patch Cache — local + strided full-frame search)
   │
   ▼
-Decision Router (<32 KB Tiny MLP + calibrated confidence & safety rules)
+Decision Router (<32 KB Tiny MLP with hand-set weights + safety rules)
   ├─ ReturnImmediate ─────────────────────────► Versioned Observation + Diff Journal
   ├─ DeferFrameUnstable ──────────────────────► FrameHealth diagnostics (no false match)
   ├─ EscalateTier1Roi ──► Tier 1: Nano ONNX UI Detector + Mobile OCR (dirty ROIs only)
@@ -50,7 +50,7 @@ Decision Router (<32 KB Tiny MLP + calibrated confidence & safety rules)
   - **Contracts (`contracts.rs`)**: `CoordinateSpace`, `BoundingBox`, `SafePoint`, `ElementRole`, `TierLevel`, `UiElement`, `FrameHealth` (`Clear`, `MotionBlur`, `Occluded`, `GlareOrDark`), `ObservationEnvelope`, `QueryRequest`, `QueryStatus`, `QueryResult`, and `RawFrameView` / `RawFrame`.
   - **Tier 0 (`tier0.rs`) & Layer 1 Icons (`icons.rs`)**: `TileDiffGate` (32×32 luma/edge tile diffing, connected-component dirty ROI merging, sharpness/blur, glare/darkness, and >25% transient foreground occlusion detection), `ClassicalProposer` (pure-Rust Sobel gradient + integral-image contrast box/icon proposals and fuzzy string/token matching), and polarity-invariant `16×16` glyph templates + spatial priors for common OS/browser icons (`Minimize`, `Maximize`, `Close`, `Back`, `Forward`, `Refresh`, `Search`, `Home`, `Settings`, `Share`, `More`).
   - **Visual Memory (`memory.rs`)**: Bounded LRU cache (up to 128 entries per session, plus serializable persistent icon memory in `models/icon_memory.json`) storing 32×32 zero-mean unit-variance luma patches, RGB color moments, and last-seen bounds with local-window and strided full-frame Normalized Cross-Correlation (NCC) search for moved windows or icons.
-  - **Decision Router (`decision.rs`)**: 16-feature candidate extractor fed into a compact 2-layer Tiny MLP (`16 → 24 → 5`, `<4 KB` weights; total router footprint `<32 KB`) with calibrated confidence and hard safety rules outputting `ReturnImmediate`, `EscalateTier1Roi`, `EscalateTier2Vlm`, or `DeferFrameUnstable`.
+  - **Decision Router (`decision.rs`)**: 16-feature candidate extractor fed into a compact 2-layer Tiny MLP (`16 → 24 → 5`, `<4 KB` weights; total router footprint `<32 KB`) with hand-set (not yet trained or calibrated) weights and hard safety rules outputting `ReturnImmediate`, `EscalateTier1Roi`, `EscalateTier2Vlm`, or `DeferFrameUnstable`.
   - **Calibration (`calibration.rs`)**: `Homography3x3` pure-Rust 4-point Direct Linear Transform (DLT) solver with Gaussian elimination, forward/inverse projection, reprojection RMSE checks, and calibrated `SafePoint` mapping across coordinate spaces (e.g., camera pixels to physical screen or robot plane).
   - **Session Store & Diff Journal (`journal.rs`)**: Monotonic `(epoch, sequence)` revisions, staleness checks (`max_age_ms`), structural diffing (`ElementAdded`, `ElementRemoved`, `ElementMoved`, `LabelChanged`, `HealthChanged`), and a bounded ring buffer (1024 events) supporting cursor replay with explicit `Gap` and `EpochChanged` detection.
 - **`crates/sight-capture`**: Universal frame ingestion supporting desktop **Screen / Window** capture, **Webcam / HDMI** capture devices, and **Push** frame streams.
@@ -96,6 +96,25 @@ cargo test --workspace
 cargo run -p sight-server
 ```
 
-Then open `http://127.0.0.1:48721` in a local browser to inspect live frames, dirty ROIs, visual memory hits, candidate overlays, and routing telemetry.
+The server prints a link of the form `http://127.0.0.1:48721/#token=...`. Open that exact link to inspect live frames, dirty ROIs, visual memory hits, candidate overlays, and routing telemetry.
+
+### Access control
+
+The server can capture your screen, so every API call needs a bearer token:
+
+- If `SIGHT_TOKEN` is unset, a random token is generated at startup and printed in the console. Set `SIGHT_TOKEN` to choose a fixed one. `SIGHT_TOKEN=none` turns auth off, which lets any local process read the screen.
+- Send it as `Authorization: Bearer <token>`. Tokens in the query string are refused, because URLs end up in history and logs. The HUD link carries the token in the `#` fragment, which the browser never sends to the server.
+- Requests whose `Host` isn't `127.0.0.1`, `localhost` or `[::1]` are refused (blocks DNS rebinding), and so are requests with a foreign `Origin`. No CORS headers are sent, so other web pages can't read responses.
+- `GET /` (the HUD page itself) and `GET /health` don't need the token.
+
+### Performance settings
+
+- `SIGHT_CPU_THREADS`: CPU inference threads (default: half the logical cores, 2–12).
+- `SIGHT_LOW_MEMORY=1`: turns off ONNX Runtime's CPU memory arena. On the benchmark's 12 MP photos, peak memory drops from about 950 MB to 660 MB and queries get about 9% slower.
+- `SIGHT_PROFILE=1`: prints per-stage Tier 1 timings (detector, OCR detection, OCR recognition, fusion) to stderr.
+
+### Conditional observe
+
+`GET /sessions/{id}/observe?if_sequence=N&if_epoch=E` returns `304 Not Modified` only when the current frame is the one that observation `E:N` described. The frame is always captured first. Pass `if_epoch` too: sequence numbers restart after a reset, so without it a 304 is only possible before the first reset. A repeat observe of an unchanged frame returns the cached observation without re-running Tier 1.
 
 > **Note:** Legacy .NET prototype files have been archived under `trash/legacy-dotnet/` (ignored by git).

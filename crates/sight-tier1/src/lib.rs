@@ -58,6 +58,14 @@ pub struct Tier1Status {
     pub detector_onnx_loaded: bool,
     pub ocr_onnx_loaded: bool,
     pub backend_name: String,
+    /// Execution provider each loaded model actually runs on ("directml" or "cpu"). A model
+    /// DirectML can't initialize falls back to CPU, so these can differ.
+    #[serde(default)]
+    pub detector_provider: Option<String>,
+    #[serde(default)]
+    pub ocr_det_provider: Option<String>,
+    #[serde(default)]
+    pub ocr_rec_provider: Option<String>,
 }
 
 pub struct Tier1Engine {
@@ -111,9 +119,18 @@ impl Tier1Engine {
         let detector_onnx_loaded = self.detector.is_some();
         let ocr_onnx_loaded = self.ocr.is_some();
         let det_ep = self.detector.as_ref().map(|d| d.provider_name());
-        let ocr_ep = self.ocr.as_ref().map(|o| o.provider_name());
-        let gpu_active = det_ep == Some("directml") || ocr_ep == Some("directml");
-        let ep_tag = if gpu_active { "ort-directml" } else { "ort-cpu" };
+        let (ocr_det_ep, ocr_rec_ep) = self
+            .ocr
+            .as_ref()
+            .map_or((None, None), |o| o.provider_names());
+        let loaded: Vec<&str> = [det_ep, ocr_det_ep, ocr_rec_ep].into_iter().flatten().collect();
+        let ep_tag = if !loaded.is_empty() && loaded.iter().all(|&p| p == "directml") {
+            "ort-directml"
+        } else if loaded.contains(&"directml") {
+            "ort-directml+cpu"
+        } else {
+            "ort-cpu"
+        };
 
         let backend_name = match (detector_onnx_loaded, ocr_onnx_loaded) {
             (true, true) => format!("{ep_tag}(omniparser-yolov8+ppocr-v4)"),
@@ -126,6 +143,9 @@ impl Tier1Engine {
             detector_onnx_loaded,
             ocr_onnx_loaded,
             backend_name,
+            detector_provider: det_ep.map(String::from),
+            ocr_det_provider: ocr_det_ep.map(String::from),
+            ocr_rec_provider: ocr_rec_ep.map(String::from),
         }
     }
 
@@ -146,6 +166,44 @@ impl Tier1Engine {
                 .map_err(|e| Tier1Error::InvalidConfig(e.to_string()))?;
         }
 
+        // The UI detector and OCR don't depend on each other, and they usually run on different
+        // devices (detector on CPU, OCR on the GPU, or both queued on the GPU), so run them at
+        // the same time. The fusion step that needs both waits for them.
+        let search_rois = crate::fallback::search_regions(view, rois);
+        let (det_result, spans) = std::thread::scope(|scope| {
+            let ocr_job = scope.spawn(|| {
+                let t = std::time::Instant::now();
+                let spans = crate::fallback::collect_text_spans(view, &search_rois, self.ocr.as_ref());
+                profile("ocr-total", t, format_args!("spans={}", spans.len()));
+                spans
+            });
+            let det = self.run_detector(view, rois);
+            let spans = ocr_job.join().unwrap_or_default();
+            (det, spans)
+        });
+        let onnx_detections = det_result?;
+        let t_det = std::time::Instant::now();
+
+        let _ = t_det;
+        let t_fuse = std::time::Instant::now();
+        let out = analyze_structural_and_fuse(
+            view,
+            rois,
+            onnx_detections,
+            self.ocr.as_ref(),
+            query,
+            Some(spans),
+        );
+        profile("fuse", t_fuse, format_args!("elements={}", out.len()));
+        Ok(out)
+    }
+
+    fn run_detector(
+        &self,
+        view: sight_core::RawFrameView<'_>,
+        rois: &[BoundingBox],
+    ) -> Result<Vec<crate::detector::RawDetection>, Tier1Error> {
+        let t = std::time::Instant::now();
         let mut onnx_detections = Vec::new();
         if let Some(detector) = &self.detector {
             let regions: Vec<BoundingBox> = if rois.is_empty() {
@@ -160,18 +218,30 @@ impl Tier1Engine {
                 onnx_detections.append(&mut dets);
             }
             if regions_exceed_one(rois) {
-                onnx_detections =
-                    crate::detector::merge_sahi_detections(onnx_detections, 0.45);
+                onnx_detections = crate::detector::merge_sahi_detections(onnx_detections, 0.45);
             }
         }
+        profile(
+            "detector",
+            t,
+            format_args!("{}x{} rois={} dets={}", view.width, view.height, rois.len(), onnx_detections.len()),
+        );
+        Ok(onnx_detections)
+    }
+}
 
-        Ok(analyze_structural_and_fuse(
-            view,
-            rois,
-            onnx_detections,
-            self.ocr.as_ref(),
-            query,
-        ))
+/// Set `SIGHT_PROFILE=1` to print per-stage Tier 1 timings to stderr.
+pub(crate) fn profile_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("SIGHT_PROFILE").is_some())
+}
+
+pub(crate) fn profile(stage: &str, started: std::time::Instant, detail: impl fmt::Display) {
+    if profile_enabled() {
+        eprintln!(
+            "[t1] {stage:<10} {:>8.1} ms  {detail}",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
     }
 }
 

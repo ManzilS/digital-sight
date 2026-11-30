@@ -20,6 +20,7 @@ use sight_core::{
 };
 use sight_tier1::{Tier1Config, Tier1Engine, Tier1Error, Tier1Status};
 use sight_tier2::{Tier2Client, Tier2Config, Tier2Error};
+use std::sync::Mutex as StdMutex;
 use tokio::sync::{broadcast, Mutex, RwLock};
 use uuid::Uuid;
 
@@ -188,6 +189,11 @@ pub struct TeachIconRequest {
     pub bounds: BoundingBox,
     #[serde(default = "default_teach_role")]
     pub role: ElementRole,
+    /// Timestamp of the frame the box was drawn on (from `frame.jpg`'s `X-Frame-Timestamp`
+    /// header or an observation). When given, teaching fails if the session has moved on to
+    /// a different frame, instead of saving whatever is under the box now.
+    #[serde(default)]
+    pub frame_timestamp_ms: Option<u64>,
 }
 
 fn default_teach_role() -> ElementRole {
@@ -218,8 +224,12 @@ pub struct DeleteIconResponse {
 
 struct SessionState {
     created_at_ms: u64,
-    last_frame: Option<RawFrame>,
+    // Shared, so a query hands the frame to Tier 1 / Tier 2 without copying megabytes.
+    last_frame: Option<Arc<RawFrame>>,
+    /// Hash of the frame full-frame Tier 1 last ran on (0 = none).
     last_tier1_observed_frame_hash: u64,
+    /// Hash of the frame the latest published observation describes (0 = none).
+    published_frame_hash: u64,
     tile_gate: TileDiffGate,
     proposer: ClassicalProposer,
     memory: VisualMemory,
@@ -244,7 +254,9 @@ pub struct SightEngine {
     tier1: Arc<Tier1Engine>,
     tier2: Option<Arc<Tier2Client>>,
     sessions: RwLock<HashMap<String, Arc<ObservationSession>>>,
-    persistent_icons: Mutex<VisualMemory>,
+    // A std mutex: it is never held across an await, and lookups run on a blocking-capable
+    // thread (see `cpu_bound`).
+    persistent_icons: StdMutex<VisualMemory>,
     persistent_memory_path: Option<PathBuf>,
     started_at: Instant,
 }
@@ -277,7 +289,7 @@ impl SightEngine {
             tier1,
             tier2,
             sessions: RwLock::new(HashMap::new()),
-            persistent_icons: Mutex::new(persistent_icons),
+            persistent_icons: StdMutex::new(persistent_icons),
             persistent_memory_path,
             started_at: Instant::now(),
         })
@@ -361,6 +373,7 @@ impl SightEngine {
                 created_at_ms,
                 last_frame: None,
                 last_tier1_observed_frame_hash: 0,
+                published_frame_hash: 0,
                 tile_gate: TileDiffGate::default(),
                 proposer,
                 memory: VisualMemory::default(),
@@ -476,7 +489,22 @@ impl SightEngine {
         }
 
         let session = self.get_session(&req.session_id).await?;
-        let frame = capture_session_frame(&session).await?;
+        // Teach from the frame the user drew the box on (the last frame shown or observed), not
+        // a fresh capture: on a live screen a fresh capture may show something else under the box.
+        let shown = session.state.lock().await.last_frame.clone();
+        let frame = match shown {
+            Some(frame) => frame,
+            None => capture_session_frame(&session).await?,
+        };
+        if let Some(ts) = req.frame_timestamp_ms {
+            if ts != frame.timestamp_ms {
+                return Err(EngineError::BadRequest(format!(
+                    "the session frame changed (box drawn on frame {ts}, current frame {}); \
+                     reload the frame and draw the box again",
+                    frame.timestamp_ms
+                )));
+            }
+        }
         let clamped = req
             .bounds
             .clamp_to_frame(frame.width, frame.height)
@@ -486,13 +514,18 @@ impl SightEngine {
 
         {
             let mut state = session.state.lock().await;
-            let _ = state.memory.remember(
+            let remembered = state.memory.remember(
                 label,
                 frame.as_view(),
                 clamped,
                 req.role,
                 Some(String::from(label)),
             );
+            if !remembered {
+                return Err(EngineError::BadRequest(String::from(
+                    "the box holds flat colour with no visible shape; draw it around the icon itself",
+                )));
+            }
         }
 
         let (persisted, persistent_entries) = self
@@ -515,8 +548,8 @@ impl SightEngine {
         role: ElementRole,
     ) -> (bool, usize) {
         let (entries, count) = {
-            let mut persistent = self.persistent_icons.lock().await;
-            let ok = persistent.remember(
+            let mut persistent = lock_ignore_poison(&self.persistent_icons);
+            let ok = persistent.remember_variant(
                 label,
                 frame.as_view(),
                 bounds,
@@ -546,7 +579,7 @@ impl SightEngine {
     }
 
     pub async fn list_persistent_icons(&self) -> Vec<PersistentIconItem> {
-        let persistent = self.persistent_icons.lock().await;
+        let persistent = lock_ignore_poison(&self.persistent_icons);
         let mut items: Vec<PersistentIconItem> = persistent
             .export_entries()
             .into_iter()
@@ -572,7 +605,7 @@ impl SightEngine {
         }
 
         let (removed, entries, count) = {
-            let mut persistent = self.persistent_icons.lock().await;
+            let mut persistent = lock_ignore_poison(&self.persistent_icons);
             let removed = persistent.remove(trimmed);
             let count = persistent.len();
             let snapshot = if removed && self.persistent_memory_path.is_some() {
@@ -615,18 +648,24 @@ impl SightEngine {
         };
         session.source.push_raw_frame(frame.clone())?;
         let mut state = session.state.lock().await;
-        state.last_frame = Some(frame);
+        state.last_frame = Some(Arc::new(frame));
         Ok(resp)
     }
 
-    pub async fn get_frame_jpeg(&self, id: &str, quality: u8) -> Result<Vec<u8>, EngineError> {
+    /// Returns the JPEG and the timestamp of the frame it shows.
+    pub async fn get_frame_jpeg(
+        &self,
+        id: &str,
+        quality: u8,
+    ) -> Result<(Vec<u8>, u64), EngineError> {
         let session = self.get_session(id).await?;
         let frame = capture_session_frame(&session).await?;
+        let ts = frame.timestamp_ms;
         let q = quality.clamp(10, 100);
         let jpeg = tokio::task::spawn_blocking(move || encode_frame_jpeg(&frame, q))
             .await
             .map_err(|err| EngineError::Internal(format!("jpeg encode task failed: {err}")))??;
-        Ok(jpeg)
+        Ok((jpeg, ts))
     }
 
     pub async fn calibrate_session(
@@ -657,29 +696,55 @@ impl SightEngine {
         Ok(resp)
     }
 
+    /// Observes the session's current frame.
+    ///
+    /// `if_sequence` (with `if_epoch`) makes it conditional: when the frame is unchanged since
+    /// that observation, the result is `Unchanged` (HTTP 304). The frame is always captured
+    /// first, so a changed screen is never reported as unchanged. Without `if_epoch` a 304 is
+    /// only possible before the session's first reset, because sequence numbers restart at
+    /// each new epoch. `max_age_ms` is kept for API compatibility.
     pub async fn observe_session(
         &self,
         id: &str,
         if_sequence: Option<u64>,
-        max_age_ms: u64,
+        if_epoch: Option<u64>,
+        _max_age_ms: u64,
     ) -> Result<ReadResult, EngineError> {
         let session = self.get_session(id).await?;
-        let now = now_epoch_ms();
+        let frame = capture_session_frame(&session).await?;
+        let frame_hash = hash_frame(&frame);
 
-        // Support conditional read when caller passes if_sequence and cached observation is fresh.
-        if let Some(seq) = if_sequence {
+        // Fast path: this exact frame was already fully perceived and published.
+        {
             let state = session.state.lock().await;
-            let cached = state.store.read(Some(seq), now, max_age_ms);
-            if cached.status == sight_core::ReadStatus::Unchanged {
-                return Ok(cached);
+            if let Some(latest) = state.store.latest() {
+                if state.published_frame_hash == frame_hash
+                    && state.last_tier1_observed_frame_hash == frame_hash
+                {
+                    let epoch_ok = match if_epoch {
+                        Some(e) => e == state.store.epoch(),
+                        None => state.store.epoch() == 1,
+                    };
+                    let age_ms = now_epoch_ms().saturating_sub(latest.revision.timestamp_ms);
+                    if epoch_ok && if_sequence == Some(latest.revision.sequence) {
+                        return Ok(ReadResult {
+                            status: sight_core::ReadStatus::Unchanged,
+                            observation: None,
+                            age_ms: Some(age_ms),
+                        });
+                    }
+                    return Ok(ReadResult {
+                        status: sight_core::ReadStatus::Changed,
+                        observation: Some(latest.clone()),
+                        age_ms: Some(age_ms),
+                    });
+                }
             }
         }
 
-        let frame = capture_session_frame(&session).await?;
-        let frame_hash = hash_frame(&frame);
         let diff_report = {
             let mut state = session.state.lock().await;
-            state.tile_gate.evaluate(frame.as_view())
+            cpu_bound(|| state.tile_gate.evaluate_pending(frame.as_view(), frame_hash))
         };
 
         // Pass empty ROI slice (`&[]`) so Tier 1 runs full-frame perception (including SAHI tiling
@@ -694,22 +759,27 @@ impl SightEngine {
 
         let mut state = session.state.lock().await;
         state.last_tier1_observed_frame_hash = frame_hash;
+        if !diff_report.health.is_unstable() {
+            state.tile_gate.commit_pending(frame_hash);
+        }
         apply_calibration_and_sanitize(&mut elements, &frame, state.homography.as_ref());
 
         // Opportunistically seed VisualMemory for clearly labeled elements found during observe.
-        for el in &elements {
-            if el.confidence >= 0.75 {
-                if let Some(label) = &el.label {
-                    let _ = state.memory.remember(
-                        label,
-                        frame.as_view(),
-                        el.bounds,
-                        el.role,
-                        Some(label.clone()),
-                    );
+        cpu_bound(|| {
+            for el in &elements {
+                if el.confidence >= 0.75 {
+                    if let Some(label) = &el.label {
+                        let _ = state.memory.remember(
+                            label,
+                            frame.as_view(),
+                            el.bounds,
+                            el.role,
+                            Some(label.clone()),
+                        );
+                    }
                 }
             }
-        }
+        });
 
         let envelope = publish_and_broadcast(
             &mut state,
@@ -720,6 +790,7 @@ impl SightEngine {
             elements,
             diff_report.dirty_regions,
             frame.timestamp_ms,
+            frame_hash,
         )?;
         let age_ms = now_epoch_ms().saturating_sub(envelope.revision.timestamp_ms);
         Ok(ReadResult {
@@ -758,9 +829,10 @@ impl SightEngine {
             cached_ambiguous_response,
         ) = {
             let mut state = session.state.lock().await;
+            cpu_bound(|| -> Result<_, EngineError> {
             state.total_queries = state.total_queries.saturating_add(1);
 
-            let diff_report = state.tile_gate.evaluate(frame.as_view());
+            let diff_report = state.tile_gate.evaluate_pending(frame.as_view(), frame_hash);
             route_trace.push(format!(
                 "T0:tile_diff changed={:.1}% dirty={} health={:?}",
                 diff_report.changed_tile_ratio * 100.0,
@@ -779,7 +851,7 @@ impl SightEngine {
 
             // Check cached scene elements BEFORE letting T0Memory short-circuit to a single Found:
             // if >= 2 distinct elements match req.target within 0.08 of the top score, return Ambiguous!
-            let cached_ranked = rank_elements_for_query(&cached_scene_elements, &req);
+            let cached_ranked = rank_elements_for_query(&cached_scene_elements, &req, Some(frame.as_view()));
             let mut skip_t0_memory = false;
             let mut cached_ambiguous: Option<QueryApiResponse> = None;
             if cached_ranked.len() >= 2 {
@@ -847,7 +919,7 @@ impl SightEngine {
             let mut from_persistent_memory = false;
 
             if !skip_t0_memory && mem_matches.is_empty() {
-                let mut persistent = self.persistent_icons.lock().await;
+                let mut persistent = lock_ignore_poison(&self.persistent_icons);
                 let persistent_hits: Vec<_> = persistent
                     .locate_with_role(&req.target, frame.as_view(), 4, req.role_hint)
                     .into_iter()
@@ -983,7 +1055,7 @@ impl SightEngine {
                                 };
                                 let conf = (0.82 * s + 0.18 * el.confidence + role_bonus)
                                     .clamp(0.0, 1.0);
-                                let mut cloned = el.clone();
+                                let mut cloned = localized_for_query(el, &req.target, Some(frame.as_view()));
                                 cloned.confidence = conf;
                                 cloned.provenance = TierLevel::T0Classical;
                                 Some((conf, cloned, s))
@@ -1058,7 +1130,6 @@ impl SightEngine {
 
                         features.classical_edge_density = overlapping_edge;
                         features.aspect_ratio_compat = role_compat;
-                        features.color_similarity = s0;
                         features.spatial_prior_proximity = 0.90;
                         features.tier1_detector_score = best_el.confidence;
                         features.tier1_ocr_match_score = ocr_s0;
@@ -1103,7 +1174,7 @@ impl SightEngine {
                 decision.confidence, decision.action, decision.reason
             ));
 
-            (
+            Ok((
                 diff_report,
                 candidates,
                 decision,
@@ -1112,7 +1183,8 @@ impl SightEngine {
                 unchanged_t1_cached,
                 cached_scene_elements,
                 cached_ambiguous,
-            )
+            ))
+            })?
         };
 
         if let Some(ambiguous_resp) = cached_ambiguous_response {
@@ -1122,15 +1194,24 @@ impl SightEngine {
         // 3. Handle DeferFrameUnstable immediately.
         if matches!(t0_decision.action, RouteAction::DeferFrameUnstable) {
             let mut state = session.state.lock().await;
+            // The frame can't be trusted, but the scene behind it hasn't gone anywhere: keep the
+            // last known elements and only report the new health. Publishing an empty list
+            // would tell watchers every element was removed.
+            let kept_elements: Vec<UiElement> = state
+                .store
+                .latest()
+                .map(|env| env.elements.clone())
+                .unwrap_or_default();
             let envelope = publish_and_broadcast(
                 &mut state,
                 &session.events_tx,
                 frame.width,
                 frame.height,
                 diff_report.health.clone(),
-                Vec::new(),
+                kept_elements,
                 diff_report.dirty_regions,
                 frame.timestamp_ms,
+                frame_hash,
             )?;
             let latency_us = started.elapsed().as_micros() as u64;
             state.last_tier_used = Some(t0_tier);
@@ -1230,6 +1311,7 @@ impl SightEngine {
                 published_elements,
                 diff_report.dirty_regions,
                 frame.timestamp_ms,
+                frame_hash,
             )?;
             let latency_us = started.elapsed().as_micros() as u64;
             state.last_tier_used = Some(t0_tier);
@@ -1278,7 +1360,7 @@ impl SightEngine {
             .map_err(|err| EngineError::Internal(format!("tier1 query task failed: {err}")))??;
 
             // If targeted sub-ROIs missed the requested target, retry once across the full frame.
-            if !rois.is_empty() && rank_elements_for_query(&detected, &req).is_empty() {
+            if !rois.is_empty() && rank_elements_for_query(&detected, &req, None).is_empty() {
                 route_trace.push(String::from("T1:sub_roi_miss_retrying_full_frame"));
                 rois.clear();
                 let tier1_retry = Arc::clone(&self.tier1);
@@ -1299,7 +1381,7 @@ impl SightEngine {
 
         let (ranked_t1, t1_decision, t1_top_ocr) = {
             let state = session.state.lock().await;
-            let ranked = rank_elements_for_query(&all_t1_elements, &req);
+            let ranked = rank_elements_for_query(&all_t1_elements, &req, Some(frame.as_view()));
 
             let mut features = DecisionFeatures {
                 changed_tile_ratio: diff_report.changed_tile_ratio,
@@ -1406,6 +1488,9 @@ impl SightEngine {
                             if ran_full_t1 {
                                 state.last_tier1_observed_frame_hash = frame_hash;
                             }
+                            if perceived_all_changes(&diff_report, ran_full_t1, &tier1_rois) {
+                                state.tile_gate.commit_pending(frame_hash);
+                            }
                             if let Some(hint) = req.role_hint {
                                 vlm_candidates.retain(|c| c.role == hint);
                             }
@@ -1420,10 +1505,12 @@ impl SightEngine {
                                 vlm_candidates.clear();
                             }
 
-                            let mut vlm_to_persist: Option<(String, BoundingBox, ElementRole)> =
-                                None;
-                            if let Some(best) = vlm_candidates.first() {
-                                if best.confidence >= 0.55 {
+                            // A VLM answer is only cached for this session, and only when it
+                            // passed the caller's threshold as an unambiguous Found. It is never
+                            // written to persistent memory: on-screen text can steer the model,
+                            // and a wrong answer saved there would be reused everywhere.
+                            if status == QueryStatus::Found {
+                                if let Some(best) = vlm_candidates.first() {
                                     let learned_label = best
                                         .label
                                         .clone()
@@ -1442,8 +1529,6 @@ impl SightEngine {
                                             state.memory.len()
                                         ));
                                     }
-                                    vlm_to_persist =
-                                        Some((learned_label, best.bounds, best.role));
                                 }
                             }
 
@@ -1473,6 +1558,7 @@ impl SightEngine {
                                 published_elements,
                                 diff_report.dirty_regions,
                                 frame.timestamp_ms,
+                                frame_hash,
                             )?;
                             let latency_us = started.elapsed().as_micros() as u64;
                             state.last_tier_used = Some(TierLevel::T2Vlm);
@@ -1481,17 +1567,6 @@ impl SightEngine {
                             let memory_hits = state.memory_hits;
                             let calibrated = state.homography.is_some();
                             drop(state);
-
-                            if let Some((label, bounds, role)) = vlm_to_persist {
-                                let (persisted, p_entries) = self
-                                    .remember_persistent_icon(&label, &frame, bounds, role)
-                                    .await;
-                                if persisted {
-                                    route_trace.push(format!(
-                                        "T0:persistent_store label=\"{label}\" entries={p_entries}"
-                                    ));
-                                }
-                            }
 
                             return Ok(QueryApiResponse {
                                 result: QueryResult {
@@ -1525,6 +1600,9 @@ impl SightEngine {
         let mut state = session.state.lock().await;
         if ran_full_t1 {
             state.last_tier1_observed_frame_hash = frame_hash;
+        }
+        if perceived_all_changes(&diff_report, ran_full_t1, &tier1_rois) {
+            state.tile_gate.commit_pending(frame_hash);
         }
         apply_calibration_and_sanitize(&mut t1_candidates, &frame, state.homography.as_ref());
 
@@ -1570,6 +1648,7 @@ impl SightEngine {
             published_elements,
             diff_report.dirty_regions,
             frame.timestamp_ms,
+            frame_hash,
         )?;
         let latency_us = started.elapsed().as_micros() as u64;
         state.last_tier_used = Some(TierLevel::T1Onnx);
@@ -1628,11 +1707,13 @@ impl SightEngine {
     }
 }
 
-async fn capture_session_frame(session: &ObservationSession) -> Result<RawFrame, EngineError> {
+async fn capture_session_frame(
+    session: &ObservationSession,
+) -> Result<Arc<RawFrame>, EngineError> {
     if session.source.kind() == SourceKind::Push {
         let state = session.state.lock().await;
         if let Some(frame) = &state.last_frame {
-            return Ok(frame.clone());
+            return Ok(Arc::clone(frame));
         }
     }
 
@@ -1641,7 +1722,8 @@ async fn capture_session_frame(session: &ObservationSession) -> Result<RawFrame,
         .await
         .map_err(|err| EngineError::Internal(format!("capture task failed: {err}")))??;
     let mut state = session.state.lock().await;
-    state.last_frame = Some(frame.clone());
+    let frame = Arc::new(frame);
+    state.last_frame = Some(Arc::clone(&frame));
     Ok(frame)
 }
 
@@ -1702,6 +1784,38 @@ fn build_tier1_rois(
     }
 
     rois
+}
+
+/// True when Tier 1 looked at every changed region of this frame, so the change gate may take
+/// it as its new baseline. An unstable frame is never taken.
+fn perceived_all_changes(
+    diff: &sight_core::TileDiffReport,
+    ran_full_frame: bool,
+    rois: &[BoundingBox],
+) -> bool {
+    if diff.health.is_unstable() {
+        return false;
+    }
+    ran_full_frame
+        || diff
+            .dirty_regions
+            .iter()
+            .all(|d| rois.iter().any(|r| is_mostly_contained(d, r)))
+}
+
+/// Runs CPU-heavy work (patch search, proposals, tile diffs) without stalling the async
+/// reactor. On the multi-threaded runtime the worker hands its other tasks to another thread.
+fn cpu_bound<R>(f: impl FnOnce() -> R) -> R {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(f)
+        }
+        _ => f(),
+    }
+}
+
+fn lock_ignore_poison<T>(m: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn is_mostly_contained(inner: &BoundingBox, outer: &BoundingBox) -> bool {
@@ -1797,6 +1911,7 @@ fn expand_and_clamp(
 fn rank_elements_for_query(
     elements: &[UiElement],
     req: &QueryRequest,
+    frame: Option<sight_core::RawFrameView<'_>>,
 ) -> Vec<(f32, UiElement, f32)> {
     let mut ranked: Vec<(f32, UiElement, f32)> = Vec::new();
 
@@ -1828,7 +1943,7 @@ fn rank_elements_for_query(
         };
 
         if combined >= 0.35 {
-            ranked.push((combined, el.clone(), ocr_score));
+            ranked.push((combined, localized_for_query(el, &req.target, frame), ocr_score));
         }
     }
 
@@ -1863,6 +1978,283 @@ fn rank_elements_for_query(
         }
     }
     deduped
+}
+
+/// OCR often reads a row of separate controls as one line ("new | past | comments | submit",
+/// "SIGN UP | LOG IN"). When the query is a small part of such a line, returns a copy whose box
+/// covers just the matched words, so the safe point lands on them rather than mid-row.
+/// Character positions are mapped to x proportionally, which is close enough for UI fonts.
+fn localized_for_query(
+    el: &UiElement,
+    query: &str,
+    frame: Option<sight_core::RawFrameView<'_>>,
+) -> UiElement {
+    let mut out = el.clone();
+    if let Some(sub) = matched_text_subbox(el, query, frame) {
+        out.bounds = sub;
+        out.safe_point = None;
+        out.calibrated = None;
+    }
+    out
+}
+
+fn matched_text_subbox(
+    el: &UiElement,
+    query: &str,
+    frame: Option<sight_core::RawFrameView<'_>>,
+) -> Option<BoundingBox> {
+    if matches!(
+        el.role,
+        ElementRole::Icon
+            | ElementRole::TextBox
+            | ElementRole::Checkbox
+            | ElementRole::Radio
+            | ElementRole::Toggle
+            | ElementRole::Slider
+    ) {
+        return None;
+    }
+    let label = el.label.as_deref()?;
+    let b = el.bounds;
+    // Single text line only: a wide, short box.
+    if b.height <= 0.0 || b.width / b.height < 3.0 {
+        return None;
+    }
+    // Normalize like the matcher (lowercase alphanumerics, single spaces) and remember which
+    // original character each normalized character came from.
+    let chars: Vec<char> = label.chars().collect();
+    let mut norm: Vec<char> = Vec::with_capacity(chars.len());
+    let mut origin: Vec<usize> = Vec::with_capacity(chars.len());
+    let mut last_space = true;
+    for (i, ch) in chars.iter().enumerate() {
+        if ch.is_alphanumeric() {
+            for lc in ch.to_lowercase() {
+                norm.push(lc);
+                origin.push(i);
+            }
+            last_space = false;
+        } else if !last_space {
+            norm.push(' ');
+            origin.push(i);
+            last_space = true;
+        }
+    }
+    while norm.last() == Some(&' ') {
+        norm.pop();
+        origin.pop();
+    }
+    let q: Vec<char> = query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+        .chars()
+        .collect();
+    if q.is_empty() || norm.len() < q.len() * 2 {
+        // The query is most of the line already; nothing to narrow.
+        return None;
+    }
+    // First whole-word occurrence of the query in the line.
+    let pos = (0..=norm.len() - q.len()).find(|&p| {
+        norm[p..p + q.len()] == q[..]
+            && (p == 0 || norm[p - 1] == ' ')
+            && (p + q.len() == norm.len() || norm[p + q.len()] == ' ')
+    })?;
+    // A second whole-word occurrence means the line itself is ambiguous; leave it alone.
+    let again = (pos + 1..=norm.len() - q.len()).any(|p| {
+        norm[p..p + q.len()] == q[..]
+            && (p == 0 || norm[p - 1] == ' ')
+            && (p + q.len() == norm.len() || norm[p + q.len()] == ' ')
+    });
+    if again {
+        return None;
+    }
+    let first_char = origin[pos];
+    let last_char = origin[pos + q.len() - 1];
+
+    // Best case: the pixels show one ink run per word. Then the matched words map straight
+    // onto their runs, wherever the font puts them.
+    if let Some(frame) = frame {
+        let words = word_char_ranges(&chars);
+        let runs = ink_runs(frame, &b);
+        if words.len() >= 2 && runs.len() >= 2 {
+            let w0 = words.iter().position(|&(s, e)| first_char >= s && first_char < e)?;
+            let w1 = words.iter().position(|&(s, e)| last_char >= s && last_char < e)?;
+            let map = align_words_to_runs(&chars, &words, &runs);
+            if let (Some(r0), Some(r1)) = (map[w0], map[w1]) {
+                let pad = (b.height * 0.15).max(1.0);
+                let x0 = (runs[r0].0 - pad).max(b.x);
+                let x1 = (runs[r1].1 + pad).min(b.right());
+                return BoundingBox::new(x0, b.y, (x1 - x0).max(2.0), b.height).ok();
+            }
+        }
+    }
+
+    // Otherwise estimate by typical glyph width rather than character count: "|", "i" and
+    // spaces are narrow, capitals and "m"/"w" wide.
+    let widths: Vec<f32> = chars.iter().map(|&c| glyph_width(c)).collect();
+    let total: f32 = widths.iter().sum::<f32>().max(1e-3);
+    let start: f32 = widths[..first_char].iter().sum();
+    let end: f32 = widths[..=last_char].iter().sum();
+    let unit = b.width / total;
+    let x0 = (b.x + start * unit - 0.3 * unit).max(b.x);
+    let x1 = (b.x + end * unit + 0.3 * unit).min(b.right());
+    BoundingBox::new(x0, b.y, (x1 - x0).max(2.0), b.height).ok()
+}
+
+/// Character ranges `[start, end)` of the whitespace-separated words of a label.
+fn word_char_ranges(chars: &[char]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    for (i, c) in chars.iter().enumerate() {
+        match (c.is_whitespace(), start) {
+            (false, None) => start = Some(i),
+            (true, Some(s)) => {
+                out.push((s, i));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = start {
+        out.push((s, chars.len()));
+    }
+    out
+}
+
+/// Horizontal runs of "ink" (pixels that differ from the line's background) in a text box,
+/// as `[x0, x1)` frame coordinates. Gaps narrower than a fraction of the text height are
+/// letter spacing and are bridged, so each run is roughly one word.
+fn ink_runs(frame: sight_core::RawFrameView<'_>, b: &BoundingBox) -> Vec<(f32, f32)> {
+    let Some(b) = b.clamp_to_frame(frame.width, frame.height) else {
+        return Vec::new();
+    };
+    let x0 = b.x.floor() as u32;
+    let x1 = (b.right().ceil() as u32).min(frame.width);
+    let y0 = b.y.floor() as u32;
+    let y1 = (b.bottom().ceil() as u32).min(frame.height);
+    if x1 <= x0 + 2 || y1 <= y0 + 2 {
+        return Vec::new();
+    }
+    // Background: median luma of the box's top and bottom rows.
+    let mut border: Vec<f32> = Vec::with_capacity(2 * (x1 - x0) as usize);
+    for x in x0..x1 {
+        border.push(frame.luma_at(x, y0));
+        border.push(frame.luma_at(x, y1 - 1));
+    }
+    border.sort_by(|a, c| a.total_cmp(c));
+    let bg = border[border.len() / 2];
+    let ink: Vec<bool> = (x0..x1)
+        .map(|x| (y0 + 1..y1 - 1).any(|y| (frame.luma_at(x, y) - bg).abs() > 45.0))
+        .collect();
+    let bridge = ((y1 - y0) as f32 * 0.22).max(2.0) as usize;
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0usize;
+    while i < ink.len() {
+        if !ink[i] {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < ink.len() && ink[i] {
+            i += 1;
+        }
+        match runs.last_mut() {
+            Some(last) if start - last.1 <= bridge => last.1 = i,
+            _ => runs.push((start, i)),
+        }
+    }
+    runs.into_iter()
+        .map(|(s, e)| (x0 as f32 + s as f32, x0 as f32 + e as f32))
+        .collect()
+}
+
+/// Matches each OCR word to an ink run, in order. OCR may add or drop words (a misread "|", a
+/// logo read as a letter), so this is a monotone alignment on relative position: words are
+/// placed by estimated glyph width along the text, runs by where their ink is, and either side
+/// may skip entries. Returns, per word, the index of its run.
+fn align_words_to_runs(
+    chars: &[char],
+    words: &[(usize, usize)],
+    runs: &[(f32, f32)],
+) -> Vec<Option<usize>> {
+    let n = words.len();
+    let m = runs.len();
+    let widths: Vec<f32> = chars.iter().map(|&c| glyph_width(c)).collect();
+    let text_start: f32 = widths[..words[0].0].iter().sum();
+    let text_end: f32 = widths[..words[n - 1].1].iter().sum();
+    let text_len = (text_end - text_start).max(1e-3);
+    let word_center: Vec<f32> = words
+        .iter()
+        .map(|&(s, e)| {
+            let a: f32 = widths[..s].iter().sum();
+            let b: f32 = widths[..e].iter().sum();
+            ((a + b) / 2.0 - text_start) / text_len
+        })
+        .collect();
+    let ink_start = runs[0].0;
+    let ink_len = (runs[m - 1].1 - ink_start).max(1e-3);
+    let run_center: Vec<f32> = runs
+        .iter()
+        .map(|&(a, b)| ((a + b) / 2.0 - ink_start) / ink_len)
+        .collect();
+
+    const SKIP: f32 = 0.06;
+    let mut cost = vec![vec![f32::INFINITY; m + 1]; n + 1];
+    let mut step = vec![vec![0u8; m + 1]; n + 1]; // 1 = match, 2 = skip word, 3 = skip run
+    cost[0][0] = 0.0;
+    for i in 0..=n {
+        for j in 0..=m {
+            let here = cost[i][j];
+            if !here.is_finite() {
+                continue;
+            }
+            if i < n && j < m {
+                let c = here + (word_center[i] - run_center[j]).abs();
+                if c < cost[i + 1][j + 1] {
+                    cost[i + 1][j + 1] = c;
+                    step[i + 1][j + 1] = 1;
+                }
+            }
+            if i < n && here + SKIP < cost[i + 1][j] {
+                cost[i + 1][j] = here + SKIP;
+                step[i + 1][j] = 2;
+            }
+            if j < m && here + SKIP < cost[i][j + 1] {
+                cost[i][j + 1] = here + SKIP;
+                step[i][j + 1] = 3;
+            }
+        }
+    }
+    let mut map = vec![None; n];
+    let (mut i, mut j) = (n, m);
+    while i > 0 || j > 0 {
+        match step[i][j] {
+            1 => {
+                map[i - 1] = Some(j - 1);
+                i -= 1;
+                j -= 1;
+            }
+            2 => i -= 1,
+            3 => j -= 1,
+            _ => break,
+        }
+    }
+    map
+}
+
+/// Rough relative advance width of a character in common UI fonts (lowercase "n" = 1.0).
+fn glyph_width(c: char) -> f32 {
+    match c {
+        'i' | 'l' | 'j' | '|' | '!' | '.' | ',' | ':' | ';' | '\'' | 'I' | '1' => 0.45,
+        ' ' => 0.55,
+        'f' | 't' | 'r' => 0.65,
+        'm' | 'w' | 'M' | 'W' => 1.45,
+        c if c.is_uppercase() => 1.2,
+        c if c.is_ascii_digit() => 1.0,
+        _ => 1.0,
+    }
 }
 
 fn classify_query_status(candidates: &[UiElement], min_confidence: f32) -> QueryStatus {
@@ -1941,6 +2333,7 @@ fn publish_and_broadcast(
     elements: Vec<UiElement>,
     dirty_regions: Vec<BoundingBox>,
     timestamp_ms: u64,
+    frame_hash: u64,
 ) -> Result<ObservationEnvelope, CoreError> {
     let prev_seq = state.store.sequence();
     let epoch = state.store.epoch();
@@ -1952,6 +2345,7 @@ fn publish_and_broadcast(
         dirty_regions,
         timestamp_ms,
     )?;
+    state.published_frame_hash = frame_hash;
 
     let batch = state.store.replay(
         Some(Cursor {
@@ -2008,7 +2402,24 @@ fn has_onnx_models(dir: &std::path::Path) -> bool {
 
 fn load_persistent_memory(path: &Path) -> Option<Vec<MemoryEntry>> {
     let data = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str::<Vec<MemoryEntry>>(&data).ok()
+    match serde_json::from_str::<Vec<MemoryEntry>>(&data) {
+        Ok(entries) => Some(entries),
+        Err(err) => {
+            // Don't let the next save overwrite what was taught: set the bad file aside.
+            let backup = path.with_extension(format!("corrupt-{}.json", now_epoch_ms()));
+            let moved = std::fs::rename(path, &backup).is_ok();
+            eprintln!(
+                "warning: could not parse icon memory {}: {err}. {}",
+                path.display(),
+                if moved {
+                    format!("Moved it to {} and starting empty.", backup.display())
+                } else {
+                    String::from("Starting empty.")
+                }
+            );
+            None
+        }
+    }
 }
 
 fn save_persistent_memory(path: &Path, entries: &[MemoryEntry]) -> bool {
@@ -2020,7 +2431,20 @@ fn save_persistent_memory(path: &Path, entries: &[MemoryEntry]) -> bool {
     let Ok(json) = serde_json::to_string_pretty(entries) else {
         return false;
     };
-    std::fs::write(path, json).is_ok()
+    // Write a temp file next to the target, flush it to disk, then rename over the target, so
+    // a crash mid-write leaves the old file intact instead of a truncated one.
+    let tmp = path.with_extension("json.tmp");
+    let written = (|| -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(json.as_bytes())?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    std::fs::rename(&tmp, path).is_ok()
 }
 
 fn probe_local_ollama_vision() -> Option<Tier2Config> {
@@ -2088,24 +2512,17 @@ fn reset_state_visual_memory(state: &mut SessionState) -> Result<(), CoreError> 
     Ok(())
 }
 
+/// Hashes every pixel. Sampling (as before) missed small changes such as a button's label.
+/// Processes 8 bytes per step, so a 1080p frame takes about a millisecond.
 fn hash_frame(frame: &RawFrame) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let prime: u64 = 0x0000_0100_0000_01b3;
-    for b in frame.width.to_le_bytes() {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(prime);
+    const K: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut h: u64 = (u64::from(frame.width) << 32) ^ u64::from(frame.height) ^ K;
+    let (chunks, tail) = frame.rgba.as_chunks::<8>();
+    for c in chunks {
+        h = (h.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(K);
     }
-    for b in frame.height.to_le_bytes() {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(prime);
-    }
-    let bytes = &frame.rgba;
-    let step = (bytes.len() / 4096).max(1);
-    let mut i = 0usize;
-    while i < bytes.len() {
-        h ^= u64::from(bytes[i]);
-        h = h.wrapping_mul(prime);
-        i += step;
+    for &b in tail {
+        h = (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(K);
     }
     if h == 0 {
         1

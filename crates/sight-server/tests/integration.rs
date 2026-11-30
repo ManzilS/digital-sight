@@ -314,3 +314,202 @@ async fn full_push_calibrate_query_memory_relocation_observe_jpeg_and_hud() {
         send_json(&app, Method::DELETE, &format!("/sessions/{sid}"), None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
+
+async fn send_raw(app: &axum::Router, req: Request<Body>) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes().to_vec();
+    (status, headers, bytes)
+}
+
+fn get(uri: &str) -> axum::http::request::Builder {
+    Request::builder().method(Method::GET).uri(uri)
+}
+
+#[tokio::test]
+async fn auth_host_and_origin_guards() {
+    let engine = Arc::new(SightEngine::new(Tier1Config::default(), None).unwrap());
+    let config = ServerConfig {
+        token: Some(String::from("secret-token")),
+        ..ServerConfig::default()
+    };
+    let app = build_router(engine, config);
+
+    // No token, wrong token, and a token in the query string are all refused.
+    let (status, _, _) = send_raw(&app, get("/sessions").body(Body::empty()).unwrap()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, _) = send_raw(
+        &app,
+        get("/sessions")
+            .header(header::AUTHORIZATION, "Bearer nope")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, _) = send_raw(
+        &app,
+        get("/sessions?token=secret-token").body(Body::empty()).unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "query-string tokens must not work");
+
+    // The right header works, and no CORS headers are sent back to a same-origin page.
+    let (status, headers, _) = send_raw(
+        &app,
+        get("/sessions")
+            .header(header::AUTHORIZATION, "Bearer secret-token")
+            .header(header::HOST, "127.0.0.1:48721")
+            .header(header::ORIGIN, "http://127.0.0.1:48721")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
+
+    // A foreign web page is refused even with a valid token.
+    let (status, _, _) = send_raw(
+        &app,
+        get("/sessions")
+            .header(header::AUTHORIZATION, "Bearer secret-token")
+            .header(header::ORIGIN, "https://evil.example")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // DNS rebinding: the page's own host name arrives in Host.
+    let (status, _, _) = send_raw(
+        &app,
+        get("/health")
+            .header(header::HOST, "attacker.example:48721")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    for host in ["localhost:48721", "[::1]:48721", "127.0.0.1"] {
+        let (status, _, _) = send_raw(
+            &app,
+            get("/health").header(header::HOST, host).body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "host {host}");
+    }
+
+    // A cross-origin preflight gets no permission.
+    let (status, headers, _) = send_raw(
+        &app,
+        Request::builder()
+            .method(Method::OPTIONS)
+            .uri("/sessions")
+            .header(header::ORIGIN, "https://evil.example")
+            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_ne!(status, StatusCode::OK);
+    assert!(headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
+}
+
+#[tokio::test]
+async fn conditional_observe_respects_epoch_and_frame_changes() {
+    let engine = Arc::new(SightEngine::new(Tier1Config::default(), None).unwrap());
+    let app = build_router(engine, ServerConfig::default());
+    let (_, _, bytes) = send_json(&app, Method::POST, "/sessions", Some(json!({ "mode": "push" }))).await;
+    let sid = serde_json::from_slice::<SessionSummary>(&bytes).unwrap().id;
+
+    let push = |frame: RawFrame, reset: bool| {
+        let uri = if reset {
+            format!("/sessions/{sid}/frame?reset_memory=true")
+        } else {
+            format!("/sessions/{sid}/frame")
+        };
+        Request::builder()
+            .method(Method::POST)
+            .uri(uri)
+            .header(header::CONTENT_TYPE, "image/png")
+            .body(Body::from(encode_frame_png(&frame).unwrap()))
+            .unwrap()
+    };
+
+    let mut a = RawFrame::solid(320, 240, [238, 241, 246, 255], 1);
+    draw_button_with_text(&mut a, 32, 48, 108, 42, "SAVE");
+    assert_eq!(send_raw(&app, push(a.clone(), false)).await.0, StatusCode::OK);
+    let (status, _, bytes) = send_json(&app, Method::GET, &format!("/sessions/{sid}/observe"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let obs: ObservationEnvelope = serde_json::from_slice(&bytes).unwrap();
+    let (epoch, seq) = (obs.revision.epoch, obs.revision.sequence);
+
+    // Same frame: 304, and a repeat observe without a condition is served from the cache.
+    let uri = format!("/sessions/{sid}/observe?if_sequence={seq}&if_epoch={epoch}");
+    assert_eq!(send_json(&app, Method::GET, &uri, None).await.0, StatusCode::NOT_MODIFIED);
+    let (_, _, bytes) = send_json(&app, Method::GET, &format!("/sessions/{sid}/observe"), None).await;
+    let again: ObservationEnvelope = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(again.revision.sequence, seq, "unchanged frame must not re-run perception");
+
+    // A different frame after a reset can reuse the same sequence number in a new epoch.
+    // The old (epoch, sequence) must not get a 304.
+    let mut b = RawFrame::solid(320, 240, [20, 20, 24, 255], 2);
+    draw_button_with_text(&mut b, 150, 150, 108, 42, "SAVE");
+    assert_eq!(send_raw(&app, push(b, true)).await.0, StatusCode::OK);
+    let (status, _, bytes) = send_json(&app, Method::GET, &uri, None).await;
+    assert_eq!(status, StatusCode::OK, "a frame from a new epoch is not 'not modified'");
+    let newer: ObservationEnvelope = serde_json::from_slice(&bytes).unwrap();
+    assert!(newer.revision.epoch > epoch);
+    // The legacy form without if_epoch can't tell epochs apart, so it never gets 304 now.
+    let legacy = format!("/sessions/{sid}/observe?if_sequence={}", newer.revision.sequence);
+    assert_eq!(send_json(&app, Method::GET, &legacy, None).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn occluded_frame_keeps_scene_and_stays_unstable_until_clear() {
+    let engine = Arc::new(SightEngine::new(Tier1Config::default(), None).unwrap());
+    let app = build_router(engine, ServerConfig::default());
+    let (_, _, bytes) = send_json(&app, Method::POST, "/sessions", Some(json!({ "mode": "push" }))).await;
+    let sid = serde_json::from_slice::<SessionSummary>(&bytes).unwrap().id;
+    let push = |frame: &RawFrame| {
+        Request::builder()
+            .method(Method::POST)
+            .uri(format!("/sessions/{sid}/frame"))
+            .header(header::CONTENT_TYPE, "image/png")
+            .body(Body::from(encode_frame_png(frame).unwrap()))
+            .unwrap()
+    };
+    let query = json!({ "target": "SAVE", "max_tier": 1 });
+
+    let mut clear = RawFrame::solid(320, 240, [238, 241, 246, 255], 1);
+    draw_button_with_text(&mut clear, 190, 48, 108, 42, "SAVE");
+    draw_button_with_text(&mut clear, 20, 150, 108, 42, "SAVE");
+    send_raw(&app, push(&clear)).await;
+    let (_, _, bytes) = send_json(&app, Method::POST, &format!("/sessions/{sid}/query"), Some(query.clone())).await;
+    let first: QueryApiResponse = serde_json::from_slice(&bytes).unwrap();
+    assert_ne!(first.result.status, QueryStatus::FrameUnstable);
+
+    // A dark, flat "arm" enters from the left edge and covers the lower SAVE button.
+    let mut arm = clear.clone();
+    draw_rect(&mut arm, 0, 100, 170, 140, [60, 52, 48, 255]);
+    arm.timestamp_ms = 2;
+    send_raw(&app, push(&arm)).await;
+    for _ in 0..2 {
+        // Twice: an occluder that holds still must stay reported.
+        let (_, _, bytes) = send_json(&app, Method::POST, &format!("/sessions/{sid}/query"), Some(query.clone())).await;
+        let r: QueryApiResponse = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(r.result.status, QueryStatus::FrameUnstable);
+    }
+
+    // No element was reported removed while the frame was unstable.
+    let (_, _, bytes) = send_json(&app, Method::GET, &format!("/sessions/{sid}/watch?after_sequence=0"), None).await;
+    let batch: ReplayBatch = serde_json::from_slice(&bytes).unwrap();
+    let removed = batch
+        .events
+        .iter()
+        .flat_map(|e| e.changes.iter())
+        .filter(|c| matches!(c, sight_core::DiffChange::ElementRemoved { .. }))
+        .count();
+    assert_eq!(removed, 0, "an occluded frame must not wipe the scene");
+}

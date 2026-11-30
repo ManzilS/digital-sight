@@ -1,4 +1,4 @@
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 
 use sight_core::{RawFrame, RawFrameView};
 
@@ -6,7 +6,7 @@ use crate::{decode_encoded_frame, CaptureError, FrameSource, SourceDescriptor, S
 
 /// Thread-safe manual/HTTP frame push source.
 pub struct PushSource {
-    latest: RwLock<Option<RawFrame>>,
+    latest: RwLock<Option<Arc<RawFrame>>>,
 }
 
 impl PushSource {
@@ -54,20 +54,29 @@ impl FrameSource for PushSource {
             .latest
             .read()
             .map_err(|_| CaptureError::CaptureFailed("push frame lock poisoned".to_string()))?;
-        guard.clone().ok_or(CaptureError::NoFrameYet)
+        guard
+            .as_deref()
+            .cloned()
+            .ok_or(CaptureError::NoFrameYet)
     }
 
     fn push_encoded_frame(
         &self,
         bytes: &[u8],
         timestamp_ms: u64,
-    ) -> Result<RawFrame, CaptureError> {
-        let frame = decode_encoded_frame(bytes, timestamp_ms)?;
-        self.push_raw_frame(frame.clone())?;
+    ) -> Result<Arc<RawFrame>, CaptureError> {
+        let frame = Arc::new(decode_encoded_frame(bytes, timestamp_ms)?);
+        self.store(Arc::clone(&frame))?;
         Ok(frame)
     }
 
     fn push_raw_frame(&self, frame: RawFrame) -> Result<(), CaptureError> {
+        self.store(Arc::new(frame))
+    }
+}
+
+impl PushSource {
+    fn store(&self, frame: Arc<RawFrame>) -> Result<(), CaptureError> {
         let _ = RawFrameView::new(frame.width, frame.height, &frame.rgba)?;
         let mut guard = self
             .latest

@@ -39,6 +39,7 @@ pub(crate) fn analyze_structural_and_fuse(
     onnx_detections: Vec<RawDetection>,
     onnx_ocr: Option<&OnnxOcrEngine>,
     query: Option<&QueryRequest>,
+    precomputed_spans: Option<Vec<TextSpan>>,
 ) -> Vec<UiElement> {
     let search_rois: Vec<BoundingBox> = if rois.is_empty() {
         BoundingBox::new(0.0, 0.0, frame.width as f32, frame.height as f32)
@@ -85,15 +86,10 @@ pub(crate) fn analyze_structural_and_fuse(
 
     // Collect and deduplicate text spans across all search ROIs (including 2D tile overlap twins).
     // When ONNX OCR is loaded, NEVER fall back to 5x7 GlyphOcr (prevents noisy glyph hallucinations on icons/images).
-    let mut roi_spans: Vec<TextSpan> = Vec::new();
-    for &roi in &search_rois {
-        let spans = match onnx_ocr {
-            Some(engine) => engine.detect_and_recognize(frame, roi).unwrap_or_default(),
-            None => GlyphOcr::recognize_region(frame, roi),
-        };
-        roi_spans.extend(spans);
-    }
-    let roi_spans = deduplicate_text_spans(roi_spans, frame.width, frame.height);
+    let roi_spans = match precomputed_spans {
+        Some(spans) => spans,
+        None => collect_text_spans(frame, &search_rois, onnx_ocr),
+    };
 
     // Assign each text span (in top-to-bottom reading order) to:
     // 1) The SMALLEST enclosing genuine control (skipping tight text-only boxes that merely wrap an
@@ -142,7 +138,7 @@ pub(crate) fn analyze_structural_and_fuse(
             {
                 continue;
             }
-            if span_inside_control(&span.bounds, c_bounds) {
+            if span_fits_control(&span.bounds, c_bounds) {
                 let area = c_bounds.area();
                 if best_enclosing.map(|(_, ba)| area < ba).unwrap_or(true) {
                     best_enclosing = Some((c_idx, area));
@@ -236,6 +232,15 @@ pub(crate) fn analyze_structural_and_fuse(
         }
         let mut label: Option<String> = None;
         let mut label_conf = 0.0_f32;
+
+        // Punctuation-only spans (".", ".::.") are OCR noise, not text: treat the control as
+        // unlabeled so it still gets its own interior read below.
+        if !attached
+            .iter()
+            .any(|(_, t, _)| t.chars().any(char::is_alphanumeric))
+        {
+            attached.clear();
+        }
 
         if !attached.is_empty() {
             // Drop punctuation-only noise spans (e.g. "." from an icon center dot) whenever real
@@ -646,6 +651,37 @@ pub(crate) fn analyze_structural_and_fuse(
     deduped
 }
 
+/// The search regions `analyze_structural_and_fuse` reads text from.
+pub(crate) fn search_regions(frame: RawFrameView<'_>, rois: &[BoundingBox]) -> Vec<BoundingBox> {
+    if rois.is_empty() {
+        BoundingBox::new(0.0, 0.0, frame.width as f32, frame.height as f32)
+            .into_iter()
+            .collect()
+    } else {
+        rois.iter()
+            .filter_map(|r| r.clamp_to_frame(frame.width, frame.height))
+            .collect()
+    }
+}
+
+/// Reads and deduplicates text in every search region. Independent of the UI detector, so the
+/// caller can run it at the same time as detection.
+pub(crate) fn collect_text_spans(
+    frame: RawFrameView<'_>,
+    search_rois: &[BoundingBox],
+    onnx_ocr: Option<&OnnxOcrEngine>,
+) -> Vec<TextSpan> {
+    let mut roi_spans: Vec<TextSpan> = Vec::new();
+    for &roi in search_rois {
+        let spans = match onnx_ocr {
+            Some(engine) => engine.detect_and_recognize(frame, roi).unwrap_or_default(),
+            None => GlyphOcr::recognize_region(frame, roi),
+        };
+        roi_spans.extend(spans);
+    }
+    deduplicate_text_spans(roi_spans, frame.width, frame.height)
+}
+
 fn refine_single_class_role(
     bounds: BoundingBox,
     initial: ElementRole,
@@ -796,6 +832,14 @@ fn refine_role_with_hsv(prop: &Proposal, hsv: &HsvSignature) -> ElementRole {
         return ElementRole::TextBox;
     }
     prop.estimated_role
+}
+
+/// A text span belongs to a control only if it actually fits it. Testing just the span's
+/// center lets a long OCR line ("new | past | comments | ... | submit") attach to whatever
+/// small control sits under its middle, which then reports the whole line at its own box.
+fn span_fits_control(span: &BoundingBox, control: &BoundingBox) -> bool {
+    span_inside_control(span, control)
+        && (span.width <= control.width * 1.25 + 8.0 || containment_ratio(span, control) >= 0.60)
 }
 
 fn span_inside_control(span: &BoundingBox, control: &BoundingBox) -> bool {

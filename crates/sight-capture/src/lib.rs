@@ -101,11 +101,13 @@ pub trait FrameSource: Send + Sync {
     fn description(&self) -> SourceDescriptor;
     fn capture_frame(&self) -> Result<RawFrame, CaptureError>;
 
+    /// Decodes and stores a pushed frame. Returns the stored frame itself (shared, not a copy),
+    /// so the caller can keep it without doubling memory.
     fn push_encoded_frame(
         &self,
         _bytes: &[u8],
         _timestamp_ms: u64,
-    ) -> Result<RawFrame, CaptureError> {
+    ) -> Result<std::sync::Arc<RawFrame>, CaptureError> {
         Err(CaptureError::UnsupportedOperation(
             "push_encoded_frame is only supported on push sources".to_string(),
         ))
@@ -256,7 +258,7 @@ mod tests {
         let pushed = source
             .push_encoded_frame(&png, 200)
             .expect("push encoded");
-        assert_eq!(pushed, next);
+        assert_eq!(*pushed, next);
         assert_eq!(source.capture_frame().expect("capture next"), next);
     }
 

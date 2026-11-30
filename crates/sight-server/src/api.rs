@@ -15,7 +15,6 @@ use sight_capture::CaptureConfig;
 use sight_core::{ElementRole, ObservationEnvelope, ReadStatus};
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
-use tower_http::cors::{Any, CorsLayer};
 
 use crate::engine::{
     CalibrateRequest, EngineError, QueryApiRequest, SightEngine, TeachIconRequest,
@@ -29,7 +28,11 @@ const HUD_HTML: &str = include_str!("hud.html");
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
     pub port: u16,
+    /// Bearer token every API call must present. `None` turns auth off (tests, or
+    /// `SIGHT_TOKEN=none` for a trusted machine).
     pub token: Option<String>,
+    /// True when the token was generated at startup rather than set by the user.
+    pub token_generated: bool,
 }
 
 impl Default for ServerConfig {
@@ -37,6 +40,7 @@ impl Default for ServerConfig {
         Self {
             port: DEFAULT_PORT,
             token: None,
+            token_generated: false,
         }
     }
 }
@@ -48,12 +52,31 @@ impl ServerConfig {
             .and_then(|v| v.trim().parse::<u16>().ok())
             .filter(|&p| p > 0)
             .unwrap_or(DEFAULT_PORT);
-        let token = std::env::var("SIGHT_TOKEN")
+        // Auth is on by default: an unset SIGHT_TOKEN gets a random per-run token, because
+        // otherwise any local process (or a DNS-rebound web page) could read the screen.
+        let raw = std::env::var("SIGHT_TOKEN")
             .ok()
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty());
-        Self { port, token }
+        let (token, token_generated) = match raw {
+            Some(v) if v.eq_ignore_ascii_case("none") => (None, false),
+            Some(v) => (Some(v), false),
+            None => (Some(generate_token()), true),
+        };
+        Self {
+            port,
+            token,
+            token_generated,
+        }
     }
+}
+
+fn generate_token() -> String {
+    format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
 }
 
 #[derive(Clone)]
@@ -170,15 +193,59 @@ pub fn build_router(engine: Arc<SightEngine>, config: ServerConfig) -> Router {
         .layer(DefaultBodyLimit::max(MAX_JSON_BODY_BYTES))
         .merge(frame_upload_route);
 
-    let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods(Any)
-        .allow_headers(Any);
-
+    // No CORS layer: the HUD is served from this origin, so cross-origin reads stay blocked
+    // by the browser. The origin/host guard runs first so a rebound or foreign page is
+    // refused before auth is even considered.
     api_routes
         .layer(middleware::from_fn_with_state(state.clone(), auth_middleware))
-        .layer(cors)
+        .layer(middleware::from_fn(origin_guard))
         .with_state(state)
+}
+
+/// Rejects requests whose `Host` is not a loopback name (DNS rebinding) and requests whose
+/// `Origin` names a different site (cross-site calls from a web page).
+async fn origin_guard(req: Request, next: Next) -> Response {
+    let headers = req.headers();
+    if let Some(host) = headers.get(header::HOST) {
+        let ok = host.to_str().ok().is_some_and(is_loopback_authority);
+        if !ok {
+            return forbidden("Host header must be 127.0.0.1, localhost or [::1].");
+        }
+    }
+    if let Some(origin) = headers.get(header::ORIGIN) {
+        let ok = origin.to_str().ok().is_some_and(|o| {
+            o.strip_prefix("http://")
+                .or_else(|| o.strip_prefix("https://"))
+                .is_some_and(is_loopback_authority)
+        });
+        if !ok {
+            return forbidden("Cross-origin requests are not allowed.");
+        }
+    }
+    next.run(req).await
+}
+
+fn is_loopback_authority(authority: &str) -> bool {
+    let host = if let Some(rest) = authority.strip_prefix('[') {
+        match rest.split_once(']') {
+            Some((h, _)) => h,
+            None => return false,
+        }
+    } else {
+        authority.rsplit_once(':').map_or(authority, |(h, _)| h)
+    };
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
+}
+
+fn forbidden(detail: &str) -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(ErrorBody {
+            error: String::from("forbidden"),
+            detail: String::from(detail),
+        }),
+    )
+        .into_response()
 }
 
 async fn auth_middleware(
@@ -195,8 +262,8 @@ async fn auth_middleware(
         return next.run(req).await;
     }
 
-    let presented = extract_bearer_token(req.headers())
-        .or_else(|| extract_query_token(req.uri().query()));
+    // Header only: a token in the URL would end up in history, logs and Referer headers.
+    let presented = extract_bearer_token(req.headers());
 
     match presented {
         Some(token) if constant_time_eq(token.as_bytes(), expected.as_bytes()) => {
@@ -227,18 +294,6 @@ fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
         let trimmed = value.trim();
         if !trimmed.is_empty() {
             return Some(trimmed);
-        }
-    }
-    None
-}
-
-fn extract_query_token(query: Option<&str>) -> Option<&str> {
-    let q = query?;
-    for pair in q.split('&') {
-        if let Some((k, v)) = pair.split_once('=') {
-            if k == "token" && !v.is_empty() {
-                return Some(v);
-            }
         }
     }
     None
@@ -308,7 +363,7 @@ async fn load_test_image(
 
     state.engine.reset_session_visual_state(&id).await?;
     state.engine.push_frame_bytes(&id, bytes).await?;
-    let read = state.engine.observe_session(&id, None, 10_000).await?;
+    let read = state.engine.observe_session(&id, None, None, 10_000).await?;
     let envelope = read.observation.ok_or_else(|| {
         EngineError::Internal(String::from("observation missing after loading test image"))
     })?;
@@ -557,9 +612,13 @@ async fn get_frame_jpeg(
     Path(id): Path<String>,
     Query(query): Query<FrameJpegQuery>,
 ) -> Result<Response, ApiError> {
-    let jpeg = state.engine.get_frame_jpeg(&id, query.quality).await?;
+    let (jpeg, frame_ts) = state.engine.get_frame_jpeg(&id, query.quality).await?;
     let mut headers = no_store_headers();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
+    // Lets a client teach an icon against exactly this frame (`frame_timestamp_ms`).
+    if let Ok(v) = HeaderValue::from_str(&frame_ts.to_string()) {
+        headers.insert("x-frame-timestamp", v);
+    }
     Ok((StatusCode::OK, headers, jpeg).into_response())
 }
 
@@ -585,6 +644,9 @@ async fn query_session(
 #[derive(Debug, Deserialize)]
 struct ObserveQuery {
     if_sequence: Option<u64>,
+    /// Epoch of the observation `if_sequence` refers to. Sequence numbers restart after a
+    /// reset, so without it a 304 is only given before the first reset.
+    if_epoch: Option<u64>,
     #[serde(default = "default_max_age_ms")]
     max_age_ms: u64,
 }
@@ -600,7 +662,7 @@ async fn observe_session(
 ) -> Result<Response, ApiError> {
     let read = state
         .engine
-        .observe_session(&id, query.if_sequence, query.max_age_ms)
+        .observe_session(&id, query.if_sequence, query.if_epoch, query.max_age_ms)
         .await?;
 
     if read.status == ReadStatus::Unchanged {
@@ -645,11 +707,17 @@ async fn watch_session(
         initial_events.push(Ok(Event::default().event("replay").data(json)));
     }
 
+    // A slow client can fall behind the broadcast buffer. Tell it how many events it missed
+    // so it can resync through `?after_sequence=` instead of silently drifting.
     let live_stream = BroadcastStream::new(rx).filter_map(|msg| match msg {
         Ok(diff_event) => serde_json::to_string(&diff_event)
             .ok()
             .map(|json| Ok(Event::default().event("diff").data(json))),
-        Err(_) => None,
+        Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(missed)) => Some(Ok(
+            Event::default()
+                .event("lagged")
+                .data(format!("{{\"missed\":{missed}}}")),
+        )),
     });
 
     let stream = tokio_stream::iter(initial_events).chain(live_stream);

@@ -1,0 +1,3893 @@
+{
+  "max_tier": 1,
+  "min_confidence": 0.7,
+  "tier1_backend": "ort-directml(omniparser-yolov8+ppocr-v4)",
+  "tier2_configured": false,
+  "total_wall_s": 290.6937545,
+  "results": [
+    {
+      "id": "bios-save-exit",
+      "image": "Camera_hard_bios.jpg",
+      "target": "Save & Exit",
+      "difficulty": "hard",
+      "tags": [
+        "photo-of-screen",
+        "small-text",
+        "distractor:F4: Save & Exit"
+      ],
+      "gt_box": [
+        451.0,
+        627.0,
+        114.0,
+        22.0
+      ],
+      "cold": {
+        "status": "Ambiguous",
+        "tier_used": "T1Onnx",
+        "latency_ms": 3057.476,
+        "wall_ms": 3057.9089000000004,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": "F4Save&Exit",
+        "top_confidence": 0.93087506,
+        "top_point": [
+          743.5,
+          1153.5
+        ],
+        "candidates": 4,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=128",
+          "T0:router conf=0.125 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1080.0, height: 2340.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=64 matched=4 top_ocr=0.927 router_conf=0.650 action=ReturnImmediate"
+        ]
+      },
+      "warm": {
+        "status": "Ambiguous",
+        "tier_used": "T1Onnx",
+        "latency_ms": 37.366,
+        "wall_ms": 37.8368,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": "F4Save&Exit",
+        "top_confidence": 0.93087506,
+        "top_point": [
+          743.5,
+          1153.5
+        ],
+        "candidates": 4,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=128",
+          "T0:static_cache_hit candidates=2 top=0.929 margin=0.093",
+          "T0:router conf=0.650 action=EscalateTier1Roi([BoundingBox { x: 668.0, y: 1144.0, width: 151.0, height: 19.0 }, BoundingBox { x: 92.0, y: 627.0, width: 477.0, height: 24.0 }]) reason=\"ambiguous competing candidates with narrow score margin\"",
+          "T1:unchanged_frame_cache_hit",
+          "T1:analyze rois=0 detected=64 matched=4 top_ocr=0.927 router_conf=0.650 action=ReturnImmediate"
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "bios-security",
+      "image": "Camera_hard_bios.jpg",
+      "target": "Security",
+      "difficulty": "hard",
+      "tags": [
+        "photo-of-screen",
+        "small-text"
+      ],
+      "gt_box": [
+        286.0,
+        627.0,
+        85.0,
+        22.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 3066.009,
+        "wall_ms": 3066.5149,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Advanced Chipset SecurityBootSave & Exit",
+        "top_confidence": 0.8329747,
+        "top_point": [
+          330.5,
+          639.0
+        ],
+        "candidates": 3,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=128",
+          "T0:router conf=0.125 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1080.0, height: 2340.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=64 matched=3 top_ocr=0.818 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Security\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 51.102,
+        "wall_ms": 52.3374,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Advanced Chipset SecurityBootSave & Exit",
+        "top_confidence": 1.0,
+        "top_point": [
+          330.5,
+          639.0
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=128",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "bios-system-time",
+      "image": "Camera_hard_bios.jpg",
+      "target": "System Time",
+      "difficulty": "hard",
+      "tags": [
+        "photo-of-screen",
+        "small-text"
+      ],
+      "gt_box": [
+        50.0,
+        1053.0,
+        109.0,
+        20.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 2994.761,
+        "wall_ms": 2995.2019,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "System Time",
+        "top_confidence": 0.9963009,
+        "top_point": [
+          104.5,
+          1064.5
+        ],
+        "candidates": 3,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=128",
+          "T0:router conf=0.125 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1080.0, height: 2340.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=64 matched=3 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"System Time\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 52.613,
+        "wall_ms": 53.058099999999996,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "System Time",
+        "top_confidence": 1.0,
+        "top_point": [
+          104.5,
+          1064.5
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=128",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-wikipedia-portal-search",
+      "image": "web_wikipedia_portal.png",
+      "target": "Search Wikipedia",
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "text-field"
+      ],
+      "gt_box": [
+        495.0,
+        472.0,
+        394.0,
+        44.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1715.646,
+        "wall_ms": 1715.9005,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": "WIKIPEDIA",
+        "top_confidence": 0.88116336,
+        "top_point": [
+          720.0,
+          71.5
+        ],
+        "candidates": 8,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=49",
+          "T0:router conf=0.002 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=77 matched=12 top_ocr=0.881 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Search Wikipedia\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 40.705,
+        "wall_ms": 40.9833,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": "WIKIPEDIA",
+        "top_confidence": 0.99999225,
+        "top_point": [
+          720.0,
+          71.5
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=49",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-wikipedia-portal-english",
+      "image": "web_wikipedia_portal.png",
+      "target": "English",
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "link",
+        "distractor:language list"
+      ],
+      "gt_box": [
+        509.0,
+        137.0,
+        156.0,
+        46.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1662.252,
+        "wall_ms": 1662.4916999999998,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "English",
+        "top_confidence": 0.99998677,
+        "top_point": [
+          588.5,
+          150.5
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=49",
+          "T0:router conf=0.002 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=77 matched=1 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"English\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 40.072,
+        "wall_ms": 40.329499999999996,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "English",
+        "top_confidence": 0.9999895,
+        "top_point": [
+          588.5,
+          150.5
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=49",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-wikipedia-portal-search-button",
+      "image": "web_wikipedia_portal.png",
+      "target": "Search",
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "icon-only",
+        "button"
+      ],
+      "gt_box": [
+        889.0,
+        472.0,
+        56.0,
+        44.0
+      ],
+      "cold": {
+        "status": "NotObserved",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1650.188,
+        "wall_ms": 1650.4281999999998,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": null,
+        "top_confidence": null,
+        "top_point": null,
+        "candidates": 0,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=49",
+          "T0:router conf=0.002 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=77 matched=4 top_ocr=0.450 router_conf=0.261 action=ReturnImmediate"
+        ]
+      },
+      "warm": {
+        "status": "NotObserved",
+        "tier_used": "T1Onnx",
+        "latency_ms": 19.502,
+        "wall_ms": 19.7401,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": null,
+        "top_confidence": null,
+        "top_point": null,
+        "candidates": 0,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=49",
+          "T0:router conf=0.003 action=EscalateTier1Roi([BoundingBox { x: 78.0, y: 646.0, width: 74.0, height: 74.0 }, BoundingBox { x: 814.0, y: 124.0, width: 80.0, height: 50.0 }, BoundingBox { x: 814.0, y: 386.0, width: 80.0, height: 48.0 }, BoundingBox { x: 486.0, y: 190.0, width: 96.0, height: 48.0 }, BoundingBox { x: 992.0, y: 160.0, width: 116.0, height: 46.0 }, BoundingBox { x: 1366.0, y: 114.0, width: 60.0, height: 48.0 }, BoundingBox { x: 500.0, y: 318.0, width: 68.0, height: 52.0 }, BoundingBox { x: 510.0, y: 658.0, width: 72.0, height: 82.0 }, BoundingBox { x: 558.0, y: 774.0, width: 120.0, height: 46.0 }, BoundingBox { x: 626.0, y: 80.0, width: 188.0, height: 50.0 }, BoundingBox { x: 128.0, y: 768.0, width: 280.0, height: 48.0 }, BoundingBox { x: 948.0, y: 250.0, width: 464.0, height: 54.0 }, BoundingBox { x: 558.0, y: 754.0, width: 100.0, height: 46.0 }, BoundingBox { x: 620.0, y: 40.0, width: 202.0, height: 62.0 }, BoundingBox { x: 1218.0, y: 160.0, width: 150.0, height: 50.0 }, BoundingBox { x: 942.0, y: 570.0, width: 112.0, height: 50.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:unchanged_frame_cache_hit",
+          "T1:analyze rois=0 detected=77 matched=4 top_ocr=0.450 router_conf=0.307 action=ReturnImmediate"
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-wikipedia-portal-download-app",
+      "image": "web_wikipedia_portal.png",
+      "target": "Download Wikipedia for Android or iOS",
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "link",
+        "small-text"
+      ],
+      "gt_box": [
+        145.0,
+        781.0,
+        244.0,
+        17.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1657.445,
+        "wall_ms": 1657.6853,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Download Wikipedia for Android or ios",
+        "top_confidence": 0.99768233,
+        "top_point": [
+          268.0,
+          791.5
+        ],
+        "candidates": 8,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=49",
+          "T0:router conf=0.002 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=77 matched=10 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Download Wikipedia for Android or iOS\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 40.606,
+        "wall_ms": 40.8571,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Download Wikipedia for Android or ios",
+        "top_confidence": 0.99999845,
+        "top_point": [
+          268.0,
+          791.5
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=49",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-hackernews-login",
+      "image": "web_hackernews.png",
+      "target": "login",
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "link",
+        "small-text"
+      ],
+      "gt_box": [
+        1287.0,
+        12.0,
+        32.0,
+        16.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1798.977,
+        "wall_ms": 1799.2357000000002,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "login",
+        "top_confidence": 0.9760082,
+        "top_point": [
+          1303.0,
+          20.0
+        ],
+        "candidates": 2,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=26",
+          "T0:router conf=0.083 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=114 matched=2 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"login\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 31.889,
+        "wall_ms": 32.186600000000006,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "login",
+        "top_confidence": 1.0,
+        "top_point": [
+          1303.0,
+          20.0
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=26",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-hackernews-new",
+      "image": "web_hackernews.png",
+      "target": "new",
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "link",
+        "small-text",
+        "distractor:many short links"
+      ],
+      "gt_box": [
+        245.0,
+        12.0,
+        27.0,
+        16.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1790.288,
+        "wall_ms": 1790.5671,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": "YHacker News new I past I comments I ask | show I jobs | sub bs I submit -",
+        "top_confidence": 0.8583617,
+        "top_point": [
+          366.0,
+          20.0
+        ],
+        "candidates": 2,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=26",
+          "T0:router conf=0.083 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=114 matched=2 top_ocr=0.856 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"new\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 32.72,
+        "wall_ms": 32.993700000000004,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": "YHacker News new I past I comments I ask | show I jobs | sub bs I submit -",
+        "top_confidence": 0.99999833,
+        "top_point": [
+          366.0,
+          20.0
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=26",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-hackernews-submit",
+      "image": "web_hackernews.png",
+      "target": "submit",
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "link",
+        "small-text"
+      ],
+      "gt_box": [
+        548.0,
+        12.0,
+        46.0,
+        16.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1806.334,
+        "wall_ms": 1806.6117,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": "YHacker News new I past I comments I ask | show I jobs | sub bs I submit -",
+        "top_confidence": 0.8638464,
+        "top_point": [
+          366.0,
+          20.0
+        ],
+        "candidates": 3,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=26",
+          "T0:router conf=0.083 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=114 matched=3 top_ocr=0.862 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"submit\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 33.442,
+        "wall_ms": 33.7186,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": "YHacker News new I past I comments I ask | show I jobs | sub bs I submit -",
+        "top_confidence": 0.99999833,
+        "top_point": [
+          366.0,
+          20.0
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=26",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-python-org-donate",
+      "image": "web_python_org.png",
+      "target": "Donate",
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "button"
+      ],
+      "gt_box": [
+        786.0,
+        94.0,
+        75.0,
+        32.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1603.043,
+        "wall_ms": 1603.2806,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Donate",
+        "top_confidence": 0.992779,
+        "top_point": [
+          823.0,
+          108.5
+        ],
+        "candidates": 8,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=98",
+          "T0:router conf=0.080 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=97 matched=8 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Donate\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 33.146,
+        "wall_ms": 33.3875,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Donate",
+        "top_confidence": 0.9999999,
+        "top_point": [
+          823.0,
+          108.5
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=98",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-python-org-go",
+      "image": "web_python_org.png",
+      "target": "GO",
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "button"
+      ],
+      "gt_box": [
+        1157.0,
+        87.0,
+        46.0,
+        40.0
+      ],
+      "cold": {
+        "status": "Ambiguous",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1696.655,
+        "wall_ms": 1696.9193,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "GO -",
+        "top_confidence": 0.9785758,
+        "top_point": [
+          1179.0,
+          105.5
+        ],
+        "candidates": 7,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=98",
+          "T0:router conf=0.080 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=97 matched=7 top_ocr=1.000 router_conf=0.650 action=ReturnImmediate"
+        ]
+      },
+      "warm": {
+        "status": "Ambiguous",
+        "tier_used": "T1Onnx",
+        "latency_ms": 18.877,
+        "wall_ms": 19.1256,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "GO -",
+        "top_confidence": 0.9785758,
+        "top_point": [
+          1179.0,
+          105.5
+        ],
+        "candidates": 7,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=98",
+          "T0:static_cache_hit candidates=2 top=0.988 margin=0.105",
+          "T0:router conf=0.650 action=EscalateTier1Roi([BoundingBox { x: 1154.0, y: 84.0, width: 50.0, height: 43.0 }, BoundingBox { x: 1044.0, y: 808.0, width: 78.0, height: 16.0 }]) reason=\"ambiguous competing candidates with narrow score margin\"",
+          "T1:unchanged_frame_cache_hit",
+          "T1:analyze rois=0 detected=97 matched=7 top_ocr=1.000 router_conf=0.650 action=ReturnImmediate"
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-python-org-downloads",
+      "image": "web_python_org.png",
+      "target": "Downloads",
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "nav",
+        "distractor:Downloads sections"
+      ],
+      "gt_box": [
+        378.0,
+        162.0,
+        131.0,
+        53.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1595.815,
+        "wall_ms": 1596.0885,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Downloads",
+        "top_confidence": 0.9704418,
+        "top_point": [
+          442.5,
+          185.0
+        ],
+        "candidates": 7,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=98",
+          "T0:router conf=0.080 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=97 matched=7 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Downloads\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 39.467,
+        "wall_ms": 39.7343,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Downloads",
+        "top_confidence": 0.9999988,
+        "top_point": [
+          442.5,
+          185.0
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=98",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-python-org-search-field",
+      "image": "web_python_org.png",
+      "target": "Search",
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "text-field"
+      ],
+      "gt_box": [
+        922.0,
+        90.0,
+        224.0,
+        37.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1689.191,
+        "wall_ms": 1689.4844,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Search",
+        "top_confidence": 0.9792948,
+        "top_point": [
+          1033.0,
+          105.0
+        ],
+        "candidates": 8,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=98",
+          "T0:router conf=0.080 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=97 matched=9 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Search\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 29.447,
+        "wall_ms": 29.7728,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Search",
+        "top_confidence": 0.9999906,
+        "top_point": [
+          1033.0,
+          105.0
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=98",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-github-home-sign-in",
+      "image": "web_github_home.png",
+      "target": "Sign in",
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "link"
+      ],
+      "gt_box": [
+        1186.0,
+        18.0,
+        72.0,
+        32.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1472.102,
+        "wall_ms": 1472.3684,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Sign in",
+        "top_confidence": 0.97674716,
+        "top_point": [
+          1222.5,
+          33.5
+        ],
+        "candidates": 5,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=64",
+          "T0:router conf=0.001 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=51 matched=5 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Sign in\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 30.816,
+        "wall_ms": 31.0713,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Sign in",
+        "top_confidence": 1.0,
+        "top_point": [
+          1222.5,
+          33.5
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=64",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-github-home-sign-up",
+      "image": "web_github_home.png",
+      "target": "Sign up",
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "button",
+        "distractor:Sign up for GitHub"
+      ],
+      "gt_box": [
+        1266.0,
+        18.0,
+        78.0,
+        32.0
+      ],
+      "cold": {
+        "status": "Ambiguous",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1516.556,
+        "wall_ms": 1516.8084,
+        "top_hit": false,
+        "any_hit": true,
+        "top_label": "Sign up for GitHub",
+        "top_confidence": 0.9093406,
+        "top_point": [
+          722.0,
+          370.5
+        ],
+        "candidates": 3,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=64",
+          "T0:router conf=0.001 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=51 matched=3 top_ocr=0.904 router_conf=0.650 action=ReturnImmediate"
+        ]
+      },
+      "warm": {
+        "status": "Ambiguous",
+        "tier_used": "T0Classical",
+        "latency_ms": 3.576,
+        "wall_ms": 15.5943,
+        "top_hit": false,
+        "any_hit": true,
+        "top_label": "Sign up for GitHub",
+        "top_confidence": 0.9093406,
+        "top_point": [
+          722.0,
+          370.5
+        ],
+        "candidates": 2,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:scene_ambiguous matches=2 top=0.909"
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-mdn-home-learn",
+      "image": "web_mdn_home.png",
+      "target": "Learn",
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "nav",
+        "menu",
+        "dark-theme"
+      ],
+      "gt_box": [
+        748.0,
+        106.0,
+        107.0,
+        37.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1539.765,
+        "wall_ms": 1540.0222,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "9Learn v",
+        "top_confidence": 0.8848808,
+        "top_point": [
+          802.5,
+          124.0
+        ],
+        "candidates": 3,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=90",
+          "T0:router conf=0.056 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=41 matched=3 top_ocr=0.892 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Learn\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 36.96,
+        "wall_ms": 37.2257,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "9Learn v",
+        "top_confidence": 0.99998736,
+        "top_point": [
+          802.5,
+          124.0
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=90",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-mdn-home-tools",
+      "image": "web_mdn_home.png",
+      "target": "Tools",
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "nav",
+        "menu",
+        "dark-theme"
+      ],
+      "gt_box": [
+        855.0,
+        106.0,
+        105.0,
+        37.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1538.689,
+        "wall_ms": 1538.9461,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "STools v",
+        "top_confidence": 0.87801206,
+        "top_point": [
+          908.0,
+          123.5
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=90",
+          "T0:router conf=0.056 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=41 matched=1 top_ocr=0.892 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Tools\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 37.369,
+        "wall_ms": 37.6302,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "STools v",
+        "top_confidence": 1.0,
+        "top_point": [
+          908.0,
+          123.5
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=90",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-mdn-home-search",
+      "image": "web_mdn_home.png",
+      "target": "Search",
+      "difficulty": "hard",
+      "tags": [
+        "web",
+        "button",
+        "dark-theme",
+        "distractor:header search icon"
+      ],
+      "gt_box": [
+        545.0,
+        413.0,
+        158.0,
+        78.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1528.725,
+        "wall_ms": 1528.9635,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Q Search",
+        "top_confidence": 0.93749833,
+        "top_point": [
+          624.0,
+          453.0
+        ],
+        "candidates": 5,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=90",
+          "T0:router conf=0.056 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=41 matched=5 top_ocr=0.955 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Search\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 34.27,
+        "wall_ms": 34.5115,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Q Search",
+        "top_confidence": 1.0,
+        "top_point": [
+          624.0,
+          453.0
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=90",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-mdn-home-blog",
+      "image": "web_mdn_home.png",
+      "target": "Blog",
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "nav",
+        "dark-theme",
+        "distractor:Blog card label",
+        "dom-matches:2"
+      ],
+      "gt_box": [
+        1047.0,
+        106.0,
+        56.0,
+        36.0
+      ],
+      "cold": {
+        "status": "Ambiguous",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1677.421,
+        "wall_ms": 1677.7082,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Blog",
+        "top_confidence": 0.96541256,
+        "top_point": [
+          1074.0,
+          122.0
+        ],
+        "candidates": 2,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=90",
+          "T0:router conf=0.056 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=41 matched=2 top_ocr=1.000 router_conf=0.650 action=ReturnImmediate"
+        ]
+      },
+      "warm": {
+        "status": "Ambiguous",
+        "tier_used": "T1Onnx",
+        "latency_ms": 16.312,
+        "wall_ms": 16.5342,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Blog",
+        "top_confidence": 0.96541256,
+        "top_point": [
+          1074.0,
+          122.0
+        ],
+        "candidates": 2,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=90",
+          "T0:static_cache_hit candidates=2 top=0.981 margin=0.111",
+          "T0:router conf=0.650 action=EscalateTier1Roi([BoundingBox { x: 1045.0, y: 91.0, width: 58.0, height: 62.0 }, BoundingBox { x: 323.0, y: 832.0, width: 386.0, height: 68.0 }]) reason=\"ambiguous competing candidates with narrow score margin\"",
+          "T1:unchanged_frame_cache_hit",
+          "T1:analyze rois=0 detected=41 matched=2 top_ocr=1.000 router_conf=0.650 action=ReturnImmediate"
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-duckduckgo-search-field",
+      "image": "web_duckduckgo.png",
+      "target": "Search privately",
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "text-field",
+        "placeholder"
+      ],
+      "gt_box": [
+        395.0,
+        43.0,
+        462.0,
+        32.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1547.803,
+        "wall_ms": 1548.0398,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Search privately",
+        "top_confidence": 0.9780674,
+        "top_point": [
+          587.5,
+          58.0
+        ],
+        "candidates": 7,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=25",
+          "T0:router conf=0.078 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=26 matched=7 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Search privately\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 30.032,
+        "wall_ms": 30.294,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Search privately",
+        "top_confidence": 1.0,
+        "top_point": [
+          587.5,
+          58.0
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=25",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-duckduckgo-default-search",
+      "image": "web_duckduckgo.png",
+      "target": "Set As Default Search",
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "button"
+      ],
+      "gt_box": [
+        464.0,
+        545.0,
+        216.0,
+        36.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1569.187,
+        "wall_ms": 1569.4452,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Set As Default Search",
+        "top_confidence": 0.9909086,
+        "top_point": [
+          571.5,
+          562.0
+        ],
+        "candidates": 6,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=25",
+          "T0:router conf=0.078 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=26 matched=6 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Set As Default Search\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 36.988,
+        "wall_ms": 37.2312,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Set As Default Search",
+        "top_confidence": 0.99999404,
+        "top_point": [
+          571.5,
+          562.0
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=25",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-duckduckgo-download-browser",
+      "image": "web_duckduckgo.png",
+      "target": "Download Browser",
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "button"
+      ],
+      "gt_box": [
+        760.0,
+        545.0,
+        216.0,
+        36.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1522.978,
+        "wall_ms": 1523.1997000000001,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Download Browser",
+        "top_confidence": 0.9889841,
+        "top_point": [
+          867.0,
+          562.5
+        ],
+        "candidates": 2,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=25",
+          "T0:router conf=0.078 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=26 matched=2 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Download Browser\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 26.517,
+        "wall_ms": 26.7506,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Download Browser",
+        "top_confidence": 0.9999989,
+        "top_point": [
+          867.0,
+          562.5
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=25",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-duckduckgo-ask-ai",
+      "image": "web_duckduckgo.png",
+      "target": "Ask AI",
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "toggle",
+        "small-text"
+      ],
+      "gt_box": [
+        961.0,
+        45.0,
+        94.0,
+        28.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1520.205,
+        "wall_ms": 1520.4376,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Ask AI",
+        "top_confidence": 0.980898,
+        "top_point": [
+          1010.0,
+          57.0
+        ],
+        "candidates": 3,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=25",
+          "T0:router conf=0.078 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=26 matched=3 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Ask AI\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 34.776,
+        "wall_ms": 35.0229,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Ask AI",
+        "top_confidence": 1.0,
+        "top_point": [
+          1010.0,
+          57.0
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=25",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-duckduckgo-ai-settings",
+      "image": "web_duckduckgo.png",
+      "target": "AI Settings",
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "button",
+        "small-text"
+      ],
+      "gt_box": [
+        1258.0,
+        780.0,
+        118.0,
+        36.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1484.722,
+        "wall_ms": 1484.9513000000002,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "% Al Settings",
+        "top_confidence": 0.8863641,
+        "top_point": [
+          1316.5,
+          797.0
+        ],
+        "candidates": 5,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=25",
+          "T0:router conf=0.078 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=26 matched=5 top_ocr=0.909 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"AI Settings\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 35.702,
+        "wall_ms": 35.964000000000006,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "% Al Settings",
+        "top_confidence": 0.9999896,
+        "top_point": [
+          1316.5,
+          797.0
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=25",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-weather-gov-go",
+      "image": "web_weather_gov.png",
+      "target": "Go",
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "button",
+        "small-text"
+      ],
+      "gt_box": [
+        355.0,
+        138.0,
+        35.0,
+        21.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1704.373,
+        "wall_ms": 1704.6122,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Go",
+        "top_confidence": 0.9868728,
+        "top_point": [
+          372.5,
+          148.5
+        ],
+        "candidates": 4,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=31",
+          "T0:router conf=0.019 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=55 matched=4 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Go\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 38.745,
+        "wall_ms": 38.9877,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Go",
+        "top_confidence": 0.999998,
+        "top_point": [
+          372.5,
+          148.5
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=31",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-weather-gov-forecast",
+      "image": "web_weather_gov.png",
+      "target": "FORECAST",
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "nav",
+        "all-caps"
+      ],
+      "gt_box": [
+        335.0,
+        75.0,
+        69.0,
+        15.0
+      ],
+      "cold": {
+        "status": "Ambiguous",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1631.547,
+        "wall_ms": 1631.7982,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "FORECAST",
+        "top_confidence": 0.98464906,
+        "top_point": [
+          370.0,
+          80.0
+        ],
+        "candidates": 5,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=31",
+          "T0:router conf=0.019 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=55 matched=5 top_ocr=1.000 router_conf=0.650 action=ReturnImmediate"
+        ]
+      },
+      "warm": {
+        "status": "Ambiguous",
+        "tier_used": "T0Classical",
+        "latency_ms": 3.583,
+        "wall_ms": 17.369,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "FORECAST",
+        "top_confidence": 0.98464906,
+        "top_point": [
+          370.0,
+          80.0
+        ],
+        "candidates": 3,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:scene_ambiguous matches=3 top=0.985"
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-weather-gov-safety",
+      "image": "web_weather_gov.png",
+      "target": "SAFETY",
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "nav",
+        "all-caps"
+      ],
+      "gt_box": [
+        596.0,
+        75.0,
+        49.0,
+        15.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1626.825,
+        "wall_ms": 1627.0604,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "SAFETY",
+        "top_confidence": 0.97324073,
+        "top_point": [
+          621.5,
+          80.5
+        ],
+        "candidates": 2,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=31",
+          "T0:router conf=0.019 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=55 matched=2 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"SAFETY\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 39.248,
+        "wall_ms": 39.4945,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "SAFETY",
+        "top_confidence": 0.99999,
+        "top_point": [
+          621.5,
+          80.5
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=31",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-weather-gov-location",
+      "image": "web_weather_gov.png",
+      "target": "Enter location",
+      "difficulty": "hard",
+      "tags": [
+        "web",
+        "text-field",
+        "placeholder"
+      ],
+      "gt_box": [
+        250.0,
+        135.0,
+        101.0,
+        29.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1713.368,
+        "wall_ms": 1713.5931,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Enter location ...",
+        "top_confidence": 0.9908319,
+        "top_point": [
+          300.0,
+          148.5
+        ],
+        "candidates": 8,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=31",
+          "T0:router conf=0.019 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=55 matched=10 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Enter location\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 39.129,
+        "wall_ms": 39.3728,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Enter location ...",
+        "top_confidence": 1.0,
+        "top_point": [
+          300.0,
+          148.5
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=31",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-archive-org-donate",
+      "image": "web_archive_org.png",
+      "target": "Donate",
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "button",
+        "distractor:donate banner"
+      ],
+      "gt_box": [
+        747.0,
+        60.0,
+        68.0,
+        14.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1538.924,
+        "wall_ms": 1539.1656999999998,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "DONATE",
+        "top_confidence": 0.9907511,
+        "top_point": [
+          773.0,
+          66.5
+        ],
+        "candidates": 3,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=64",
+          "T0:router conf=0.023 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=64 matched=3 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Donate\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 37.855,
+        "wall_ms": 38.1022,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "DONATE",
+        "top_confidence": 0.99999785,
+        "top_point": [
+          773.0,
+          66.5
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=64",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-archive-org-sign-up",
+      "image": "web_archive_org.png",
+      "target": "Sign up",
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "link",
+        "small-text"
+      ],
+      "gt_box": [
+        1202.0,
+        18.0,
+        57.0,
+        16.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1548.648,
+        "wall_ms": 1548.8867,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "SIGN UP | LOG IN",
+        "top_confidence": 0.91133523,
+        "top_point": [
+          1240.5,
+          25.0
+        ],
+        "candidates": 3,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=64",
+          "T0:router conf=0.023 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=64 matched=3 top_ocr=0.920 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Sign up\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 27.283,
+        "wall_ms": 27.5117,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "SIGN UP | LOG IN",
+        "top_confidence": 0.9999987,
+        "top_point": [
+          1240.5,
+          25.0
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=64",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-archive-org-log-in",
+      "image": "web_archive_org.png",
+      "target": "Log in",
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "link",
+        "small-text"
+      ],
+      "gt_box": [
+        1271.0,
+        18.0,
+        47.0,
+        16.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 1538.95,
+        "wall_ms": 1539.2143,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": "SIGN UP | LOG IN",
+        "top_confidence": 0.9024553,
+        "top_point": [
+          1240.5,
+          25.0
+        ],
+        "candidates": 4,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=64",
+          "T0:router conf=0.023 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=64 matched=4 top_ocr=0.910 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Log in\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 27.454,
+        "wall_ms": 27.7051,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": "SIGN UP | LOG IN",
+        "top_confidence": 0.9999987,
+        "top_point": [
+          1240.5,
+          25.0
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=64",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-duckduckgo-mobile-search-field",
+      "image": "web_duckduckgo_mobile.png",
+      "target": "Search privately",
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "text-field",
+        "mobile"
+      ],
+      "gt_box": [
+        126.0,
+        1022.0,
+        852.0,
+        60.0
+      ],
+      "cold": {
+        "status": "Ambiguous",
+        "tier_used": "T1Onnx",
+        "latency_ms": 2772.013,
+        "wall_ms": 2772.4941,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Search privately",
+        "top_confidence": 0.9592668,
+        "top_point": [
+          293.0,
+          1059.5
+        ],
+        "candidates": 4,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=38",
+          "T0:router conf=0.058 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1170.0, height: 2532.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=22 matched=4 top_ocr=1.000 router_conf=0.650 action=ReturnImmediate"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Classical",
+        "latency_ms": 34.183,
+        "wall_ms": 34.648900000000005,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Search privately",
+        "top_confidence": 0.97708756,
+        "top_point": [
+          293.0,
+          1059.5
+        ],
+        "candidates": 3,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=38",
+          "T0:static_cache_hit candidates=3 top=0.977 margin=0.122",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\"",
+          "T0:memory_store target=\"Search privately\" entries=1"
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-duckduckgo-mobile-get-browser",
+      "image": "web_duckduckgo_mobile.png",
+      "target": "Get DuckDuckGo Browser",
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "button",
+        "mobile",
+        "popup"
+      ],
+      "gt_box": [
+        138.0,
+        2298.0,
+        894.0,
+        102.0
+      ],
+      "cold": {
+        "status": "Ambiguous",
+        "tier_used": "T1Onnx",
+        "latency_ms": 2801.594,
+        "wall_ms": 2802.0553,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Get DuckDuckGo Browser .",
+        "top_confidence": 0.99448156,
+        "top_point": [
+          705.5,
+          2351.0
+        ],
+        "candidates": 2,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=38",
+          "T0:router conf=0.058 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1170.0, height: 2532.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=22 matched=2 top_ocr=1.000 router_conf=0.650 action=ReturnImmediate"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Classical",
+        "latency_ms": 34.012,
+        "wall_ms": 34.494499999999995,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Get DuckDuckGo Browser .",
+        "top_confidence": 0.99689585,
+        "top_point": [
+          705.5,
+          2351.0
+        ],
+        "candidates": 2,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=38",
+          "T0:static_cache_hit candidates=2 top=0.997 margin=0.127",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\"",
+          "T0:memory_store target=\"Get DuckDuckGo Browser\" entries=1"
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-duckduckgo-mobile-duck-ai",
+      "image": "web_duckduckgo_mobile.png",
+      "target": "Duck.ai",
+      "difficulty": "hard",
+      "tags": [
+        "web",
+        "link",
+        "mobile",
+        "distractor:Duck.ai tab",
+        "dom-matches:2"
+      ],
+      "gt_box": [
+        737.0,
+        36.0,
+        289.0,
+        102.0
+      ],
+      "cold": {
+        "status": "Ambiguous",
+        "tier_used": "T1Onnx",
+        "latency_ms": 2981.23,
+        "wall_ms": 2981.7648,
+        "top_hit": false,
+        "any_hit": true,
+        "top_label": "Duck.ai",
+        "top_confidence": 0.99329865,
+        "top_point": [
+          744.0,
+          875.0
+        ],
+        "candidates": 3,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=38",
+          "T0:router conf=0.058 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1170.0, height: 2532.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=22 matched=3 top_ocr=1.000 router_conf=0.650 action=ReturnImmediate"
+        ]
+      },
+      "warm": {
+        "status": "Ambiguous",
+        "tier_used": "T0Classical",
+        "latency_ms": 8.26,
+        "wall_ms": 35.1604,
+        "top_hit": false,
+        "any_hit": true,
+        "top_label": "Duck.ai",
+        "top_confidence": 0.99329865,
+        "top_point": [
+          744.0,
+          875.0
+        ],
+        "candidates": 2,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:scene_ambiguous matches=2 top=0.993"
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-wikipedia-mobile-search",
+      "image": "web_wikipedia_mobile.png",
+      "target": "Search Wikipedia",
+      "difficulty": "hard",
+      "tags": [
+        "web",
+        "icon-only",
+        "mobile"
+      ],
+      "gt_box": [
+        846.0,
+        15.0,
+        132.0,
+        132.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 3044.195,
+        "wall_ms": 3044.7212,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": "WIKIPEDIA",
+        "top_confidence": 0.87134427,
+        "top_point": [
+          334.5,
+          75.5
+        ],
+        "candidates": 7,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=175",
+          "T0:router conf=0.076 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1170.0, height: 2532.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=35 matched=7 top_ocr=0.881 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Search Wikipedia\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 55.444,
+        "wall_ms": 55.9464,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": "WIKIPEDIA",
+        "top_confidence": 1.0,
+        "top_point": [
+          334.5,
+          75.5
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=175",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "web-wikipedia-mobile-menu",
+      "image": "web_wikipedia_mobile.png",
+      "target": "Open main menu",
+      "difficulty": "hard",
+      "tags": [
+        "web",
+        "icon-only",
+        "mobile",
+        "hamburger"
+      ],
+      "gt_box": [
+        12.0,
+        15.0,
+        132.0,
+        132.0
+      ],
+      "cold": {
+        "status": "NotObserved",
+        "tier_used": "T1Onnx",
+        "latency_ms": 3166.721,
+        "wall_ms": 3167.1936,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": null,
+        "top_confidence": null,
+        "top_point": null,
+        "candidates": 0,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=175",
+          "T0:router conf=0.076 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1170.0, height: 2532.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=35 matched=1 top_ocr=0.400 router_conf=0.998 action=ReturnImmediate"
+        ]
+      },
+      "warm": {
+        "status": "NotObserved",
+        "tier_used": "T1Onnx",
+        "latency_ms": 38.786,
+        "wall_ms": 39.2606,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": null,
+        "top_confidence": null,
+        "top_point": null,
+        "candidates": 0,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=175",
+          "T0:router conf=0.094 action=EscalateTier1Roi([BoundingBox { x: 492.0, y: 180.0, width: 42.0, height: 64.0 }, BoundingBox { x: 34.0, y: 78.0, width: 90.0, height: 42.0 }, BoundingBox { x: 34.0, y: 42.0, width: 90.0, height: 42.0 }, BoundingBox { x: 34.0, y: 60.0, width: 90.0, height: 42.0 }, BoundingBox { x: 292.0, y: 938.0, width: 56.0, height: 62.0 }, BoundingBox { x: 586.0, y: 1490.0, width: 56.0, height: 62.0 }, BoundingBox { x: 826.0, y: 866.0, width: 56.0, height: 62.0 }, BoundingBox { x: 432.0, y: 522.0, width: 74.0, height: 72.0 }, BoundingBox { x: 376.0, y: 462.0, width: 100.0, height: 70.0 }, BoundingBox { x: 454.0, y: 462.0, width: 98.0, height: 70.0 }, BoundingBox { x: 276.0, y: 866.0, width: 80.0, height: 62.0 }, BoundingBox { x: 546.0, y: 1418.0, width: 94.0, height: 62.0 }, BoundingBox { x: 864.0, y: 1274.0, width: 96.0, height: 62.0 }, BoundingBox { x: 586.0, y: 352.0, width: 84.0, height: 90.0 }, BoundingBox { x: 486.0, y: 522.0, width: 108.0, height: 72.0 }, BoundingBox { x: 258.0, y: 1144.0, width: 62.0, height: 72.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:unchanged_frame_cache_hit",
+          "T1:analyze rois=0 detected=35 matched=1 top_ocr=0.400 router_conf=0.999 action=ReturnImmediate"
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-pump-87",
+      "image": "real_gas_pump.webp",
+      "target": "87",
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button",
+        "distractor:87 octane label"
+      ],
+      "gt_box": [
+        1204.0,
+        2754.0,
+        171.0,
+        202.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4540.026,
+        "wall_ms": 4540.9375,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": "Prce cr a 2.999 regular gasoline- W OCTANE RATING R + M)/2 METHO 87.- R",
+        "top_confidence": 0.83062994,
+        "top_point": [
+          1296.5156,
+          2696.625
+        ],
+        "candidates": 3,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=133",
+          "T0:router conf=0.120 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=133 matched=3 top_ocr=0.854 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"87\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 82.184,
+        "wall_ms": 83.08359999999999,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": "Prce cr a 2.999 regular gasoline- W OCTANE RATING R + M)/2 METHO 87.- R",
+        "top_confidence": 1.0,
+        "top_point": [
+          1296.5156,
+          2696.625
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=133",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-pump-93",
+      "image": "real_gas_pump.webp",
+      "target": "93",
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button"
+      ],
+      "gt_box": [
+        1583.0,
+        2760.0,
+        175.0,
+        196.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4629.8,
+        "wall_ms": 4630.5927,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "93",
+        "top_confidence": 0.9999193,
+        "top_point": [
+          1670.25,
+          2872.7344
+        ],
+        "candidates": 5,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=133",
+          "T0:router conf=0.120 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=133 matched=5 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"93\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 87.46,
+        "wall_ms": 88.3198,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "93",
+        "top_confidence": 1.0,
+        "top_point": [
+          1670.25,
+          2872.7344
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=133",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-pump-insert-card",
+      "image": "real_gas_pump.webp",
+      "target": "INSERT membership card",
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo-of-screen",
+        "glare"
+      ],
+      "gt_box": [
+        1540.0,
+        1608.0,
+        210.0,
+        151.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4586.144,
+        "wall_ms": 4586.9006,
+        "top_hit": false,
+        "any_hit": true,
+        "top_label": "membership",
+        "top_confidence": 0.87613195,
+        "top_point": [
+          1305.2812,
+          1680.6094
+        ],
+        "candidates": 6,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=133",
+          "T0:router conf=0.120 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=133 matched=6 top_ocr=0.862 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"INSERT membership card\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 87.88,
+        "wall_ms": 88.75829999999999,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": "membership",
+        "top_confidence": 1.0,
+        "top_point": [
+          1305.2812,
+          1680.6094
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=133",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-pump-scan",
+      "image": "real_gas_pump.webp",
+      "target": "SCAN digital membership on the app",
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo-of-screen",
+        "small-text"
+      ],
+      "gt_box": [
+        1240.0,
+        1608.0,
+        131.0,
+        106.0
+      ],
+      "cold": {
+        "status": "NotObserved",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4578.492,
+        "wall_ms": 4579.248500000001,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": null,
+        "top_confidence": null,
+        "top_point": null,
+        "candidates": 0,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=133",
+          "T0:router conf=0.120 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=133 matched=4 top_ocr=0.524 router_conf=0.996 action=ReturnImmediate"
+        ]
+      },
+      "warm": {
+        "status": "NotObserved",
+        "tier_used": "T1Onnx",
+        "latency_ms": 70.343,
+        "wall_ms": 71.1426,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": null,
+        "top_confidence": null,
+        "top_point": null,
+        "candidates": 0,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=133",
+          "T0:router conf=0.144 action=EscalateTier1Roi([BoundingBox { x: 1134.0, y: 1066.0, width: 66.0, height: 72.0 }, BoundingBox { x: 672.0, y: 1062.0, width: 66.0, height: 72.0 }, BoundingBox { x: 674.0, y: 882.0, width: 68.0, height: 72.0 }, BoundingBox { x: 802.0, y: 2030.0, width: 56.0, height: 50.0 }, BoundingBox { x: 1134.0, y: 884.0, width: 68.0, height: 74.0 }, BoundingBox { x: 672.0, y: 1000.0, width: 68.0, height: 74.0 }, BoundingBox { x: 1132.0, y: 1004.0, width: 70.0, height: 74.0 }, BoundingBox { x: 1144.0, y: 2036.0, width: 56.0, height: 74.0 }, BoundingBox { x: 898.0, y: 1140.0, width: 84.0, height: 66.0 }, BoundingBox { x: 1132.0, y: 944.0, width: 70.0, height: 76.0 }, BoundingBox { x: 674.0, y: 942.0, width: 76.0, height: 80.0 }, BoundingBox { x: 876.0, y: 666.0, width: 44.0, height: 76.0 }, BoundingBox { x: 744.0, y: 580.0, width: 56.0, height: 72.0 }, BoundingBox { x: 866.0, y: 2242.0, width: 100.0, height: 136.0 }, BoundingBox { x: 594.0, y: 2236.0, width: 68.0, height: 100.0 }, BoundingBox { x: 1052.0, y: 1140.0, width: 82.0, height: 68.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:unchanged_frame_cache_hit",
+          "T1:analyze rois=0 detected=133 matched=4 top_ocr=0.524 router_conf=0.997 action=ReturnImmediate"
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-pump-key-5",
+      "image": "real_gas_pump.webp",
+      "target": "5",
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo",
+        "keypad",
+        "tiny",
+        "distractor:digits on display"
+      ],
+      "gt_box": [
+        1428.0,
+        2132.0,
+        55.0,
+        51.0
+      ],
+      "cold": {
+        "status": "NotObserved",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4587.108,
+        "wall_ms": 4587.8678,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": null,
+        "top_confidence": null,
+        "top_point": null,
+        "candidates": 0,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=133",
+          "T0:router conf=0.120 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=133 matched=1 top_ocr=0.450 router_conf=1.000 action=ReturnImmediate"
+        ]
+      },
+      "warm": {
+        "status": "NotObserved",
+        "tier_used": "T1Onnx",
+        "latency_ms": 67.803,
+        "wall_ms": 68.5562,
+        "top_hit": false,
+        "any_hit": false,
+        "top_label": null,
+        "top_confidence": null,
+        "top_point": null,
+        "candidates": 0,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=133",
+          "T0:router conf=0.144 action=EscalateTier1Roi([BoundingBox { x: 1134.0, y: 1066.0, width: 66.0, height: 72.0 }, BoundingBox { x: 672.0, y: 1062.0, width: 66.0, height: 72.0 }, BoundingBox { x: 674.0, y: 882.0, width: 68.0, height: 72.0 }, BoundingBox { x: 802.0, y: 2030.0, width: 56.0, height: 50.0 }, BoundingBox { x: 1134.0, y: 884.0, width: 68.0, height: 74.0 }, BoundingBox { x: 672.0, y: 1000.0, width: 68.0, height: 74.0 }, BoundingBox { x: 1132.0, y: 1004.0, width: 70.0, height: 74.0 }, BoundingBox { x: 1144.0, y: 2036.0, width: 56.0, height: 74.0 }, BoundingBox { x: 898.0, y: 1140.0, width: 84.0, height: 66.0 }, BoundingBox { x: 1132.0, y: 944.0, width: 70.0, height: 76.0 }, BoundingBox { x: 674.0, y: 942.0, width: 76.0, height: 80.0 }, BoundingBox { x: 876.0, y: 666.0, width: 44.0, height: 76.0 }, BoundingBox { x: 744.0, y: 580.0, width: 56.0, height: 72.0 }, BoundingBox { x: 866.0, y: 2242.0, width: 100.0, height: 136.0 }, BoundingBox { x: 594.0, y: 2236.0, width: 68.0, height: 100.0 }, BoundingBox { x: 1052.0, y: 1140.0, width: 82.0, height: 68.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:unchanged_frame_cache_hit",
+          "T1:analyze rois=0 detected=133 matched=1 top_ocr=0.450 router_conf=1.000 action=ReturnImmediate"
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-vapor-maint-switch",
+      "image": "real_vapor_control_panel.webp",
+      "target": "Maint. Switch",
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo",
+        "rotary-switch",
+        "label-below-control"
+      ],
+      "gt_box": [
+        394.0,
+        1163.0,
+        539.0,
+        649.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4336.975,
+        "wall_ms": 4337.7533,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "MAINT.SWITCH",
+        "top_confidence": 0.99049485,
+        "top_point": [
+          662.2031,
+          1750.7343
+        ],
+        "candidates": 5,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=124",
+          "T0:router conf=0.129 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=65 matched=5 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Maint. Switch\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 75.799,
+        "wall_ms": 76.6354,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "MAINT.SWITCH",
+        "top_confidence": 1.0,
+        "top_point": [
+          662.2031,
+          1750.7343
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=124",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-vapor-power-switch",
+      "image": "real_vapor_control_panel.webp",
+      "target": "Power Switch",
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo",
+        "rotary-switch",
+        "label-below-control"
+      ],
+      "gt_box": [
+        2016.0,
+        971.0,
+        722.0,
+        902.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4331.901,
+        "wall_ms": 4332.6976,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "POWER SWITCH",
+        "top_confidence": 0.9856721,
+        "top_point": [
+          2357.9531,
+          1806.5155
+        ],
+        "candidates": 5,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=124",
+          "T0:router conf=0.129 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=65 matched=5 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Power Switch\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 75.652,
+        "wall_ms": 76.4789,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "POWER SWITCH",
+        "top_confidence": 0.99999976,
+        "top_point": [
+          2357.9531,
+          1806.5155
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=124",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-vapor-f1",
+      "image": "real_vapor_control_panel.webp",
+      "target": "F1",
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button"
+      ],
+      "gt_box": [
+        1161.0,
+        3070.0,
+        143.0,
+        108.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4408.645,
+        "wall_ms": 4409.3928,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "F1- V350",
+        "top_confidence": 0.8713412,
+        "top_point": [
+          1233.5625,
+          3122.9531
+        ],
+        "candidates": 8,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=124",
+          "T0:router conf=0.129 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=65 matched=8 top_ocr=0.890 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"F1\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 81.133,
+        "wall_ms": 81.9598,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "F1- V350",
+        "top_confidence": 0.9999993,
+        "top_point": [
+          1233.5625,
+          3122.9531
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=124",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-vapor-f4",
+      "image": "real_vapor_control_panel.webp",
+      "target": "F4",
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button"
+      ],
+      "gt_box": [
+        1691.0,
+        3050.0,
+        143.0,
+        108.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4217.219,
+        "wall_ms": 4217.9694,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "F4",
+        "top_confidence": 0.9842389,
+        "top_point": [
+          1763.4843,
+          3105.4219
+        ],
+        "candidates": 6,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=124",
+          "T0:router conf=0.129 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=65 matched=6 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"F4\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 81.99,
+        "wall_ms": 82.78779999999999,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "F4",
+        "top_confidence": 0.9999988,
+        "top_point": [
+          1763.4843,
+          3105.4219
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=124",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-vapor-esc",
+      "image": "real_vapor_control_panel.webp",
+      "target": "ESC",
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button"
+      ],
+      "gt_box": [
+        1867.0,
+        3044.0,
+        143.0,
+        108.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4204.091,
+        "wall_ms": 4204.8572,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "ESC",
+        "top_confidence": 0.9832984,
+        "top_point": [
+          1939.5936,
+          3100.6406
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=124",
+          "T0:router conf=0.129 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=65 matched=1 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"ESC\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 80.096,
+        "wall_ms": 80.9583,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "ESC",
+        "top_confidence": 1.0,
+        "top_point": [
+          1939.5936,
+          3100.6406
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=124",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-vapor-maintenance",
+      "image": "real_vapor_control_panel.webp",
+      "target": "Maintenance",
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo-of-screen",
+        "low-contrast"
+      ],
+      "gt_box": [
+        1236.0,
+        2832.0,
+        335.0,
+        94.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4233.588,
+        "wall_ms": 4234.3634999999995,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Maintenance",
+        "top_confidence": 0.99396557,
+        "top_point": [
+          1407.2812,
+          2879.1094
+        ],
+        "candidates": 3,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=124",
+          "T0:router conf=0.129 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=65 matched=3 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Maintenance\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 80.3,
+        "wall_ms": 81.091,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Maintenance",
+        "top_confidence": 0.9999995,
+        "top_point": [
+          1407.2812,
+          2879.1094
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=124",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-vapor-faults",
+      "image": "real_vapor_control_panel.webp",
+      "target": "Faults & Alarms",
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo-of-screen",
+        "low-contrast"
+      ],
+      "gt_box": [
+        1577.0,
+        2821.0,
+        345.0,
+        96.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4222.409,
+        "wall_ms": 4223.181699999999,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Faults&Alarms",
+        "top_confidence": 0.98343426,
+        "top_point": [
+          1755.5155,
+          2864.7656
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=124",
+          "T0:router conf=0.129 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=65 matched=1 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Faults & Alarms\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 84.668,
+        "wall_ms": 85.4644,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Faults&Alarms",
+        "top_confidence": 1.0,
+        "top_point": [
+          1755.5155,
+          2864.7656
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=124",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-ais-reset",
+      "image": "real_additive_injection_panel.webp",
+      "target": "Reset",
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button",
+        "label-below-control"
+      ],
+      "gt_box": [
+        816.0,
+        1071.0,
+        237.0,
+        316.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4111.221,
+        "wall_ms": 4112.0175,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "RESET",
+        "top_confidence": 0.99973,
+        "top_point": [
+          936.32806,
+          1337.1562
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=167",
+          "T0:router conf=0.128 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=49 matched=1 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Reset\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 83.158,
+        "wall_ms": 84.0562,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "RESET",
+        "top_confidence": 1.0,
+        "top_point": [
+          936.32806,
+          1337.1562
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=167",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-ais-stop",
+      "image": "real_additive_injection_panel.webp",
+      "target": "Stop",
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button",
+        "label-below-control",
+        "distractor:STOP warning sign",
+        "partly-covered-by-note"
+      ],
+      "gt_box": [
+        1787.0,
+        1036.0,
+        200.0,
+        330.0
+      ],
+      "cold": {
+        "status": "Ambiguous",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4285.148,
+        "wall_ms": 4285.962399999999,
+        "top_hit": false,
+        "any_hit": true,
+        "top_label": "STOP",
+        "top_confidence": 0.99945766,
+        "top_point": [
+          2126.0625,
+          2847.2344
+        ],
+        "candidates": 4,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=167",
+          "T0:router conf=0.128 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=49 matched=4 top_ocr=1.000 router_conf=0.650 action=ReturnImmediate"
+        ]
+      },
+      "warm": {
+        "status": "Ambiguous",
+        "tier_used": "T0Classical",
+        "latency_ms": 13.063,
+        "wall_ms": 62.0939,
+        "top_hit": false,
+        "any_hit": true,
+        "top_label": "STOP",
+        "top_confidence": 0.99945766,
+        "top_point": [
+          2126.0625,
+          2847.2344
+        ],
+        "candidates": 2,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:scene_ambiguous matches=2 top=0.999"
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-phone-off",
+      "image": "real_cordless_phone.webp",
+      "target": "OFF",
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button"
+      ],
+      "gt_box": [
+        1336.0,
+        2713.0,
+        173.0,
+        147.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4195.148,
+        "wall_ms": 4196.1741,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "OFF",
+        "top_confidence": 0.9947289,
+        "top_point": [
+          1417.6406,
+          2757.1875
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=192",
+          "T0:router conf=0.129 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=54 matched=1 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"OFF\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 82.156,
+        "wall_ms": 82.9795,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "OFF",
+        "top_confidence": 0.9999995,
+        "top_point": [
+          1417.6406,
+          2757.1875
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=192",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-phone-menu",
+      "image": "real_cordless_phone.webp",
+      "target": "Menu",
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button"
+      ],
+      "gt_box": [
+        1336.0,
+        2458.0,
+        177.0,
+        122.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4175.856,
+        "wall_ms": 4176.629199999999,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "MENU",
+        "top_confidence": 0.9987609,
+        "top_point": [
+          1432.7812,
+          2501.3906
+        ],
+        "candidates": 2,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=192",
+          "T0:router conf=0.129 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=54 matched=2 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Menu\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 83.037,
+        "wall_ms": 83.8454,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "MENU",
+        "top_confidence": 1.0,
+        "top_point": [
+          1432.7812,
+          2501.3906
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=192",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-phone-redial",
+      "image": "real_cordless_phone.webp",
+      "target": "Redial",
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button"
+      ],
+      "gt_box": [
+        865.0,
+        2444.0,
+        180.0,
+        110.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4206.028,
+        "wall_ms": 4206.7595,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "REDIAL",
+        "top_confidence": 0.99927235,
+        "top_point": [
+          954.6562,
+          2477.4844
+        ],
+        "candidates": 3,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=192",
+          "T0:router conf=0.129 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=54 matched=3 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Redial\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 82.983,
+        "wall_ms": 83.8728,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "REDIAL",
+        "top_confidence": 1.0,
+        "top_point": [
+          954.6562,
+          2477.4844
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=192",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-phone-voice",
+      "image": "real_cordless_phone.webp",
+      "target": "Voice",
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button"
+      ],
+      "gt_box": [
+        1342.0,
+        2601.0,
+        167.0,
+        92.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4194.333,
+        "wall_ms": 4195.1237,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "VOICE",
+        "top_confidence": 0.99909323,
+        "top_point": [
+          1430.3906,
+          2645.625
+        ],
+        "candidates": 6,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=192",
+          "T0:router conf=0.129 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=54 matched=6 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Voice\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 83.982,
+        "wall_ms": 84.85130000000001,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "VOICE",
+        "top_confidence": 1.0,
+        "top_point": [
+          1430.3906,
+          2645.625
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=192",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-phone-key-5",
+      "image": "real_cordless_phone.webp",
+      "target": "5",
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo",
+        "keypad",
+        "distractor:digits on label and display"
+      ],
+      "gt_box": [
+        1061.0,
+        3046.0,
+        216.0,
+        151.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4187.169,
+        "wall_ms": 4188.031,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "5",
+        "top_confidence": 0.9996227,
+        "top_point": [
+          1217.625,
+          3109.4062
+        ],
+        "candidates": 2,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=192",
+          "T0:router conf=0.129 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=54 matched=2 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"5\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 82.372,
+        "wall_ms": 83.2821,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "5",
+        "top_confidence": 0.9999995,
+        "top_point": [
+          1217.625,
+          3109.4062
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=192",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-phone-play-stop",
+      "image": "real_cordless_phone.webp",
+      "target": "Play/Stop",
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button",
+        "small-text"
+      ],
+      "gt_box": [
+        2591.0,
+        2978.0,
+        198.0,
+        96.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4201.366,
+        "wall_ms": 4202.1488,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "PLAY/STOP.",
+        "top_confidence": 0.99442405,
+        "top_point": [
+          2693.4375,
+          3004.2188
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=192",
+          "T0:router conf=0.129 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=54 matched=1 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Play/Stop\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 82.641,
+        "wall_ms": 83.4482,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "PLAY/STOP.",
+        "top_confidence": 1.0,
+        "top_point": [
+          2693.4375,
+          3004.2188
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=192",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-phone-delete",
+      "image": "real_cordless_phone.webp",
+      "target": "Delete",
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button",
+        "distractor:MUTE DELETE key"
+      ],
+      "gt_box": [
+        2583.0,
+        3276.0,
+        175.0,
+        94.0
+      ],
+      "cold": {
+        "status": "Ambiguous",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4152.544,
+        "wall_ms": 4153.3304,
+        "top_hit": false,
+        "any_hit": true,
+        "top_label": "DELETE",
+        "top_confidence": 0.9995303,
+        "top_point": [
+          1165.0312,
+          3542.906
+        ],
+        "candidates": 3,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=192",
+          "T0:router conf=0.129 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 1920.0, height: 2560.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=54 matched=3 top_ocr=1.000 router_conf=0.650 action=ReturnImmediate"
+        ]
+      },
+      "warm": {
+        "status": "Ambiguous",
+        "tier_used": "T0Classical",
+        "latency_ms": 13.211,
+        "wall_ms": 62.108700000000006,
+        "top_hit": false,
+        "any_hit": true,
+        "top_label": "DELETE",
+        "top_confidence": 0.9995303,
+        "top_point": [
+          1165.0312,
+          3542.906
+        ],
+        "candidates": 2,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:scene_ambiguous matches=2 top=1.000"
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-tank-home",
+      "image": "real_tank_monitor.webp",
+      "target": "Home",
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo-of-screen",
+        "icon-with-label"
+      ],
+      "gt_box": [
+        2162.0,
+        1067.0,
+        106.0,
+        120.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4492.434,
+        "wall_ms": 4493.4028,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Home",
+        "top_confidence": 0.99369204,
+        "top_point": [
+          2217.7031,
+          1126.7812
+        ],
+        "candidates": 8,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=190",
+          "T0:router conf=0.129 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 2560.0, height: 1920.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=80 matched=8 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Home\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 84.554,
+        "wall_ms": 85.36439999999999,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Home",
+        "top_confidence": 0.9999995,
+        "top_point": [
+          2217.7031,
+          1126.7812
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=190",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-tank-favorites",
+      "image": "real_tank_monitor.webp",
+      "target": "Favorites",
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo-of-screen",
+        "icon-with-label"
+      ],
+      "gt_box": [
+        2162.0,
+        1210.0,
+        126.0,
+        116.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4479.045,
+        "wall_ms": 4479.8838,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Favorites-",
+        "top_confidence": 0.9934175,
+        "top_point": [
+          2221.6875,
+          1263.8438
+        ],
+        "candidates": 5,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=190",
+          "T0:router conf=0.129 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 2560.0, height: 1920.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=80 matched=5 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Favorites\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 83.827,
+        "wall_ms": 84.65169999999999,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Favorites-",
+        "top_confidence": 1.0,
+        "top_point": [
+          2221.6875,
+          1263.8438
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=190",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-tank-menu",
+      "image": "real_tank_monitor.webp",
+      "target": "Menu",
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo-of-screen",
+        "icon-with-label"
+      ],
+      "gt_box": [
+        2175.0,
+        1332.0,
+        110.0,
+        116.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4480.986,
+        "wall_ms": 4481.8458,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Menu",
+        "top_confidence": 0.99453986,
+        "top_point": [
+          2225.6719,
+          1389.75
+        ],
+        "candidates": 2,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=190",
+          "T0:router conf=0.129 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 2560.0, height: 1920.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=80 matched=2 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Menu\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 82.552,
+        "wall_ms": 83.3565,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Menu",
+        "top_confidence": 1.0,
+        "top_point": [
+          2225.6719,
+          1389.75
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=190",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-tank-actions",
+      "image": "real_tank_monitor.webp",
+      "target": "Actions",
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo-of-screen",
+        "icon-with-label"
+      ],
+      "gt_box": [
+        2179.0,
+        1461.0,
+        114.0,
+        114.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4491.927,
+        "wall_ms": 4492.670999999999,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Actions",
+        "top_confidence": 0.9927918,
+        "top_point": [
+          2229.6562,
+          1516.4531
+        ],
+        "candidates": 4,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=190",
+          "T0:router conf=0.129 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 2560.0, height: 1920.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=80 matched=4 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Actions\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 82.263,
+        "wall_ms": 83.0354,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Actions",
+        "top_confidence": 0.99999905,
+        "top_point": [
+          2229.6562,
+          1516.4531
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=190",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-tank-overview-tab",
+      "image": "real_tank_monitor.webp",
+      "target": "Tank Overview",
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo-of-screen",
+        "tab",
+        "small-text",
+        "distractor:Overview tab"
+      ],
+      "gt_box": [
+        2460.0,
+        1051.0,
+        241.0,
+        55.0
+      ],
+      "cold": {
+        "status": "Ambiguous",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4624.144,
+        "wall_ms": 4624.9338,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Tank Overview",
+        "top_confidence": 0.99866605,
+        "top_point": [
+          2579.4844,
+          1080.5625
+        ],
+        "candidates": 8,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=190",
+          "T0:router conf=0.129 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 2560.0, height: 1920.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=80 matched=11 top_ocr=1.000 router_conf=0.650 action=ReturnImmediate"
+        ]
+      },
+      "warm": {
+        "status": "Ambiguous",
+        "tier_used": "T1Onnx",
+        "latency_ms": 64.954,
+        "wall_ms": 65.7626,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "Tank Overview",
+        "top_confidence": 0.99866605,
+        "top_point": [
+          2579.4844,
+          1080.5625
+        ],
+        "candidates": 8,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=190",
+          "T0:static_cache_hit candidates=2 top=0.999 margin=0.114",
+          "T0:router conf=0.650 action=EscalateTier1Roi([BoundingBox { x: 1554.0, y: 668.0, width: 129.0, height: 20.0 }, BoundingBox { x: 1429.0, y: 662.0, width: 109.0, height: 40.0 }]) reason=\"ambiguous competing candidates with narrow score margin\"",
+          "T1:unchanged_frame_cache_hit",
+          "T1:analyze rois=0 detected=80 matched=11 top_ocr=1.000 router_conf=0.650 action=ReturnImmediate"
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "real-tank-share",
+      "image": "real_tank_monitor.webp",
+      "target": "Share",
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo-of-screen",
+        "small-text"
+      ],
+      "gt_box": [
+        3372.0,
+        1016.0,
+        192.0,
+        59.0
+      ],
+      "cold": {
+        "status": "Found",
+        "tier_used": "T1Onnx",
+        "latency_ms": 4574.392,
+        "wall_ms": 4575.1673,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "<Share-",
+        "top_confidence": 0.98006815,
+        "top_point": [
+          3465.6091,
+          1047.8906
+        ],
+        "candidates": 5,
+        "route_trace": [
+          "T0:tile_diff changed=100.0% dirty=1 health=Clear",
+          "T0:memory_lookup entries=0 matches=0 persistent=false proposals=190",
+          "T0:router conf=0.129 action=EscalateTier1Roi([BoundingBox { x: 0.0, y: 0.0, width: 2560.0, height: 1920.0 }]) reason=\"confidence below threshold; escalating to higher perception tier\"",
+          "T1:analyze rois=0 detected=80 matched=5 top_ocr=1.000 router_conf=1.000 action=ReturnImmediate",
+          "T0:memory_store target=\"Share\" entries=1"
+        ]
+      },
+      "warm": {
+        "status": "Found",
+        "tier_used": "T0Memory",
+        "latency_ms": 85.008,
+        "wall_ms": 85.8416,
+        "top_hit": true,
+        "any_hit": true,
+        "top_label": "<Share-",
+        "top_confidence": 0.99999964,
+        "top_point": [
+          3465.6091,
+          1047.8906
+        ],
+        "candidates": 1,
+        "route_trace": [
+          "T0:tile_diff changed=0.0% dirty=0 health=Clear",
+          "T0:memory_lookup entries=1 matches=1 persistent=false proposals=190",
+          "T0:memory_top ncc=1.000 color=1.000 combined=1.000 margin=1.000",
+          "T0:router conf=1.000 action=ReturnImmediate reason=\"confidence threshold met with unambiguous margin\""
+        ]
+      },
+      "error": null
+    }
+  ]
+}

@@ -502,24 +502,88 @@ const sourceSelect = document.getElementById('sourceSelect');
 const hoverTooltip = document.getElementById('hoverTooltip');
 const dropZone = document.getElementById('dropZone');
 
+// The server prints the HUD link as /#token=...; the fragment never reaches the server or
+// its logs. Keep the token in sessionStorage and strip it from the address bar.
+const AUTH_TOKEN = (() => {
+  const fromHash = new URLSearchParams(location.hash.slice(1)).get('token');
+  if (fromHash) {
+    sessionStorage.setItem('sightToken', fromHash);
+    history.replaceState(null, '', location.pathname + location.search);
+    return fromHash;
+  }
+  return sessionStorage.getItem('sightToken');
+})();
+let authToken = AUTH_TOKEN;
+
 function authHeaders(extra = {}) {
-  const token = new URLSearchParams(location.search).get('token');
-  return token ? { ...extra, Authorization: 'Bearer ' + token } : extra;
+  return authToken ? { ...extra, Authorization: 'Bearer ' + authToken } : extra;
 }
 
-function withTokenQuery(url) {
-  const token = new URLSearchParams(location.search).get('token');
-  if (!token) return url;
-  return url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(token);
+function askForToken() {
+  const entered = window.prompt('This server needs its access token (printed in the server console):');
+  if (entered && entered.trim()) {
+    authToken = entered.trim();
+    sessionStorage.setItem('sightToken', authToken);
+    return true;
+  }
+  return false;
+}
+
+async function authedFetch(url, opts = {}) {
+  let res = await fetch(url, { ...opts, headers: authHeaders(opts.headers || {}) });
+  if (res.status === 401 && askForToken()) {
+    res = await fetch(url, { ...opts, headers: authHeaders(opts.headers || {}) });
+  }
+  return res;
 }
 
 async function fetchJson(url, opts = {}) {
-  const res = await fetch(url, { ...opts, headers: authHeaders(opts.headers || {}) });
+  const res = await authedFetch(url, opts);
   if (!res.ok) {
     const txt = await res.text();
     throw new Error(res.status + ': ' + txt);
   }
   return res.status === 204 ? null : res.json();
+}
+
+// EventSource cannot send an Authorization header, so read the SSE stream with fetch.
+function openEventStream(url, handlers) {
+  const ctl = new AbortController();
+  let closed = false;
+  const run = async () => {
+    while (!closed) {
+      try {
+        const res = await fetch(url, { headers: authHeaders({ Accept: 'text/event-stream' }), signal: ctl.signal });
+        if (!res.ok || !res.body) throw new Error('watch ' + res.status);
+        handlers.open && handlers.open();
+        const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buf = '';
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += value.replace(/\r\n/g, '\n');
+          let idx;
+          while ((idx = buf.indexOf('\n\n')) >= 0) {
+            const block = buf.slice(0, idx);
+            buf = buf.slice(idx + 2);
+            let event = 'message';
+            const data = [];
+            for (const line of block.split('\n')) {
+              if (line.startsWith('event:')) event = line.slice(6).trim();
+              else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+            }
+            if (data.length && handlers[event]) handlers[event](data.join('\n'));
+          }
+        }
+      } catch (_) {
+        if (closed) return;
+      }
+      handlers.error && handlers.error();
+      await new Promise(r => setTimeout(r, 2000));
+    }
+  };
+  run();
+  return { close() { closed = true; ctl.abort(); } };
 }
 
 async function loadHealthAndSources() {
@@ -624,27 +688,31 @@ function stopPolling() {
 
 function connectWatch(sessionId) {
   if (state.eventSource) state.eventSource.close();
-  const es = new EventSource(withTokenQuery(`/sessions/${sessionId}/watch`));
-  state.eventSource = es;
   const sseEl = document.getElementById('sseStatus');
-  es.onopen = () => { sseEl.textContent = 'Live'; };
-  es.onerror = () => { sseEl.textContent = 'Reconnecting...'; };
-  es.addEventListener('replay', (e) => {
-    const batch = JSON.parse(e.data);
-    appendFeed(`Replay status=${batch.status} seq=${batch.latest_cursor.sequence}`);
-  });
-  es.addEventListener('diff', (e) => {
-    const ev = JSON.parse(e.data);
-    const summary = ev.changes.map(c => {
-      if (c.ElementAdded) return `+${c.ElementAdded.id}`;
-      if (c.ElementMoved) return `~move(${c.ElementMoved.id})`;
-      if (c.ElementRemoved) return `-${c.ElementRemoved.id}`;
-      if (c.LabelChanged) return `lbl(${c.ElementChanged || c.LabelChanged.id})`;
-      if (c.HealthChanged) return `HEALTH:${JSON.stringify(c.HealthChanged.current)}`;
-      return JSON.stringify(c);
-    }).slice(0, 5).join(', ');
-    const isWarn = ev.changes.some(c => c.HealthChanged);
-    appendFeed(`#${ev.sequence} (${ev.changes.length} changes): ${summary || 'no diff'}`, isWarn);
+  state.eventSource = openEventStream(`/sessions/${sessionId}/watch`, {
+    open: () => { sseEl.textContent = 'Live'; },
+    error: () => { sseEl.textContent = 'Reconnecting...'; },
+    replay: (data) => {
+      const batch = JSON.parse(data);
+      appendFeed(`Replay status=${batch.status} seq=${batch.latest_cursor.sequence}`);
+    },
+    lagged: (data) => {
+      const info = JSON.parse(data);
+      appendFeed(`Missed ${info.missed} events (client fell behind)`, true);
+    },
+    diff: (data) => {
+      const ev = JSON.parse(data);
+      const summary = ev.changes.map(c => {
+        if (c.ElementAdded) return `+${c.ElementAdded.id}`;
+        if (c.ElementMoved) return `~move(${c.ElementMoved.id})`;
+        if (c.ElementRemoved) return `-${c.ElementRemoved.id}`;
+        if (c.LabelChanged) return `lbl(${c.LabelChanged.id})`;
+        if (c.HealthChanged) return `HEALTH:${JSON.stringify(c.HealthChanged.current)}`;
+        return JSON.stringify(c);
+      }).slice(0, 5).join(', ');
+      const isWarn = ev.changes.some(c => c.HealthChanged);
+      appendFeed(`#${ev.sequence} (${ev.changes.length} changes): ${summary || 'no diff'}`, isWarn);
+    },
   });
 }
 
@@ -660,10 +728,11 @@ function appendFeed(text, warn = false) {
 async function refreshFrameOnly() {
   if (!state.sessionId) return;
   try {
-    const res = await fetch(`/sessions/${state.sessionId}/frame.jpg?quality=80&t=${Date.now()}`, {
-      headers: authHeaders(),
-    });
+    const res = await authedFetch(`/sessions/${state.sessionId}/frame.jpg?quality=80&t=${Date.now()}`);
     if (!res.ok) return;
+    // Remember which frame is on screen, so teaching saves the patch the user actually saw.
+    const ts = Number(res.headers.get('x-frame-timestamp'));
+    state.frameTs = Number.isFinite(ts) && ts > 0 ? ts : null;
     const blob = await res.blob();
     const img = await createImageBitmap(blob);
     state.lastFrameImg = img;
@@ -1037,6 +1106,7 @@ async function saveTaughtIcon() {
         session_id: state.sessionId,
         label,
         bounds: el.bounds,
+        frame_timestamp_ms: state.frameTs,
         role: el.role,
       }),
     });

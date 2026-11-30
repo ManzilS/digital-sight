@@ -45,6 +45,15 @@ impl OnnxOcrEngine {
         })
     }
 
+    /// Providers of the text detector (if loaded) and the recognizer.
+    pub fn provider_names(&self) -> (Option<&'static str>, Option<&'static str>) {
+        (
+            self.det_session.as_ref().map(|d| d.provider_name()),
+            Some(self.rec_session.provider_name()),
+        )
+    }
+
+    #[allow(dead_code)]
     pub fn provider_name(&self) -> &'static str {
         if let Some(det) = &self.det_session {
             if det.provider_name() == "directml" || self.rec_session.provider_name() == "directml" {
@@ -62,13 +71,17 @@ impl OnnxOcrEngine {
         let Some(clamped) = roi.clamp_to_frame(frame.width, frame.height) else {
             return Ok(Vec::new());
         };
+        let t_det = std::time::Instant::now();
         let boxes = if let Some(det) = &self.det_session {
             detect_text_boxes_dbnet(det, frame, clamped)?
         } else {
             vec![clamped]
         };
+        crate::profile("ocr-det", t_det, format_args!("boxes={}", boxes.len()));
 
+        let t_rec = std::time::Instant::now();
         let spans = self.recognize_crops_batched(frame, &boxes)?;
+        crate::profile("ocr-rec", t_rec, format_args!("spans={}", spans.len()));
         Ok(deduplicate_text_spans(spans, frame.width, frame.height))
     }
 
@@ -133,9 +146,12 @@ impl OnnxOcrEngine {
                     batch_buf.extend_from_slice(buf);
                 }
 
-                match self
+                let t_batch = std::time::Instant::now();
+                let batch_out = self
                     .rec_session
-                    .run_nchw([batch_n, 3, REC_HEIGHT, bucket_w], &batch_buf)
+                    .run_nchw([batch_n, 3, REC_HEIGHT, bucket_w], &batch_buf);
+                crate::profile("rec-batch", t_batch, format_args!("n={batch_n} w={bucket_w}"));
+                match batch_out
                 {
                     Ok((shape, out)) if shape.len() == 3 && shape[0] == batch_n => {
                         for (b_i, &(orig_idx, chunk_idx, clamped, _)) in chunk.iter().enumerate() {

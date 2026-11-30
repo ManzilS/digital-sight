@@ -6,3 +6,7 @@
 .vscode/
 *.user
 *.suo
+
+# bench: the latest run is regenerated on every run
+/bench/results/latest.json
+.claude/launch.json

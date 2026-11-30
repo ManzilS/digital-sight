@@ -10,6 +10,14 @@ use crate::math::{ceilf, floorf, sqrtf};
 pub const PATCH_SIZE: usize = 32;
 pub const PATCH_LEN: usize = PATCH_SIZE * PATCH_SIZE;
 pub const DEFAULT_MAX_ENTRIES: usize = 128;
+/// Most looks kept per label by [`VisualMemory::remember_variant`].
+pub const MAX_VARIANTS_PER_LABEL: usize = 4;
+/// Patches whose luma standard deviation (0..255) is below this are flat colour. Matching
+/// them by colour alone hits any same-coloured area, so they are never remembered.
+pub const MIN_PATCH_LUMA_STD: f32 = 4.0;
+/// Separates a label from its variant number in internal keys. Not whitespace, so
+/// `normalize_key` never produces it from a query.
+const VARIANT_SEP: char = '\u{1f}';
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VisualPatch {
@@ -101,6 +109,7 @@ impl VisualPatch {
         }
 
         let norm = sqrtf(norm_sq);
+        let luma_std = sqrtf(norm_sq / n);
         let has_variance = norm > 1e-3;
         if has_variance {
             let inv = 1.0 / norm;
@@ -123,8 +132,18 @@ impl VisualPatch {
             mean_rgb: [mr, mg, mb],
             std_rgb: [sr, sg, sb],
             aspect_ratio: clamped.width / clamped.height,
-            has_variance,
+            has_variance: has_variance && luma_std >= 0.5,
         })
+    }
+
+    /// True when the patch has enough luma texture to be matched by shape, not colour alone.
+    pub fn is_distinctive(&self) -> bool {
+        if !self.has_variance {
+            return false;
+        }
+        let [r, g, b] = self.std_rgb;
+        // std_rgb is on a 0..1 scale; compare on the 0..255 luma scale.
+        (0.299 * r + 0.587 * g + 0.114 * b) * 255.0 >= MIN_PATCH_LUMA_STD
     }
 
     pub fn ncc(&self, other: &Self) -> f32 {
@@ -217,9 +236,84 @@ impl VisualMemory {
         self.entries.clear();
     }
 
+    /// Removes a label and all its variants.
     pub fn remove(&mut self, query: &str) -> bool {
         let key = normalize_key(query);
-        self.entries.remove(&key).is_some()
+        let keys = self.keys_for(&key);
+        let mut removed = false;
+        for k in keys {
+            removed |= self.entries.remove(&k).is_some();
+        }
+        removed
+    }
+
+    /// The base key plus every `key<SEP>n` variant key that exists.
+    fn keys_for(&self, key: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.entries.contains_key(key) {
+            out.push(String::from(key));
+        }
+        let mut prefix = String::from(key);
+        prefix.push(VARIANT_SEP);
+        for k in self.entries.range(prefix.clone()..).map(|(k, _)| k) {
+            if !k.starts_with(&prefix) {
+                break;
+            }
+            out.push(k.clone());
+        }
+        out
+    }
+
+    /// Like [`Self::remember`], but keeps up to [`MAX_VARIANTS_PER_LABEL`] different looks
+    /// for one label instead of overwriting: "close" taught in two apps keeps both patches.
+    /// A new patch that matches an existing look (NCC >= 0.85) refreshes that look.
+    pub fn remember_variant(
+        &mut self,
+        query: &str,
+        frame: RawFrameView<'_>,
+        bounds: BoundingBox,
+        role: ElementRole,
+        label: Option<String>,
+    ) -> bool {
+        let key = normalize_key(query);
+        if key.is_empty() {
+            return false;
+        }
+        let Some(patch) = VisualPatch::extract(frame, bounds) else {
+            return false;
+        };
+        if !patch.is_distinctive() {
+            return false;
+        }
+        let keys = self.keys_for(&key);
+        let same_look = keys
+            .iter()
+            .filter_map(|k| self.entries.get(k).map(|e| (k, e.patch.ncc(&patch))))
+            .filter(|(_, ncc)| *ncc >= 0.85)
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(k, _)| k.clone());
+        let target_key = match same_look {
+            Some(k) => k,
+            None if keys.is_empty() => key.clone(),
+            None if keys.len() < MAX_VARIANTS_PER_LABEL => {
+                let mut n = keys.len();
+                loop {
+                    let mut candidate = key.clone();
+                    candidate.push(VARIANT_SEP);
+                    candidate.push_str(&n.to_string());
+                    if !self.entries.contains_key(&candidate) {
+                        break candidate;
+                    }
+                    n += 1;
+                }
+            }
+            None => keys
+                .iter()
+                .min_by_key(|k| self.entries.get(*k).map_or(0, |e| e.last_used_tick))
+                .cloned()
+                .unwrap_or_else(|| key.clone()),
+        };
+        self.store_patch(target_key, patch, bounds, role, label)
     }
 
     pub fn get(&self, query: &str) -> Option<&MemoryEntry> {
@@ -263,7 +357,20 @@ impl VisualMemory {
         let Some(patch) = VisualPatch::extract(frame, bounds) else {
             return false;
         };
+        if !patch.is_distinctive() {
+            return false;
+        }
+        self.store_patch(key, patch, bounds, role, label)
+    }
 
+    fn store_patch(
+        &mut self,
+        key: String,
+        patch: VisualPatch,
+        bounds: BoundingBox,
+        role: ElementRole,
+        label: Option<String>,
+    ) -> bool {
         self.tick = self.tick.saturating_add(1);
         let current_tick = self.tick;
 
@@ -340,18 +447,87 @@ impl VisualMemory {
         self.tick = self.tick.saturating_add(1);
         let current_tick = self.tick;
 
-        let Some(entry_snapshot) = self.entries.get_mut(&key).and_then(|entry| {
-            if let Some(hint) = role_hint {
-                if entry.role != hint {
-                    return None;
+        let mut all: Vec<MemoryMatch> = Vec::new();
+        for entry_key in self.keys_for(&key) {
+            let Some(entry_snapshot) = self.entries.get_mut(&entry_key).and_then(|entry| {
+                if let Some(hint) = role_hint {
+                    if entry.role != hint {
+                        return None;
+                    }
+                }
+                entry.last_used_tick = current_tick;
+                Some(entry.clone())
+            }) else {
+                continue;
+            };
+            let mut kept = locate_entry(frame, &entry_snapshot, top_k);
+            if kept.is_empty() {
+                // The element may be drawn at another size (DPI or zoom change, a camera moved
+                // closer or further). Retry the full-frame search at two other scales.
+                for scale in [0.8_f32, 1.25] {
+                    let mut scaled = entry_snapshot.clone();
+                    let (cx, cy) = scaled.last_bounds.center();
+                    let w = scaled.last_bounds.width * scale;
+                    let h = scaled.last_bounds.height * scale;
+                    let Ok(b) = BoundingBox::new((cx - w / 2.0).max(0.0), (cy - h / 2.0).max(0.0), w, h) else {
+                        continue;
+                    };
+                    scaled.last_bounds = b;
+                    kept = locate_entry(frame, &scaled, top_k);
+                    if !kept.is_empty() {
+                        break;
+                    }
                 }
             }
-            entry.last_used_tick = current_tick;
-            Some(entry.clone())
-        }) else {
-            return Vec::new();
-        };
 
+            // Update cached position when we have a single unambiguous strong match.
+            if let Some(best) = kept.first() {
+                let margin = if kept.len() >= 2 {
+                    best.combined_score - kept[1].combined_score
+                } else {
+                    best.combined_score
+                };
+                if best.combined_score >= 0.82 && margin >= 0.12 {
+                    if let Some(entry) = self.entries.get_mut(&entry_key) {
+                        entry.last_bounds = best.bounds;
+                        entry.hits = entry.hits.saturating_add(1);
+                    }
+                }
+            }
+            all.extend(kept);
+        }
+
+        all.sort_by(|a, b| b.combined_score.total_cmp(&a.combined_score));
+        let mut merged: Vec<MemoryMatch> = Vec::new();
+        for m in all {
+            if !merged.iter().any(|k| k.bounds.iou(&m.bounds) > 0.45) {
+                merged.push(m);
+                if merged.len() >= top_k {
+                    break;
+                }
+            }
+        }
+        merged
+    }
+
+    fn evict_lru(&mut self) {
+        let oldest_key = self
+            .entries
+            .iter()
+            .min_by_key(|(_, entry)| entry.last_used_tick)
+            .map(|(k, _)| k.clone());
+        if let Some(key) = oldest_key {
+            self.entries.remove(&key);
+        }
+    }
+}
+
+/// Searches one memory entry: near its last position first, then the whole frame.
+fn locate_entry(
+    frame: RawFrameView<'_>,
+    entry_snapshot: &MemoryEntry,
+    top_k: usize,
+) -> Vec<MemoryMatch> {
         let w = entry_snapshot.last_bounds.width;
         let h = entry_snapshot.last_bounds.height;
         if w > (frame.width as f32) || h > (frame.height as f32) {
@@ -370,7 +546,7 @@ impl VisualMemory {
         if lx1 >= lx0 && ly1 >= ly0 {
             let local_best = search_region(
                 frame,
-                &entry_snapshot,
+                entry_snapshot,
                 lx0,
                 ly0,
                 lx1,
@@ -394,7 +570,7 @@ impl VisualMemory {
             let stride = ((w.min(h) * 0.25).clamp(4.0, 16.0)) as u32 as f32;
             let global_hits = search_region(
                 frame,
-                &entry_snapshot,
+                entry_snapshot,
                 0.0,
                 0.0,
                 (frame.width as f32) - w,
@@ -427,34 +603,7 @@ impl VisualMemory {
             kept.retain(|m| m.combined_score >= 0.78 && m.combined_score >= top_score - 0.12);
         }
 
-        // Update cached position when we have a single unambiguous strong match.
-        if let Some(best) = kept.first() {
-            let margin = if kept.len() >= 2 {
-                best.combined_score - kept[1].combined_score
-            } else {
-                best.combined_score
-            };
-            if best.combined_score >= 0.82 && margin >= 0.12 {
-                if let Some(entry) = self.entries.get_mut(&key) {
-                    entry.last_bounds = best.bounds;
-                    entry.hits = entry.hits.saturating_add(1);
-                }
-            }
-        }
-
-        kept
-    }
-
-    fn evict_lru(&mut self) {
-        let oldest_key = self
-            .entries
-            .iter()
-            .min_by_key(|(_, entry)| entry.last_used_tick)
-            .map(|(k, _)| k.clone());
-        if let Some(key) = oldest_key {
-            self.entries.remove(&key);
-        }
-    }
+    kept
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -683,6 +832,71 @@ mod tests {
                 frame.rgba[idx..idx + 4].copy_from_slice(&color);
             }
         }
+    }
+
+    fn draw_rect(frame: &mut RawFrame, x0: u32, y0: u32, w: u32, h: u32, color: [u8; 4]) {
+        for y in y0..(y0 + h).min(frame.height) {
+            for x in x0..(x0 + w).min(frame.width) {
+                let idx = ((y as usize) * (frame.width as usize) + (x as usize)) * 4;
+                frame.rgba[idx..idx + 4].copy_from_slice(&color);
+            }
+        }
+    }
+
+    #[test]
+    fn visual_memory_refuses_flat_colour_patches() {
+        let mut frame = RawFrame::solid(200, 120, [240, 240, 240, 255], 1);
+        draw_rect(&mut frame, 40, 40, 30, 30, [30, 110, 230, 255]);
+        let mut memory = VisualMemory::default();
+        // Inside the solid blue square: no texture, would match any blue area.
+        let flat = BoundingBox::new(45.0, 45.0, 20.0, 20.0).unwrap();
+        assert!(!memory.remember("blue", frame.as_view(), flat, ElementRole::Icon, None));
+        assert!(!memory.remember_variant("blue", frame.as_view(), flat, ElementRole::Icon, None));
+        assert!(memory.is_empty());
+    }
+
+    #[test]
+    fn visual_memory_variants_keep_two_looks_for_one_label() {
+        let mut light = RawFrame::solid(320, 240, [240, 240, 242, 255], 1);
+        draw_chrome_like_icon(&mut light, 24, 24, 32);
+        let mut other = RawFrame::solid(320, 240, [20, 20, 24, 255], 2);
+        // A different look for the same label: a ring.
+        draw_rect(&mut other, 100, 100, 32, 32, [250, 250, 250, 255]);
+        draw_rect(&mut other, 108, 108, 16, 16, [20, 20, 24, 255]);
+
+        let mut memory = VisualMemory::default();
+        let b1 = BoundingBox::new(24.0, 24.0, 32.0, 32.0).unwrap();
+        let b2 = BoundingBox::new(100.0, 100.0, 32.0, 32.0).unwrap();
+        assert!(memory.remember_variant("close", light.as_view(), b1, ElementRole::Icon, None));
+        assert!(memory.remember_variant("close", other.as_view(), b2, ElementRole::Icon, None));
+        assert_eq!(memory.len(), 2, "second look must not overwrite the first");
+
+        // Both looks are found in their own screens.
+        let m1 = memory.locate("close", light.as_view(), 2);
+        assert!(m1.first().is_some_and(|m| (m.bounds.x - 24.0).abs() <= 2.0));
+        let m2 = memory.locate("close", other.as_view(), 2);
+        assert!(m2.first().is_some_and(|m| (m.bounds.x - 100.0).abs() <= 2.0));
+
+        // Removing the label removes every look.
+        assert!(memory.remove("CLOSE"));
+        assert!(memory.is_empty());
+    }
+
+    #[test]
+    fn visual_memory_finds_icon_drawn_at_a_larger_scale() {
+        let mut frame1 = RawFrame::solid(320, 240, [240, 240, 242, 255], 1);
+        draw_chrome_like_icon(&mut frame1, 24, 24, 32);
+        let mut memory = VisualMemory::default();
+        let b = BoundingBox::new(24.0, 24.0, 32.0, 32.0).unwrap();
+        assert!(memory.remember("chrome", frame1.as_view(), b, ElementRole::Icon, None));
+
+        // Same icon at 125% (40 px), as after a display scaling change.
+        let mut frame2 = RawFrame::solid(320, 240, [240, 240, 242, 255], 2);
+        draw_chrome_like_icon(&mut frame2, 200, 150, 40);
+        let matches = memory.locate("chrome", frame2.as_view(), 2);
+        let top = matches.first().expect("scaled icon should be found");
+        let (cx, cy) = top.bounds.center();
+        assert!((cx - 220.0).abs() <= 4.0 && (cy - 170.0).abs() <= 4.0, "got {cx},{cy}");
     }
 
     #[test]

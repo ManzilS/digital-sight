@@ -47,6 +47,24 @@ pub struct TileDiffReport {
     pub dirty_regions: Vec<BoundingBox>,
 }
 
+/// Tile summaries of the frame a caller last evaluated, waiting to become the baseline.
+#[derive(Debug, Clone)]
+struct PendingBaseline {
+    token: u64,
+    width: u32,
+    height: u32,
+    tiles_x: usize,
+    tiles_y: usize,
+    tiles: Vec<TileSummary>,
+    mean_edge: f32,
+}
+
+/// Finds which tiles changed relative to a baseline frame.
+///
+/// The baseline is the frame perception last *processed*, not simply the previous call:
+/// [`TileDiffGate::evaluate_pending`] leaves the baseline alone, and the caller commits the
+/// frame with [`TileDiffGate::commit_pending`] once it has actually looked at the changes.
+/// A change that a cheap path did not re-perceive therefore stays dirty on the next call.
 #[derive(Debug, Clone)]
 pub struct TileDiffGate {
     config: TileDiffConfig,
@@ -56,6 +74,7 @@ pub struct TileDiffGate {
     prev_tiles_y: usize,
     prev_tiles: Vec<TileSummary>,
     prev_mean_edge: f32,
+    pending: Option<PendingBaseline>,
 }
 
 impl Default for TileDiffGate {
@@ -78,6 +97,40 @@ impl TileDiffGate {
             prev_tiles_y: 0,
             prev_tiles: Vec::new(),
             prev_mean_edge: 0.0,
+            pending: None,
+        }
+    }
+
+    /// True once a baseline frame has been committed.
+    pub fn has_baseline(&self) -> bool {
+        !self.prev_tiles.is_empty()
+    }
+
+    /// Evaluates and immediately makes this frame the new baseline.
+    pub fn evaluate(&mut self, frame: RawFrameView<'_>) -> TileDiffReport {
+        let report = self.evaluate_pending(frame, 0);
+        self.commit_pending(0);
+        report
+    }
+
+    /// Makes the frame from the last [`Self::evaluate_pending`] call with this `token` the
+    /// baseline. Returns false (and changes nothing) if a different frame was evaluated since.
+    pub fn commit_pending(&mut self, token: u64) -> bool {
+        match self.pending.take() {
+            Some(p) if p.token == token => {
+                self.prev_width = p.width;
+                self.prev_height = p.height;
+                self.prev_tiles_x = p.tiles_x;
+                self.prev_tiles_y = p.tiles_y;
+                self.prev_tiles = p.tiles;
+                self.prev_mean_edge = p.mean_edge;
+                true
+            }
+            Some(p) => {
+                self.pending = Some(p);
+                false
+            }
+            None => false,
         }
     }
 
@@ -88,9 +141,12 @@ impl TileDiffGate {
         self.prev_tiles_y = 0;
         self.prev_tiles.clear();
         self.prev_mean_edge = 0.0;
+        self.pending = None;
     }
 
-    pub fn evaluate(&mut self, frame: RawFrameView<'_>) -> TileDiffReport {
+    /// Compares `frame` with the baseline without changing it. `token` identifies the frame
+    /// (for example its hash) for a later [`Self::commit_pending`].
+    pub fn evaluate_pending(&mut self, frame: RawFrameView<'_>, token: u64) -> TileDiffReport {
         let ts = self.config.tile_size;
         let tiles_x = frame.width.div_ceil(ts) as usize;
         let tiles_y = frame.height.div_ceil(ts) as usize;
@@ -163,12 +219,15 @@ impl TileDiffGate {
             && self.prev_tiles.len() == total_tiles;
 
         if !same_geometry {
-            self.prev_width = frame.width;
-            self.prev_height = frame.height;
-            self.prev_tiles_x = tiles_x;
-            self.prev_tiles_y = tiles_y;
-            self.prev_tiles = curr_tiles;
-            self.prev_mean_edge = mean_edge_energy;
+            self.pending = Some(PendingBaseline {
+                token,
+                width: frame.width,
+                height: frame.height,
+                tiles_x,
+                tiles_y,
+                tiles: curr_tiles,
+                mean_edge: mean_edge_energy,
+            });
 
             let health = if glare_dark_ratio >= self.config.glare_dark_ratio_threshold
                 && mean_edge_energy < 1.5
@@ -225,11 +284,40 @@ impl TileDiffGate {
             mean_edge_energy
         };
 
-        let (dirty_regions, largest_component_tiles, largest_component_box) =
+        let (dirty_regions, largest_component, largest_component_box) =
             merge_dirty_tiles(&dirty_mask, tiles_x, tiles_y, ts, frame.width, frame.height);
 
-        let occlusion_coverage = if total_tiles > 0 {
-            (largest_component_tiles as f32) / (total_tiles as f32)
+        // An occluder (hand, arm, sleeve) hides texture: the changed area loses most of its edge
+        // energy. A dialog opening, a scroll or a tab switch replaces texture with texture, so
+        // it is a normal change, not an occlusion. Because the baseline only moves when the
+        // caller commits, an occluder that stays still keeps being reported.
+        let (comp_prev_edge, comp_curr_edge) = if largest_component.is_empty() {
+            (0.0, 0.0)
+        } else {
+            let n = largest_component.len() as f32;
+            let prev: f32 = largest_component
+                .iter()
+                .map(|&i| self.prev_tiles[i].edge_energy)
+                .sum::<f32>()
+                / n;
+            let curr: f32 = largest_component
+                .iter()
+                .map(|&i| curr_tiles[i].edge_energy)
+                .sum::<f32>()
+                / n;
+            (prev, curr)
+        };
+        // Occluders also enter from outside the view, so the changed area must touch an edge.
+        let touches_border = largest_component_box.is_some_and(|b| {
+            b.x <= 0.5
+                || b.y <= 0.5
+                || b.right() >= (frame.width as f32) - 0.5
+                || b.bottom() >= (frame.height as f32) - 0.5
+        });
+        let texture_lost = (comp_prev_edge > 2.0 && comp_curr_edge < 0.55 * comp_prev_edge)
+            || comp_curr_edge < 0.75;
+        let occlusion_coverage = if total_tiles > 0 && touches_border && texture_lost {
+            (largest_component.len() as f32) / (total_tiles as f32)
         } else {
             0.0
         };
@@ -272,8 +360,15 @@ impl TileDiffGate {
             FrameHealth::Clear
         };
 
-        self.prev_tiles = curr_tiles;
-        self.prev_mean_edge = mean_edge_energy;
+        self.pending = Some(PendingBaseline {
+            token,
+            width: frame.width,
+            height: frame.height,
+            tiles_x,
+            tiles_y,
+            tiles: curr_tiles,
+            mean_edge: mean_edge_energy,
+        });
 
         TileDiffReport {
             changed_tile_ratio,
@@ -287,6 +382,7 @@ impl TileDiffGate {
     }
 }
 
+/// Returns the merged dirty regions, the tile indices of the largest component, and its box.
 fn merge_dirty_tiles(
     dirty_mask: &[bool],
     tiles_x: usize,
@@ -294,11 +390,11 @@ fn merge_dirty_tiles(
     tile_size: u32,
     frame_width: u32,
     frame_height: u32,
-) -> (Vec<BoundingBox>, usize, Option<BoundingBox>) {
+) -> (Vec<BoundingBox>, Vec<usize>, Option<BoundingBox>) {
     let mut visited = vec![false; dirty_mask.len()];
     let mut regions = Vec::new();
     let mut queue = VecDeque::new();
-    let mut largest_tiles = 0usize;
+    let mut largest: Vec<usize> = Vec::new();
     let mut largest_box = None;
 
     for start_y in 0..tiles_y {
@@ -315,10 +411,10 @@ fn merge_dirty_tiles(
             let mut max_x = start_x;
             let mut min_y = start_y;
             let mut max_y = start_y;
-            let mut comp_tiles = 0usize;
+            let mut comp: Vec<usize> = Vec::new();
 
             while let Some((cx, cy)) = queue.pop_front() {
-                comp_tiles += 1;
+                comp.push(cy * tiles_x + cx);
                 min_x = min_x.min(cx);
                 max_x = max_x.max(cx);
                 min_y = min_y.min(cy);
@@ -346,8 +442,8 @@ fn merge_dirty_tiles(
             let px_b = (((max_y as u32) + 1) * tile_size).min(frame_height) as f32;
 
             if let Ok(bbox) = BoundingBox::new(px_x, px_y, px_r - px_x, px_b - px_y) {
-                if comp_tiles > largest_tiles {
-                    largest_tiles = comp_tiles;
+                if comp.len() > largest.len() {
+                    largest = comp;
                     largest_box = Some(bbox);
                 }
                 regions.push(bbox);
@@ -355,7 +451,7 @@ fn merge_dirty_tiles(
         }
     }
 
-    (regions, largest_tiles, largest_box)
+    (regions, largest, largest_box)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -743,10 +839,15 @@ pub fn fuzzy_match_score(query: &str, label: &str) -> f32 {
     let full_reverse_sub = l_norm.len() >= 4
         && l_norm.len() * 3 >= q_norm.len()
         && q_norm.contains(&l_norm);
-    if full_forward_sub || full_reverse_sub {
-        let ratio = (q_norm.len().min(l_norm.len()) as f32)
-            / (q_norm.len().max(l_norm.len()) as f32);
+    let ratio = (q_norm.len().min(l_norm.len()) as f32) / (q_norm.len().max(l_norm.len()) as f32);
+    if full_forward_sub {
+        // The whole query appears inside the label ("save" in "save draft").
         return (0.78 + 0.18 * ratio).max(token_avg * 0.92).clamp(0.0, 0.98);
+    }
+    if full_reverse_sub {
+        // The label is only part of the query: "WIKIPEDIA" for "Search Wikipedia" says nothing
+        // about the "Search" part, so the score falls with the share of the query left unread.
+        return (0.30 + 0.45 * ratio).max(token_avg * 0.80).clamp(0.0, 0.90);
     }
 
     let full_lev = levenshtein_similarity(&q_norm, &l_norm);
@@ -844,8 +945,61 @@ mod tests {
         // Large robotic arm sweeping across >35% of frame -> FrameHealth::Occluded.
         let mut occluded = with_popup.clone();
         draw_rect(&mut occluded, 0, 0, 160, 200, [50, 50, 55, 255]);
-        let r3 = gate.evaluate(occluded.as_view());
+        let r3 = gate.evaluate_pending(occluded.as_view(), 3);
         assert!(matches!(r3.health, FrameHealth::Occluded { coverage, .. } if coverage > 0.25));
+
+        // The arm holds still. Perception did not commit the occluded frame, so the baseline is
+        // still the clear one and the occlusion keeps being reported.
+        let r4 = gate.evaluate_pending(occluded.as_view(), 4);
+        assert!(matches!(r4.health, FrameHealth::Occluded { .. }));
+
+        // The arm leaves: back to the baseline, nothing changed.
+        let r5 = gate.evaluate_pending(with_popup.as_view(), 5);
+        assert_eq!(r5.health, FrameHealth::Clear);
+        assert!(r5.dirty_regions.is_empty());
+    }
+
+    #[test]
+    fn tile_diff_gate_large_textured_dialog_is_not_occlusion() {
+        let mut gate = TileDiffGate::default();
+        let base = RawFrame::solid(320, 240, [240, 240, 240, 255], 100);
+        gate.evaluate(base.as_view());
+
+        // A big dialog with text-like stripes, covering 40% of the frame.
+        let mut dialog = base.clone();
+        draw_rect(&mut dialog, 40, 30, 240, 150, [255, 255, 255, 255]);
+        let mut y = 40;
+        while y < 170 {
+            let mut x = 50;
+            while x < 270 {
+                draw_rect(&mut dialog, x, y, 2, 8, [20, 20, 20, 255]);
+                x += 5;
+            }
+            y += 14;
+        }
+        let r = gate.evaluate(dialog.as_view());
+        assert!(r.changed_tile_ratio > 0.25);
+        assert_eq!(r.health, FrameHealth::Clear);
+    }
+
+    #[test]
+    fn tile_diff_gate_uncommitted_change_stays_dirty() {
+        let mut gate = TileDiffGate::default();
+        let base = RawFrame::solid(320, 240, [240, 240, 240, 255], 100);
+        gate.evaluate(base.as_view());
+        let mut changed = base.clone();
+        draw_rect(&mut changed, 100, 100, 40, 20, [20, 90, 200, 255]);
+
+        let first = gate.evaluate_pending(changed.as_view(), 7);
+        assert_eq!(first.dirty_regions.len(), 1);
+        // Not committed: the next look at the same frame still reports the change.
+        let again = gate.evaluate_pending(changed.as_view(), 8);
+        assert_eq!(again.dirty_regions.len(), 1);
+        // A stale token does not commit.
+        assert!(!gate.commit_pending(7));
+        assert!(gate.commit_pending(8));
+        let after = gate.evaluate_pending(changed.as_view(), 9);
+        assert!(after.dirty_regions.is_empty());
     }
 
     #[test]
@@ -882,5 +1036,9 @@ mod tests {
         assert!(fuzzy_match_score("Save", "s") < 0.35);
         assert!(fuzzy_match_score("Comments", "o") < 0.35);
         assert!(fuzzy_match_score("Discord", "d") < 0.35);
+        // A label covering only part of the query must not look like a confident match.
+        let partial = fuzzy_match_score("Search Wikipedia", "WIKIPEDIA");
+        assert!(partial < 0.62, "expected < 0.62, got {partial}");
+        assert!(fuzzy_match_score("Search Wikipedia", "Search Wikipedia") > 0.99);
     }
 }

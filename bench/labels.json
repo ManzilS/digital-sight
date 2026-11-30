@@ -1,0 +1,1239 @@
+{
+  "version": 1,
+  "notes": "Boxes are [x, y, width, height] in pixels of the image as an image viewer shows it (EXIF rotation applied, full resolution). 'images' lists those display sizes; the bench rescales boxes to the engine's working frame. A query counts as a hit when the returned safe_point (or box center) lies inside the box. Labeled by Claude on 2026-11-30: every box was drawn on its image and checked, and every benchmark failure was audited to confirm the label (not the engine) was right.",
+  "images": {
+    "Camera_hard_bios.jpg": [
+      1080,
+      2340
+    ],
+    "web_wikipedia_portal.png": [
+      1440,
+      900
+    ],
+    "web_hackernews.png": [
+      1440,
+      900
+    ],
+    "web_python_org.png": [
+      1440,
+      900
+    ],
+    "web_github_home.png": [
+      1440,
+      900
+    ],
+    "web_mdn_home.png": [
+      1440,
+      900
+    ],
+    "web_duckduckgo.png": [
+      1440,
+      900
+    ],
+    "web_weather_gov.png": [
+      1440,
+      900
+    ],
+    "web_archive_org.png": [
+      1440,
+      900
+    ],
+    "web_duckduckgo_mobile.png": [
+      1170,
+      2532
+    ],
+    "web_wikipedia_mobile.png": [
+      1170,
+      2532
+    ],
+    "real_gas_pump.webp": [
+      3060,
+      4080
+    ],
+    "real_vapor_control_panel.webp": [
+      3060,
+      4080
+    ],
+    "real_additive_injection_panel.webp": [
+      3060,
+      4080
+    ],
+    "real_cordless_phone.webp": [
+      3060,
+      4080
+    ],
+    "real_tank_monitor.webp": [
+      4080,
+      3060
+    ]
+  },
+  "cases": [
+    {
+      "id": "bios-save-exit",
+      "image": "Camera_hard_bios.jpg",
+      "target": "Save & Exit",
+      "role_hint": null,
+      "box": [
+        451,
+        627,
+        114,
+        22
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "photo-of-screen",
+        "small-text",
+        "distractor:F4: Save & Exit"
+      ]
+    },
+    {
+      "id": "bios-security",
+      "image": "Camera_hard_bios.jpg",
+      "target": "Security",
+      "role_hint": null,
+      "box": [
+        286,
+        627,
+        85,
+        22
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "photo-of-screen",
+        "small-text"
+      ]
+    },
+    {
+      "id": "bios-system-time",
+      "image": "Camera_hard_bios.jpg",
+      "target": "System Time",
+      "role_hint": null,
+      "box": [
+        50,
+        1053,
+        109,
+        20
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "photo-of-screen",
+        "small-text"
+      ]
+    },
+    {
+      "id": "web-wikipedia-portal-search",
+      "image": "web_wikipedia_portal.png",
+      "target": "Search Wikipedia",
+      "role_hint": null,
+      "box": [
+        495,
+        472,
+        394,
+        44
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "text-field"
+      ]
+    },
+    {
+      "id": "web-wikipedia-portal-english",
+      "image": "web_wikipedia_portal.png",
+      "target": "English",
+      "role_hint": null,
+      "box": [
+        509,
+        137,
+        156,
+        46
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "link",
+        "distractor:language list"
+      ]
+    },
+    {
+      "id": "web-wikipedia-portal-search-button",
+      "image": "web_wikipedia_portal.png",
+      "target": "Search",
+      "role_hint": null,
+      "box": [
+        889,
+        472,
+        56,
+        44
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "icon-only",
+        "button"
+      ]
+    },
+    {
+      "id": "web-wikipedia-portal-download-app",
+      "image": "web_wikipedia_portal.png",
+      "target": "Download Wikipedia for Android or iOS",
+      "role_hint": null,
+      "box": [
+        145,
+        781,
+        244,
+        17
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "link",
+        "small-text"
+      ]
+    },
+    {
+      "id": "web-hackernews-login",
+      "image": "web_hackernews.png",
+      "target": "login",
+      "role_hint": null,
+      "box": [
+        1287,
+        12,
+        32,
+        16
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "link",
+        "small-text"
+      ]
+    },
+    {
+      "id": "web-hackernews-new",
+      "image": "web_hackernews.png",
+      "target": "new",
+      "role_hint": null,
+      "box": [
+        245,
+        12,
+        27,
+        16
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "link",
+        "small-text",
+        "distractor:many short links"
+      ]
+    },
+    {
+      "id": "web-hackernews-submit",
+      "image": "web_hackernews.png",
+      "target": "submit",
+      "role_hint": null,
+      "box": [
+        548,
+        12,
+        46,
+        16
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "link",
+        "small-text"
+      ]
+    },
+    {
+      "id": "web-python-org-donate",
+      "image": "web_python_org.png",
+      "target": "Donate",
+      "role_hint": null,
+      "box": [
+        786,
+        94,
+        75,
+        32
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "button"
+      ]
+    },
+    {
+      "id": "web-python-org-go",
+      "image": "web_python_org.png",
+      "target": "GO",
+      "role_hint": null,
+      "box": [
+        1157,
+        87,
+        46,
+        40
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "button"
+      ]
+    },
+    {
+      "id": "web-python-org-downloads",
+      "image": "web_python_org.png",
+      "target": "Downloads",
+      "role_hint": null,
+      "box": [
+        378,
+        162,
+        131,
+        53
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "nav",
+        "distractor:Downloads sections"
+      ]
+    },
+    {
+      "id": "web-python-org-search-field",
+      "image": "web_python_org.png",
+      "target": "Search",
+      "role_hint": null,
+      "box": [
+        922,
+        90,
+        224,
+        37
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "text-field"
+      ]
+    },
+    {
+      "id": "web-github-home-sign-in",
+      "image": "web_github_home.png",
+      "target": "Sign in",
+      "role_hint": null,
+      "box": [
+        1186,
+        18,
+        72,
+        32
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "link"
+      ]
+    },
+    {
+      "id": "web-github-home-sign-up",
+      "image": "web_github_home.png",
+      "target": "Sign up",
+      "role_hint": null,
+      "box": [
+        1266,
+        18,
+        78,
+        32
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "button",
+        "distractor:Sign up for GitHub"
+      ]
+    },
+    {
+      "id": "web-mdn-home-learn",
+      "image": "web_mdn_home.png",
+      "target": "Learn",
+      "role_hint": null,
+      "box": [
+        748,
+        106,
+        107,
+        37
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "nav",
+        "menu",
+        "dark-theme"
+      ]
+    },
+    {
+      "id": "web-mdn-home-tools",
+      "image": "web_mdn_home.png",
+      "target": "Tools",
+      "role_hint": null,
+      "box": [
+        855,
+        106,
+        105,
+        37
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "nav",
+        "menu",
+        "dark-theme"
+      ]
+    },
+    {
+      "id": "web-mdn-home-search",
+      "image": "web_mdn_home.png",
+      "target": "Search",
+      "role_hint": null,
+      "box": [
+        545,
+        413,
+        158,
+        78
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "web",
+        "button",
+        "dark-theme",
+        "distractor:header search icon"
+      ]
+    },
+    {
+      "id": "web-mdn-home-blog",
+      "image": "web_mdn_home.png",
+      "target": "Blog",
+      "role_hint": null,
+      "box": [
+        1047,
+        106,
+        56,
+        36
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "nav",
+        "dark-theme",
+        "distractor:Blog card label",
+        "dom-matches:2"
+      ]
+    },
+    {
+      "id": "web-duckduckgo-search-field",
+      "image": "web_duckduckgo.png",
+      "target": "Search privately",
+      "role_hint": null,
+      "box": [
+        395,
+        43,
+        462,
+        32
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "text-field",
+        "placeholder"
+      ]
+    },
+    {
+      "id": "web-duckduckgo-default-search",
+      "image": "web_duckduckgo.png",
+      "target": "Set As Default Search",
+      "role_hint": null,
+      "box": [
+        464,
+        545,
+        216,
+        36
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "button"
+      ]
+    },
+    {
+      "id": "web-duckduckgo-download-browser",
+      "image": "web_duckduckgo.png",
+      "target": "Download Browser",
+      "role_hint": null,
+      "box": [
+        760,
+        545,
+        216,
+        36
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "button"
+      ]
+    },
+    {
+      "id": "web-duckduckgo-ask-ai",
+      "image": "web_duckduckgo.png",
+      "target": "Ask AI",
+      "role_hint": null,
+      "box": [
+        961,
+        45,
+        94,
+        28
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "toggle",
+        "small-text"
+      ]
+    },
+    {
+      "id": "web-duckduckgo-ai-settings",
+      "image": "web_duckduckgo.png",
+      "target": "AI Settings",
+      "role_hint": null,
+      "box": [
+        1258,
+        780,
+        118,
+        36
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "button",
+        "small-text"
+      ]
+    },
+    {
+      "id": "web-weather-gov-go",
+      "image": "web_weather_gov.png",
+      "target": "Go",
+      "role_hint": null,
+      "box": [
+        355,
+        138,
+        35,
+        21
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "button",
+        "small-text"
+      ]
+    },
+    {
+      "id": "web-weather-gov-forecast",
+      "image": "web_weather_gov.png",
+      "target": "FORECAST",
+      "role_hint": null,
+      "box": [
+        335,
+        75,
+        69,
+        15
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "nav",
+        "all-caps"
+      ]
+    },
+    {
+      "id": "web-weather-gov-safety",
+      "image": "web_weather_gov.png",
+      "target": "SAFETY",
+      "role_hint": null,
+      "box": [
+        596,
+        75,
+        49,
+        15
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "nav",
+        "all-caps"
+      ]
+    },
+    {
+      "id": "web-weather-gov-location",
+      "image": "web_weather_gov.png",
+      "target": "Enter location",
+      "role_hint": null,
+      "box": [
+        250,
+        135,
+        101,
+        29
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "web",
+        "text-field",
+        "placeholder"
+      ]
+    },
+    {
+      "id": "web-archive-org-donate",
+      "image": "web_archive_org.png",
+      "target": "Donate",
+      "role_hint": null,
+      "box": [
+        747,
+        60,
+        68,
+        14
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "button",
+        "distractor:donate banner"
+      ]
+    },
+    {
+      "id": "web-archive-org-sign-up",
+      "image": "web_archive_org.png",
+      "target": "Sign up",
+      "role_hint": null,
+      "box": [
+        1202,
+        18,
+        57,
+        16
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "link",
+        "small-text"
+      ]
+    },
+    {
+      "id": "web-archive-org-log-in",
+      "image": "web_archive_org.png",
+      "target": "Log in",
+      "role_hint": null,
+      "box": [
+        1271,
+        18,
+        47,
+        16
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "link",
+        "small-text"
+      ]
+    },
+    {
+      "id": "web-duckduckgo-mobile-search-field",
+      "image": "web_duckduckgo_mobile.png",
+      "target": "Search privately",
+      "role_hint": null,
+      "box": [
+        126,
+        1022,
+        852,
+        60
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "web",
+        "text-field",
+        "mobile"
+      ]
+    },
+    {
+      "id": "web-duckduckgo-mobile-get-browser",
+      "image": "web_duckduckgo_mobile.png",
+      "target": "Get DuckDuckGo Browser",
+      "role_hint": null,
+      "box": [
+        138,
+        2298,
+        894,
+        102
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "web",
+        "button",
+        "mobile",
+        "popup"
+      ]
+    },
+    {
+      "id": "web-duckduckgo-mobile-duck-ai",
+      "image": "web_duckduckgo_mobile.png",
+      "target": "Duck.ai",
+      "role_hint": null,
+      "box": [
+        737,
+        36,
+        289,
+        102
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "web",
+        "link",
+        "mobile",
+        "distractor:Duck.ai tab",
+        "dom-matches:2"
+      ]
+    },
+    {
+      "id": "web-wikipedia-mobile-search",
+      "image": "web_wikipedia_mobile.png",
+      "target": "Search Wikipedia",
+      "role_hint": null,
+      "box": [
+        846,
+        15,
+        132,
+        132
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "web",
+        "icon-only",
+        "mobile"
+      ]
+    },
+    {
+      "id": "web-wikipedia-mobile-menu",
+      "image": "web_wikipedia_mobile.png",
+      "target": "Open main menu",
+      "role_hint": null,
+      "box": [
+        12,
+        15,
+        132,
+        132
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "web",
+        "icon-only",
+        "mobile",
+        "hamburger"
+      ]
+    },
+    {
+      "id": "real-pump-87",
+      "image": "real_gas_pump.webp",
+      "target": "87",
+      "role_hint": null,
+      "box": [
+        1204,
+        2754,
+        171,
+        202
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button",
+        "distractor:87 octane label"
+      ]
+    },
+    {
+      "id": "real-pump-93",
+      "image": "real_gas_pump.webp",
+      "target": "93",
+      "role_hint": null,
+      "box": [
+        1583,
+        2760,
+        175,
+        196
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button"
+      ]
+    },
+    {
+      "id": "real-pump-insert-card",
+      "image": "real_gas_pump.webp",
+      "target": "INSERT membership card",
+      "role_hint": null,
+      "box": [
+        1540,
+        1608,
+        210,
+        151
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo-of-screen",
+        "glare"
+      ]
+    },
+    {
+      "id": "real-pump-scan",
+      "image": "real_gas_pump.webp",
+      "target": "SCAN digital membership on the app",
+      "role_hint": null,
+      "box": [
+        1240,
+        1608,
+        131,
+        106
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo-of-screen",
+        "small-text"
+      ]
+    },
+    {
+      "id": "real-pump-key-5",
+      "image": "real_gas_pump.webp",
+      "target": "5",
+      "role_hint": null,
+      "box": [
+        1428,
+        2132,
+        55,
+        51
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo",
+        "keypad",
+        "tiny",
+        "distractor:digits on display"
+      ]
+    },
+    {
+      "id": "real-vapor-maint-switch",
+      "image": "real_vapor_control_panel.webp",
+      "target": "Maint. Switch",
+      "role_hint": null,
+      "box": [
+        394,
+        1163,
+        539,
+        649
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo",
+        "rotary-switch",
+        "label-below-control"
+      ]
+    },
+    {
+      "id": "real-vapor-power-switch",
+      "image": "real_vapor_control_panel.webp",
+      "target": "Power Switch",
+      "role_hint": null,
+      "box": [
+        2016,
+        971,
+        722,
+        902
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo",
+        "rotary-switch",
+        "label-below-control"
+      ]
+    },
+    {
+      "id": "real-vapor-f1",
+      "image": "real_vapor_control_panel.webp",
+      "target": "F1",
+      "role_hint": null,
+      "box": [
+        1161,
+        3070,
+        143,
+        108
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button"
+      ]
+    },
+    {
+      "id": "real-vapor-f4",
+      "image": "real_vapor_control_panel.webp",
+      "target": "F4",
+      "role_hint": null,
+      "box": [
+        1691,
+        3050,
+        143,
+        108
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button"
+      ]
+    },
+    {
+      "id": "real-vapor-esc",
+      "image": "real_vapor_control_panel.webp",
+      "target": "ESC",
+      "role_hint": null,
+      "box": [
+        1867,
+        3044,
+        143,
+        108
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button"
+      ]
+    },
+    {
+      "id": "real-vapor-maintenance",
+      "image": "real_vapor_control_panel.webp",
+      "target": "Maintenance",
+      "role_hint": null,
+      "box": [
+        1236,
+        2832,
+        335,
+        94
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo-of-screen",
+        "low-contrast"
+      ]
+    },
+    {
+      "id": "real-vapor-faults",
+      "image": "real_vapor_control_panel.webp",
+      "target": "Faults & Alarms",
+      "role_hint": null,
+      "box": [
+        1577,
+        2821,
+        345,
+        96
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo-of-screen",
+        "low-contrast"
+      ]
+    },
+    {
+      "id": "real-ais-reset",
+      "image": "real_additive_injection_panel.webp",
+      "target": "Reset",
+      "role_hint": null,
+      "box": [
+        816,
+        1071,
+        237,
+        316
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button",
+        "label-below-control"
+      ]
+    },
+    {
+      "id": "real-ais-stop",
+      "image": "real_additive_injection_panel.webp",
+      "target": "Stop",
+      "role_hint": null,
+      "box": [
+        1787,
+        1036,
+        200,
+        330
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button",
+        "label-below-control",
+        "distractor:STOP warning sign",
+        "partly-covered-by-note"
+      ]
+    },
+    {
+      "id": "real-phone-off",
+      "image": "real_cordless_phone.webp",
+      "target": "OFF",
+      "role_hint": null,
+      "box": [
+        1336,
+        2713,
+        173,
+        147
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button"
+      ]
+    },
+    {
+      "id": "real-phone-menu",
+      "image": "real_cordless_phone.webp",
+      "target": "Menu",
+      "role_hint": null,
+      "box": [
+        1336,
+        2458,
+        177,
+        122
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button"
+      ]
+    },
+    {
+      "id": "real-phone-redial",
+      "image": "real_cordless_phone.webp",
+      "target": "Redial",
+      "role_hint": null,
+      "box": [
+        865,
+        2444,
+        180,
+        110
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button"
+      ]
+    },
+    {
+      "id": "real-phone-voice",
+      "image": "real_cordless_phone.webp",
+      "target": "Voice",
+      "role_hint": null,
+      "box": [
+        1342,
+        2601,
+        167,
+        92
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button"
+      ]
+    },
+    {
+      "id": "real-phone-key-5",
+      "image": "real_cordless_phone.webp",
+      "target": "5",
+      "role_hint": null,
+      "box": [
+        1061,
+        3046,
+        216,
+        151
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo",
+        "keypad",
+        "distractor:digits on label and display"
+      ]
+    },
+    {
+      "id": "real-phone-play-stop",
+      "image": "real_cordless_phone.webp",
+      "target": "Play/Stop",
+      "role_hint": null,
+      "box": [
+        2591,
+        2978,
+        198,
+        96
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button",
+        "small-text"
+      ]
+    },
+    {
+      "id": "real-phone-delete",
+      "image": "real_cordless_phone.webp",
+      "target": "Delete",
+      "role_hint": null,
+      "box": [
+        2583,
+        3276,
+        175,
+        94
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo",
+        "physical-button",
+        "distractor:MUTE DELETE key"
+      ]
+    },
+    {
+      "id": "real-tank-home",
+      "image": "real_tank_monitor.webp",
+      "target": "Home",
+      "role_hint": null,
+      "box": [
+        2162,
+        1067,
+        106,
+        120
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo-of-screen",
+        "icon-with-label"
+      ]
+    },
+    {
+      "id": "real-tank-favorites",
+      "image": "real_tank_monitor.webp",
+      "target": "Favorites",
+      "role_hint": null,
+      "box": [
+        2162,
+        1210,
+        126,
+        116
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo-of-screen",
+        "icon-with-label"
+      ]
+    },
+    {
+      "id": "real-tank-menu",
+      "image": "real_tank_monitor.webp",
+      "target": "Menu",
+      "role_hint": null,
+      "box": [
+        2175,
+        1332,
+        110,
+        116
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo-of-screen",
+        "icon-with-label"
+      ]
+    },
+    {
+      "id": "real-tank-actions",
+      "image": "real_tank_monitor.webp",
+      "target": "Actions",
+      "role_hint": null,
+      "box": [
+        2179,
+        1461,
+        114,
+        114
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "real-world",
+        "photo-of-screen",
+        "icon-with-label"
+      ]
+    },
+    {
+      "id": "real-tank-overview-tab",
+      "image": "real_tank_monitor.webp",
+      "target": "Tank Overview",
+      "role_hint": null,
+      "box": [
+        2460,
+        1051,
+        241,
+        55
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo-of-screen",
+        "tab",
+        "small-text",
+        "distractor:Overview tab"
+      ]
+    },
+    {
+      "id": "real-tank-share",
+      "image": "real_tank_monitor.webp",
+      "target": "Share",
+      "role_hint": null,
+      "box": [
+        3372,
+        1016,
+        192,
+        59
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "real-world",
+        "photo-of-screen",
+        "small-text"
+      ]
+    }
+  ]
+}

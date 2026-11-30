@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bench label review</title>
+<style>
+  :root { color-scheme: dark; --bg:#14161a; --panel:#1d2026; --line:#2c313a; --text:#e6e8eb; --muted:#9aa1ab; --accent:#4c8dff; --ok:#3fb950; --bad:#f85149; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--text); display:grid; grid-template-columns: 340px 1fr; height:100vh; }
+  aside { border-right:1px solid var(--line); background:var(--panel); display:flex; flex-direction:column; min-height:0; }
+  header { padding:12px; border-bottom:1px solid var(--line); display:flex; flex-direction:column; gap:8px; }
+  header h1 { font-size:15px; margin:0; }
+  .row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  button, label.btn { background:#2a2f38; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 10px; cursor:pointer; font:inherit; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  input[type=file] { display:none; }
+  #list { overflow:auto; flex:1; }
+  .case { padding:8px 12px; border-bottom:1px solid var(--line); cursor:pointer; }
+  .case.active { background:#26303f; }
+  .case .t { font-weight:600; }
+  .case .m { color:var(--muted); font-size:12px; }
+  .badge { font-size:11px; padding:1px 6px; border-radius:10px; margin-left:4px; }
+  .b-ok { background:#1f3d27; color:var(--ok); } .b-bad { background:#45201f; color:var(--bad); } .b-mid { background:#3d3520; color:#d29922; }
+  main { display:flex; flex-direction:column; min-width:0; min-height:0; }
+  #editor { padding:10px 12px; border-bottom:1px solid var(--line); display:grid; grid-template-columns: repeat(4, auto) 1fr; gap:6px 12px; align-items:center; }
+  #editor input, #editor select { background:#111318; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:4px 6px; font:inherit; }
+  #editor .wide { grid-column: 2 / -1; width:100%; }
+  #stage { flex:1; overflow:auto; position:relative; background:#0c0d10; }
+  #wrap { position:relative; transform-origin:0 0; }
+  #wrap img { display:block; user-select:none; -webkit-user-drag:none; }
+  .gt { position:absolute; border:2px solid var(--ok); background:rgba(63,185,80,.08); cursor:move; }
+  .gt .h { position:absolute; width:12px; height:12px; right:-7px; bottom:-7px; background:var(--ok); cursor:nwse-resize; border-radius:2px; }
+  .pred { position:absolute; width:14px; height:14px; margin:-7px 0 0 -7px; border-radius:50%; border:3px solid var(--bad); pointer-events:none; }
+  .pred.hit { border-color:var(--accent); }
+  .hint { color:var(--muted); font-size:12px; }
+  #empty { padding:40px; color:var(--muted); }
+</style>
+</head>
+<body>
+<aside>
+  <header>
+    <h1>Bench label review</h1>
+    <div class="row">
+      <label class="btn">Open labels.json<input id="fLabels" type="file" accept=".json"></label>
+      <label class="btn">Open results<input id="fResults" type="file" accept=".json"></label>
+      <label class="btn">Add images<input id="fImages" type="file" accept="image/*" multiple></label>
+    </div>
+    <div class="row">
+      <button class="primary" id="save">Download labels.json</button>
+      <button id="add">+ New case</button>
+      <button id="del">Delete case</button>
+    </div>
+    <div class="hint">Drag the green box to move it; drag its corner to resize. Shift-drag on the image draws a new box. Red dot = engine's cold answer (blue if it landed inside the box).</div>
+  </header>
+  <div id="list"></div>
+</aside>
+<main>
+  <div id="editor"></div>
+  <div id="stage"><div id="empty">Loading… If nothing appears, serve the repo root (<code>python -m http.server</code>) and open <code>/bench/review.html</code>, or use the Open buttons.</div><div id="wrap" hidden><img id="img" alt=""></div></div>
+</main>
+<script>
+const S = { labels: null, results: {}, images: {}, idx: 0, zoom: 1 };
+const $ = (id) => document.getElementById(id);
+const DIFFS = ['easy', 'medium', 'hard', 'unrated'];
+const ROLES = ['', 'Button', 'Icon', 'TextBox', 'Toggle', 'Checkbox', 'Radio', 'Dropdown', 'Slider', 'TextLabel', 'Container', 'Unknown'];
+
+async function tryFetch() {
+  try {
+    const r = await fetch('labels.json', { cache: 'no-store' });
+    if (r.ok) S.labels = await r.json();
+  } catch (_) {}
+  try {
+    const r = await fetch('results/latest.json', { cache: 'no-store' });
+    if (r.ok) indexResults(await r.json());
+  } catch (_) {}
+  render();
+}
+
+function indexResults(rep) {
+  S.results = {};
+  for (const r of rep.results || []) S.results[r.id] = r;
+}
+
+function imgSrc(name) {
+  return S.images[name] || ('../test-set/' + encodeURIComponent(name));
+}
+
+function cases() { return S.labels ? S.labels.cases : []; }
+
+function badge(c) {
+  const r = S.results[c.id];
+  if (!r || !r.cold) return '';
+  const o = r.cold;
+  if (o.status === 'Found' && o.top_hit) return '<span class="badge b-ok">OK</span>';
+  if (o.status === 'Found') return '<span class="badge b-bad">WRONG</span>';
+  return o.top_hit ? '<span class="badge b-mid">hit/abstain</span>' : '<span class="badge b-mid">miss</span>';
+}
+
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch])); }
+
+function renderList() {
+  const list = $('list');
+  list.textContent = '';
+  cases().forEach((c, i) => {
+    const d = document.createElement('div');
+    d.className = 'case' + (i === S.idx ? ' active' : '');
+    d.innerHTML = `<div class="t">${esc(c.target)} ${badge(c)}</div><div class="m">${esc(c.id)} · ${esc(c.image)} · ${esc(c.difficulty)}</div>`;
+    d.onclick = () => { S.idx = i; render(); };
+    list.appendChild(d);
+  });
+}
+
+function field(label, el) {
+  const l = document.createElement('label'); l.textContent = label; l.className = 'hint';
+  return [l, el];
+}
+
+function renderEditor() {
+  const ed = $('editor');
+  ed.textContent = '';
+  const c = cases()[S.idx];
+  if (!c) return;
+  const mk = (tag, props) => Object.assign(document.createElement(tag), props);
+  const target = mk('input', { value: c.target, className: 'wide' });
+  target.oninput = () => { c.target = target.value; renderList(); };
+  const id = mk('input', { value: c.id });
+  id.oninput = () => { c.id = id.value; };
+  const image = mk('select');
+  const names = new Set([...cases().map((x) => x.image), ...Object.keys(S.images)]);
+  for (const n of names) image.appendChild(mk('option', { value: n, textContent: n, selected: n === c.image }));
+  image.onchange = () => { c.image = image.value; renderStage(); renderList(); };
+  const diff = mk('select');
+  for (const d of DIFFS) diff.appendChild(mk('option', { value: d, textContent: d, selected: d === c.difficulty }));
+  diff.onchange = () => { c.difficulty = diff.value; renderList(); };
+  const role = mk('select');
+  for (const r of ROLES) role.appendChild(mk('option', { value: r, textContent: r || '(none)', selected: (c.role_hint || '') === r }));
+  role.onchange = () => { c.role_hint = role.value || null; };
+  const tags = mk('input', { value: (c.tags || []).join(', '), className: 'wide' });
+  tags.oninput = () => { c.tags = tags.value.split(',').map((t) => t.trim()).filter(Boolean); };
+  const box = mk('input', { value: c.box.map(Math.round).join(', '), className: 'wide', id: 'boxField' });
+  box.onchange = () => {
+    const v = box.value.split(',').map((t) => parseFloat(t));
+    if (v.length === 4 && v.every(Number.isFinite)) { c.box = v; renderStage(); }
+  };
+  const zoom = mk('input', { type: 'range', min: 0.05, max: 2, step: 0.01, value: S.zoom });
+  zoom.oninput = () => { S.zoom = parseFloat(zoom.value); applyZoom(); };
+  const r = S.results[c.id];
+  const info = mk('div', { className: 'hint wide' });
+  if (r && r.cold) {
+    const o = r.cold;
+    info.textContent = `cold: ${o.status} via ${o.tier_used}, top="${o.top_label ?? '-'}" conf=${o.top_confidence?.toFixed?.(3) ?? '-'} ${o.wall_ms.toFixed(0)} ms | warm: ${r.warm?.status} ${r.warm?.wall_ms?.toFixed?.(0)} ms`;
+  } else if (r && r.error) {
+    info.textContent = 'error: ' + r.error;
+  }
+  ed.append(
+    ...field('Target', target),
+    ...field('ID', id), ...field('Image', image), ...field('Difficulty', diff), ...field('Role hint', role),
+    mk('span'),
+    ...field('Box x,y,w,h', box),
+    ...field('Tags', tags),
+    ...field('Zoom', zoom), mk('span'), mk('span'), mk('span'),
+    ...field('Result', info),
+  );
+}
+
+function applyZoom() {
+  const img = $('img');
+  if (!img.naturalWidth) return;
+  img.style.width = (img.naturalWidth * S.zoom) + 'px';
+  drawOverlay();
+}
+
+function renderStage() {
+  const c = cases()[S.idx];
+  $('empty').hidden = !!c;
+  $('wrap').hidden = !c;
+  if (!c) return;
+  const img = $('img');
+  const src = imgSrc(c.image);
+  if (img.dataset.src !== src) {
+    img.dataset.src = src;
+    img.onload = () => {
+      const st = $('stage');
+      const fit = Math.min(1, (st.clientWidth - 20) / img.naturalWidth, (st.clientHeight - 20) / img.naturalHeight);
+      S.zoom = Number.isFinite(fit) && fit > 0.05 ? fit : 0.25;
+      renderEditor();
+      applyZoom();
+      scrollToBox();
+    };
+    img.src = src;
+  } else {
+    applyZoom();
+    scrollToBox();
+  }
+}
+
+function scrollToBox() {
+  const c = cases()[S.idx];
+  if (!c) return;
+  const st = $('stage');
+  const [x, y, w, h] = c.box;
+  st.scrollLeft = (x + w / 2) * S.zoom - st.clientWidth / 2;
+  st.scrollTop = (y + h / 2) * S.zoom - st.clientHeight / 2;
+}
+
+function drawOverlay() {
+  const wrap = $('wrap');
+  wrap.querySelectorAll('.gt,.pred').forEach((n) => n.remove());
+  const c = cases()[S.idx];
+  if (!c) return;
+  const z = S.zoom;
+  const [x, y, w, h] = c.box;
+  const gt = document.createElement('div');
+  gt.className = 'gt';
+  Object.assign(gt.style, { left: x * z + 'px', top: y * z + 'px', width: w * z + 'px', height: h * z + 'px' });
+  const handle = document.createElement('div');
+  handle.className = 'h';
+  gt.appendChild(handle);
+  wrap.appendChild(gt);
+  dragify(gt, handle, c);
+
+  const r = S.results[c.id];
+  const pt = r?.cold?.top_point;
+  if (pt) {
+    const p = document.createElement('div');
+    p.className = 'pred' + (r.cold.top_hit ? ' hit' : '');
+    Object.assign(p.style, { left: pt[0] * z + 'px', top: pt[1] * z + 'px' });
+    wrap.appendChild(p);
+  }
+}
+
+function syncBoxField(c) {
+  const f = $('boxField');
+  if (f) f.value = c.box.map(Math.round).join(', ');
+}
+
+function dragify(gt, handle, c) {
+  const start = (e, mode) => {
+    e.preventDefault(); e.stopPropagation();
+    const sx = e.clientX, sy = e.clientY, orig = [...c.box];
+    const move = (ev) => {
+      const dx = (ev.clientX - sx) / S.zoom, dy = (ev.clientY - sy) / S.zoom;
+      if (mode === 'move') { c.box = [orig[0] + dx, orig[1] + dy, orig[2], orig[3]]; }
+      else { c.box = [orig[0], orig[1], Math.max(2, orig[2] + dx), Math.max(2, orig[3] + dy)]; }
+      drawOverlay(); syncBoxField(c);
+    };
+    const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
+    addEventListener('mousemove', move); addEventListener('mouseup', up);
+  };
+  gt.addEventListener('mousedown', (e) => start(e, 'move'));
+  handle.addEventListener('mousedown', (e) => start(e, 'resize'));
+}
+
+$('wrap').addEventListener('mousedown', (e) => {
+  if (!e.shiftKey) return;
+  const c = cases()[S.idx];
+  if (!c) return;
+  e.preventDefault();
+  const rect = $('wrap').getBoundingClientRect();
+  const x0 = (e.clientX - rect.left) / S.zoom, y0 = (e.clientY - rect.top) / S.zoom;
+  const move = (ev) => {
+    const x1 = (ev.clientX - rect.left) / S.zoom, y1 = (ev.clientY - rect.top) / S.zoom;
+    c.box = [Math.min(x0, x1), Math.min(y0, y1), Math.max(2, Math.abs(x1 - x0)), Math.max(2, Math.abs(y1 - y0))];
+    drawOverlay(); syncBoxField(c);
+  };
+  const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
+  addEventListener('mousemove', move); addEventListener('mouseup', up);
+});
+
+function render() { renderList(); renderEditor(); renderStage(); }
+
+const readJson = (file) => file.text().then(JSON.parse);
+$('fLabels').onchange = async (e) => { if (e.target.files[0]) { S.labels = await readJson(e.target.files[0]); S.idx = 0; render(); } };
+$('fResults').onchange = async (e) => { if (e.target.files[0]) { indexResults(await readJson(e.target.files[0])); render(); } };
+$('fImages').onchange = (e) => {
+  for (const f of e.target.files) S.images[f.name] = URL.createObjectURL(f);
+  $('img').dataset.src = '';
+  render();
+};
+$('save').onclick = () => {
+  if (!S.labels) return;
+  for (const c of cases()) c.box = c.box.map((v) => Math.round(v));
+  const blob = new Blob([JSON.stringify(S.labels, null, 2) + '\n'], { type: 'application/json' });
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: 'labels.json' });
+  a.click();
+};
+$('add').onclick = () => {
+  if (!S.labels) S.labels = { version: 1, cases: [] };
+  const cur = cases()[S.idx];
+  const image = cur ? cur.image : Object.keys(S.images)[0] || '';
+  cases().splice(S.idx + 1, 0, { id: 'new-case-' + (cases().length + 1), image, target: 'New target', role_hint: null, box: cur ? [...cur.box] : [10, 10, 100, 40], difficulty: 'unrated', tags: [] });
+  S.idx += cases().length > 1 ? 1 : 0;
+  render();
+};
+$('del').onclick = () => {
+  if (!cases().length || !confirm('Delete this case?')) return;
+  cases().splice(S.idx, 1);
+  S.idx = Math.max(0, S.idx - 1);
+  render();
+};
+addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.key === 'ArrowDown' || e.key === 'j') { S.idx = Math.min(cases().length - 1, S.idx + 1); render(); }
+  if (e.key === 'ArrowUp' || e.key === 'k') { S.idx = Math.max(0, S.idx - 1); render(); }
+});
+tryFetch();
+</script>
+</body>
+</html>
