@@ -43,6 +43,14 @@ impl OnnxUiDetector {
         self.session.provider_name()
     }
 
+    /// Runs the detector once so its DirectML kernels are compiled before the first query.
+    pub fn warm_up(&self) {
+        let input = vec![0.0_f32; 3 * YOLO_INPUT_SIZE * YOLO_INPUT_SIZE];
+        let _ = self
+            .session
+            .run_nchw([1, 3, YOLO_INPUT_SIZE, YOLO_INPUT_SIZE], &input);
+    }
+
     pub fn detect_roi(
         &self,
         frame: RawFrameView<'_>,

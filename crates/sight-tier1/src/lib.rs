@@ -115,6 +115,21 @@ impl Tier1Engine {
         Ok(Self { detector, ocr })
     }
 
+    /// Compiles the GPU kernels for every input shape Tier 1 uses, so the first queries don't
+    /// pay for it (about 0.4 s per shape on DirectML). Blocking; run it on a spare thread.
+    pub fn warm_up(&self) {
+        let started = std::time::Instant::now();
+        std::thread::scope(|scope| {
+            if let Some(det) = &self.detector {
+                scope.spawn(|| det.warm_up());
+            }
+            if let Some(ocr) = &self.ocr {
+                ocr.warm_up();
+            }
+        });
+        profile("warm-up", started, "");
+    }
+
     pub fn status(&self) -> Tier1Status {
         let detector_onnx_loaded = self.detector.is_some();
         let ocr_onnx_loaded = self.ocr.is_some();

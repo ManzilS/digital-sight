@@ -295,6 +295,16 @@ impl SightEngine {
         })
     }
 
+    /// Starts Tier 1 warm-up (GPU kernel compilation for each input shape) on its own
+    /// thread. Queries still work meanwhile; they just may pay part of that cost.
+    pub fn warm_up_in_background(&self) -> std::thread::JoinHandle<()> {
+        let tier1 = Arc::clone(&self.tier1);
+        std::thread::Builder::new()
+            .name("tier1-warm-up".to_string())
+            .spawn(move || tier1.warm_up())
+            .expect("spawn warm-up thread")
+    }
+
     pub fn from_env() -> Result<Self, EngineError> {
         let models_dir = resolve_models_dir();
         let persistent_memory_path = Some(models_dir.join("icon_memory.json"));

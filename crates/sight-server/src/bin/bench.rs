@@ -3,7 +3,11 @@
 //! Usage (from the workspace root):
 //!   cargo run --release -p sight-server --bin bench -- [--labels bench/labels.json]
 //!       [--images test-set] [--max-tier 1] [--min-confidence 0.70]
-//!       [--filter <id-substring>] [--out bench/results/latest.json]
+//!       [--filter <id-substring>] [--out bench/results/latest.json] [--no-warmup]
+//!
+//! Tier 1 warm-up (GPU kernel compilation per input shape, as the server does at startup)
+//! finishes before timing starts, so the numbers are a running server's. `--no-warmup`
+//! measures a server's first queries instead.
 //!
 //! Each case runs on a fresh Push session (cold: no visual memory), then the same
 //! query is repeated on that session (warm: exercises the Tier 0 memory/cache path).
@@ -170,6 +174,7 @@ struct Args {
     min_confidence: f32,
     filter: Option<String>,
     out: PathBuf,
+    warmup: bool,
 }
 
 fn parse_args() -> Args {
@@ -180,6 +185,7 @@ fn parse_args() -> Args {
         min_confidence: 0.70,
         filter: None,
         out: PathBuf::from("bench/results/latest.json"),
+        warmup: true,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -198,10 +204,11 @@ fn parse_args() -> Args {
             }
             "--filter" => args.filter = Some(value()),
             "--out" => args.out = PathBuf::from(value()),
+            "--no-warmup" => args.warmup = false,
             "-h" | "--help" => {
                 println!(
                     "bench [--labels FILE] [--images DIR] [--max-tier 0|1|2] \
-                     [--min-confidence F] [--filter SUBSTR] [--out FILE]"
+                     [--min-confidence F] [--filter SUBSTR] [--out FILE] [--no-warmup]"
                 );
                 std::process::exit(0);
             }
@@ -376,6 +383,11 @@ async fn main() {
         None,
     )
     .expect("engine init failed");
+    if args.warmup {
+        let started = std::time::Instant::now();
+        engine.warm_up_in_background().join().expect("warm-up thread panicked");
+        println!("Tier 1 warm-up: {:.1} s", started.elapsed().as_secs_f64());
+    }
     let health = engine.health().await;
     println!(
         "Tier 1: {} (detector_onnx={}, ocr_onnx={}) | Tier 2: {} | max_tier={} min_conf={:.2} | {} cases",

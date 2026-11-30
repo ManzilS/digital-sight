@@ -21,6 +21,7 @@ Options:
 - `--min-confidence 0.70`
 - `--filter win-`: run only cases whose id contains this text.
 - `--out bench/results/latest.json`
+- `--no-warmup`: skip the Tier 1 warm-up. By default it finishes before timing starts, as it does at server startup, so the numbers are a running server's.
 
 Each case runs twice on a fresh session:
 
@@ -42,9 +43,28 @@ A query is a **hit** when the top candidate's safe point (or box center) falls i
 | `abstain` | The status is `Ambiguous`, `NotObserved` or `FrameUnstable`. |
 | `p50/p95` | Wall-clock time per query. |
 
-## Current results (2026-11-30, `--max-tier 1`, min_confidence 0.70)
+## Current results: detector on the GPU (2026-11-30, `--max-tier 1`, min_confidence 0.70)
 
-`results/final_tier1.*` is the current code. `results/original_rerun.*` is the original code (commit `91c43dc`) run again on the same machine in the same session, so the timings compare directly. Timings drift between sessions on this laptop (the first baseline below measured 3.06 s for the same original code), so compare runs made back to back.
+`results/gpu_tier1.*`. Same accuracy as the table below, case for case; only the speed and memory changed.
+
+| Metric (cold, all 87) | Original | CPU detector | GPU detector (now) | GPU, `SIGHT_LOW_MEMORY=1` |
+|---|---|---|---|---|
+| found_ok | 71.3% | 75.9% | 75.9% | 75.9% |
+| WRONG_found | 8.0% | 3.4% | 3.4% | 3.4% |
+| p50 cold | 4.43 s | 2.09 s | **0.55 s** | 0.67 s |
+| p95 cold | 6.76 s | 3.24 s | **0.95 s** | 1.12 s |
+| peak memory, `real-*` photos | 959 MB | 953 MB | 920-980 MB | **695 MB** |
+| detector file | 80 MB | 80 MB | 40 MB | 40 MB |
+
+What changed:
+
+- **Detector on DirectML.** The OmniParser export has `Reshape` nodes with `allowzero=1`, which DirectML rejects. Every target shape there is a constant with no zeros, so the flag does nothing and can be cleared. `tools/convert_detector.py` does that and stores the weights as fp16. One detector run: 200 ms on CPU, 15 ms on the GPU (fp32) or 7 ms (fp16). Outputs matched the original exactly in fp32, and fp16 gave the same benchmark answer for every case.
+- **One DirectML session per input shape.** A DirectML session runs at full speed only for the first input shape it sees. Other shapes run 2-5x slower: an 8x640 OCR batch took 60 ms in a session that had seen another shape first, and 26 ms in a fresh one. So each OCR shape gets its own session, and the recognizer uses only batch sizes 1 and 8 to keep the number of shapes small (10). The recognizer shapes and the full-frame text detector tile are compiled at startup (about 3.5 s, in the background). Extra text detector shapes are built on first use, because each one costs tens of MB.
+- **Measured on:** Ryzen 9 3900X and RTX 3060. Timings drift between sessions on this machine, so compare runs made back to back.
+
+## Earlier results: CPU detector (2026-11-30)
+
+`results/final_tier1.*` is that code. `results/original_rerun.*` is the original code (commit `91c43dc`) run again on the same machine in the same session, so the timings compare directly. Timings drift between sessions on this laptop (the first baseline below measured 3.06 s for the same original code), so compare runs made back to back.
 
 | Metric (cold, all 87) | Original | Current |
 |---|---|---|
@@ -63,7 +83,7 @@ What changed:
 - **Fixed wrong answers:** `web-hackernews-submit`, `web-archive-org-log-in`, both "Search Wikipedia" cases and `real-pump-insert-card` no longer return a wrong `Found`. A label that covers only part of the query ("WIKIPEDIA" for "Search Wikipedia") no longer scores as a strong match. When OCR merges a row of links into one line, the answer now points at the matched words: it aligns the OCR words with the ink runs in the pixels, falling back to glyph-width estimates. A text line attaches to a detected control only if it actually fits inside it.
 - **Still wrong (3):** `web-hackernews-new` (the word-to-ink alignment is off by one word at the start of that header line), `web-archive-org-sign-up` (the label is on a detector box that spans both links) and `real-pump-87`.
 
-The detector still runs on CPU: DirectML rejects `ui_yolov8n.onnx` ("The parameter is incorrect"), even with fewer graph optimizations. The file is a 20 M-parameter opset-18 YOLOv8 (80 MB, larger than its name suggests). Converting it to a DirectML-compatible opset, and to fp16, would likely be the next big speed and memory win. `/health` now reports each model's provider (`detector_provider`, `ocr_det_provider`, `ocr_rec_provider`).
+At that point the detector still ran on CPU, because DirectML rejected `ui_yolov8n.onnx` ("The parameter is incorrect"). That is fixed above. The file is a 20 M-parameter opset-18 YOLOv8, larger than its name suggests. `/health` reports each model's provider (`detector_provider`, `ocr_det_provider`, `ocr_rec_provider`).
 
 ## First baseline (2026-11-30, original code)
 

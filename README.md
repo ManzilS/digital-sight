@@ -73,6 +73,13 @@ Decision Router (<32 KB Tiny MLP with hand-set weights + safety rules)
 
 - Rust stable toolchain (`rustc` / `cargo`, e.g., `stable-x86_64-pc-windows-msvc` on Windows)
 - Bundled ONNX models under `models/` (`ui_yolov8n.onnx` OmniParser v2.0 icon detector, `ppocr_det.onnx` PP-OCRv4 DBNet detector, `ppocr_rec.onnx` + `ppocr_keys.txt` English PP-OCRv4 recognizer; accelerated automatically via Windows DirectML GPU when available)
+- The stock OmniParser detector export doesn't load on DirectML and runs about 13x slower on CPU. Convert it once (needs `pip install onnx onnxconverter-common`), keep the original, and use the output as `models/ui_yolov8n.onnx`:
+
+  ```sh
+  python tools/convert_detector.py models/ui_yolov8n.onnx models/ui_yolov8n.dml.onnx
+  ```
+
+  It clears an unsupported Reshape flag (no effect on this model's output) and stores the weights as fp16 (80 -> 40 MB). `/health` shows `detector_provider: "directml"` once it works.
 - Optional: local Ollama or OpenAI-compatible vision model endpoint for Tier 2 VLM escalation
 
 ### Build & Test `sight-core` (including `no_std` verification)
@@ -110,8 +117,9 @@ The server can capture your screen, so every API call needs a bearer token:
 ### Performance settings
 
 - `SIGHT_CPU_THREADS`: CPU inference threads (default: half the logical cores, 2–12).
-- `SIGHT_LOW_MEMORY=1`: turns off ONNX Runtime's CPU memory arena. On the benchmark's 12 MP photos, peak memory drops from about 950 MB to 660 MB and queries get about 9% slower.
-- `SIGHT_PROFILE=1`: prints per-stage Tier 1 timings (detector, OCR detection, OCR recognition, fusion) to stderr.
+- `SIGHT_LOW_MEMORY=1`: one DirectML session per model instead of one per input shape, no CPU memory arena, and no warm-up. DirectML runs a session at full speed only for the first input shape it sees, so by default each further shape gets its own session, which costs memory. On the benchmark: peak memory on the 12 MP photos drops from about 950 MB to 700 MB, and the median cold query rises from 0.55 s to 0.67 s.
+- `SIGHT_WARMUP=0`: skip the startup warm-up. By default the server compiles the GPU kernels for the common input shapes in the background at startup (about 3.5 s), so the first queries don't pay for it.
+- `SIGHT_PROFILE=1`: prints per-stage Tier 1 timings (detector, OCR detection, OCR recognition, fusion) to stderr, plus each new per-shape session.
 
 ### Conditional observe
 

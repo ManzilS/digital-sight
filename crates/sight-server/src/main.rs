@@ -16,6 +16,12 @@ async fn main() {
         }
     };
 
+    // Compile the GPU kernels for each Tier 1 input shape while the server starts taking
+    // requests. SIGHT_WARMUP=0 skips it.
+    if std::env::var("SIGHT_WARMUP").map_or(true, |v| v.trim() != "0") {
+        drop(engine.warm_up_in_background());
+    }
+
     let addr = SocketAddr::from(([127, 0, 0, 1], config.port));
     let app = build_router(Arc::clone(&engine), config.clone());
 

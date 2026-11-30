@@ -9,6 +9,11 @@ use crate::Tier1Error;
 const REC_HEIGHT: usize = 48;
 const REC_MAX_WIDTH: usize = 1280;
 const REC_MAX_BATCH: usize = 24;
+/// Recognizer batch size on DirectML, and the largest remainder run as single crops instead.
+const REC_DML_BATCH: usize = 8;
+const REC_DML_SINGLES_MAX: usize = 3;
+/// Recognizer width buckets (see `preprocess_ocr_rec`).
+const REC_WIDTH_BUCKETS: [usize; 5] = [160, 320, 640, 960, 1280];
 const DET_MAX_TILE_DIM: f32 = 1280.0;
 const DET_MAX_SIDE: usize = 1280;
 const DET_TILE_OVERLAP: f32 = 160.0;
@@ -43,6 +48,32 @@ impl OnnxOcrEngine {
             rec_session,
             charset,
         })
+    }
+
+    /// Runs the common DirectML input shapes once (the full-frame text detector tile, and the
+    /// recognizer's width buckets at batch 1 and `REC_DML_BATCH`), so each one's session is
+    /// built and compiled before queries need it. Does nothing on CPU or in low-memory mode.
+    pub fn warm_up(&self) {
+        if crate::ort_backend::low_memory() {
+            return;
+        }
+        if self.rec_session.provider_name() == "directml" {
+            for w in REC_WIDTH_BUCKETS {
+                for n in [1, REC_DML_BATCH] {
+                    let input = vec![0.0_f32; n * 3 * REC_HEIGHT * w];
+                    let _ = self.rec_session.run_nchw([n, 3, REC_HEIGHT, w], &input);
+                }
+            }
+        }
+        // The text detector is left out on purpose: its large inputs make each extra session
+        // cost 50+ MB, and in the benchmark warming its full-frame shapes saved under 5% of
+        // query time. Its sessions are built on first use instead.
+        if let Some(det) = self.det_session.as_ref().filter(|d| d.provider_name() == "directml") {
+            // The main session takes the first shape it sees at full speed: make that the
+            // full-frame tile size.
+            let (h, w) = (DET_MAX_SIDE, DET_MAX_SIDE);
+            let _ = det.run_nchw([1, 3, h, w], &vec![0.0_f32; 3 * h * w]);
+        }
     }
 
     /// Providers of the text detector (if loaded) and the recognizer.
@@ -122,38 +153,54 @@ impl OnnxOcrEngine {
         let mut chunk_results: std::collections::BTreeMap<usize, Vec<(usize, TextSpan)>> =
             std::collections::BTreeMap::new();
 
+        // DirectML runs each input shape fastest in a session of its own (see
+        // `OrtSession`), and every extra session costs memory. So on DirectML only two batch
+        // sizes are used per width bucket: full batches of 8 (a larger remainder is padded with
+        // zero rows), and single crops for a remainder of up to 3. `SIGHT_LOW_MEMORY=1` turns
+        // the extra sessions off, so it keeps variable batches instead.
+        let dml = self.rec_session.provider_name() == "directml" && !crate::ort_backend::low_memory();
+        let chunk_size = if dml { REC_DML_BATCH } else { REC_MAX_BATCH };
         for (bucket_w, items) in bucket_groups {
             let item_elems = 3 * REC_HEIGHT * bucket_w;
-            for chunk in items.chunks(REC_MAX_BATCH) {
+            for chunk in items.chunks(chunk_size) {
                 let batch_n = chunk.len();
-                if batch_n == 1 {
-                    let (orig_idx, chunk_idx, clamped, ref buf) = chunk[0];
-                    if let Ok((shape, out)) =
-                        self.rec_session.run_nchw([1, 3, REC_HEIGHT, bucket_w], buf)
-                    {
-                        if let Some(span) = self.decode_single_rec_item(&shape, &out, 0, clamped) {
-                            chunk_results
-                                .entry(orig_idx)
-                                .or_default()
-                                .push((chunk_idx, span));
+                if batch_n == 1 || (dml && batch_n <= REC_DML_SINGLES_MAX) {
+                    for &(orig_idx, chunk_idx, clamped, ref buf) in chunk {
+                        if let Ok((shape, out)) =
+                            self.rec_session.run_nchw([1, 3, REC_HEIGHT, bucket_w], buf)
+                        {
+                            if let Some(span) =
+                                self.decode_single_rec_item(&shape, &out, 0, clamped)
+                            {
+                                chunk_results
+                                    .entry(orig_idx)
+                                    .or_default()
+                                    .push((chunk_idx, span));
+                            }
                         }
                     }
                     continue;
                 }
 
-                let mut batch_buf = Vec::with_capacity(batch_n * item_elems);
+                let run_n = if dml { REC_DML_BATCH } else { batch_n };
+                let mut batch_buf = Vec::with_capacity(run_n * item_elems);
                 for (_, _, _, buf) in chunk {
                     batch_buf.extend_from_slice(buf);
                 }
+                batch_buf.resize(run_n * item_elems, 0.0);
 
                 let t_batch = std::time::Instant::now();
                 let batch_out = self
                     .rec_session
-                    .run_nchw([batch_n, 3, REC_HEIGHT, bucket_w], &batch_buf);
-                crate::profile("rec-batch", t_batch, format_args!("n={batch_n} w={bucket_w}"));
+                    .run_nchw([run_n, 3, REC_HEIGHT, bucket_w], &batch_buf);
+                crate::profile(
+                    "rec-batch",
+                    t_batch,
+                    format_args!("n={batch_n} run={run_n} w={bucket_w}"),
+                );
                 match batch_out
                 {
-                    Ok((shape, out)) if shape.len() == 3 && shape[0] == batch_n => {
+                    Ok((shape, out)) if shape.len() == 3 && shape[0] == run_n => {
                         for (b_i, &(orig_idx, chunk_idx, clamped, _)) in chunk.iter().enumerate() {
                             if let Some(span) =
                                 self.decode_single_rec_item(&shape, &out, b_i, clamped)

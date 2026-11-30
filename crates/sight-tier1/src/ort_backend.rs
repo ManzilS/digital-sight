@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use half::f16;
 use ort::environment::Environment;
@@ -31,6 +32,14 @@ fn cpu_threads() -> usize {
     (logical / 2).clamp(2, 12)
 }
 
+/// `SIGHT_LOW_MEMORY=1`: no CPU memory arena and no extra per-shape DirectML sessions.
+pub(crate) fn low_memory() -> bool {
+    static LOW: OnceLock<bool> = OnceLock::new();
+    *LOW.get_or_init(|| {
+        std::env::var("SIGHT_LOW_MEMORY").is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes"))
+    })
+}
+
 fn build_cpu_session(env: &Environment, path: &Path) -> Result<Session, Tier1Error> {
     let mut builder = Session::builder(env)
         .map_err(|e| Tier1Error::ModelLoad(format!("ORT session builder error: {e}")))?
@@ -38,9 +47,7 @@ fn build_cpu_session(env: &Environment, path: &Path) -> Result<Session, Tier1Err
         .map_err(|e| Tier1Error::ModelLoad(format!("ORT optimization level error: {e}")))?
         .with_intra_threads(cpu_threads())
         .map_err(|e| Tier1Error::ModelLoad(format!("ORT intra threads error: {e}")))?;
-    // SIGHT_LOW_MEMORY=1: no CPU memory arena. Measured on the benchmark's 12 MP photos: peak
-    // memory 952 -> 664 MB, cold queries about 9% slower.
-    if std::env::var("SIGHT_LOW_MEMORY").is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes")) {
+    if low_memory() {
         builder = builder
             .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])
             .map_err(|e| Tier1Error::ModelLoad(format!("ORT CPU provider error: {e}")))?;
@@ -54,7 +61,10 @@ fn build_cpu_session(env: &Environment, path: &Path) -> Result<Session, Tier1Err
 /// Some graph fusions produce operators DirectML rejects ("The parameter is incorrect"), so
 /// retry with fewer optimizations before giving up on the GPU.
 #[cfg(windows)]
-fn try_build_directml_session(env: &Environment, path: &Path) -> Result<Session, String> {
+fn try_build_directml_session(
+    env: &Environment,
+    path: &Path,
+) -> Result<(Session, GraphOptimizationLevel), String> {
     let mut last_err = String::new();
     for level in [
         GraphOptimizationLevel::Level3,
@@ -63,7 +73,7 @@ fn try_build_directml_session(env: &Environment, path: &Path) -> Result<Session,
         GraphOptimizationLevel::Disable,
     ] {
         match try_build_directml_session_at(env, path, level) {
-            Ok(session) => return Ok(session),
+            Ok(session) => return Ok((session, level)),
             Err(err) => last_err = err,
         }
     }
@@ -95,10 +105,24 @@ fn try_build_directml_session_at(
     builder.commit_from_file(path).map_err(|e| e.to_string())
 }
 
+/// Most per-shape DirectML sessions kept for one model (see `OrtSession::shaped`).
+const MAX_SHAPE_SESSIONS: usize = 32;
+
+type ShapeKey = [usize; 4];
+
 pub(crate) struct OrtSession {
     model_path: PathBuf,
-    inner: Mutex<(Session, &'static str)>,
+    /// The main session, its provider, and the first input shape it ran.
+    inner: Mutex<(Session, &'static str, Option<ShapeKey>)>,
     prefer_f16_input: AtomicBool,
+    /// DirectML runs a session at full speed only for the first input shape it sees; later
+    /// shapes run 2-5x slower (measured on an RTX 3060: an 8x640 OCR batch took 60 ms in a
+    /// session that had seen another shape first, 26 ms in a fresh one). So each further
+    /// shape gets its own session, built on first use (about 0.4 s) and kept.
+    #[cfg(windows)]
+    shaped: Mutex<HashMap<ShapeKey, Arc<Mutex<Session>>>>,
+    #[cfg(windows)]
+    dml_level: Option<GraphOptimizationLevel>,
 }
 
 impl OrtSession {
@@ -108,11 +132,13 @@ impl OrtSession {
         #[cfg(windows)]
         if prefer_gpu {
             match try_build_directml_session(env, path) {
-                Ok(session) => {
+                Ok((session, level)) => {
                     return Ok(Self {
                         model_path: path.to_path_buf(),
-                        inner: Mutex::new((session, "directml")),
+                        inner: Mutex::new((session, "directml", None)),
                         prefer_f16_input: AtomicBool::new(false),
+                        shaped: Mutex::new(HashMap::new()),
+                        dml_level: Some(level),
                     });
                 }
                 Err(err) => {
@@ -132,9 +158,39 @@ impl OrtSession {
         let session = build_cpu_session(env, path)?;
         Ok(Self {
             model_path: path.to_path_buf(),
-            inner: Mutex::new((session, "cpu")),
+            inner: Mutex::new((session, "cpu", None)),
             prefer_f16_input: AtomicBool::new(false),
+            #[cfg(windows)]
+            shaped: Mutex::new(HashMap::new()),
+            #[cfg(windows)]
+            dml_level: None,
         })
+    }
+
+    /// The DirectML session for `shape` when the main session is busy with another shape.
+    /// `None` means use the main session.
+    #[cfg(windows)]
+    fn shape_session(&self, main_first_shape: Option<ShapeKey>, shape: ShapeKey) -> Option<Arc<Mutex<Session>>> {
+        let level = self.dml_level?;
+        if low_memory() || main_first_shape.is_none_or(|first| first == shape) {
+            return None;
+        }
+        let mut map = self.shaped.lock().ok()?;
+        if let Some(found) = map.get(&shape) {
+            return Some(Arc::clone(found));
+        }
+        if map.len() >= MAX_SHAPE_SESSIONS {
+            return None;
+        }
+        let env = ort_env().ok()?;
+        let session = try_build_directml_session_at(env, &self.model_path, level).ok()?;
+        let session = Arc::new(Mutex::new(session));
+        map.insert(shape, Arc::clone(&session));
+        if crate::profile_enabled() {
+            let name = self.model_path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+            eprintln!("[t1] new-shape-session {name} {shape:?} (total {})", map.len());
+        }
+        Some(session)
     }
 
     pub fn provider_name(&self) -> &'static str {
@@ -163,6 +219,31 @@ impl OrtSession {
             .lock()
             .map_err(|_| Tier1Error::Inference("ORT session mutex poisoned".to_string()))?;
 
+        #[cfg(windows)]
+        if guard.1 == "directml" {
+            if guard.2.is_none() {
+                guard.2 = Some(shape);
+                if crate::profile_enabled() {
+                    let name = self.model_path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+                    eprintln!("[t1] main-session-shape {name} {shape:?}");
+                }
+            }
+            let first = guard.2;
+            drop(guard);
+            if let Some(shaped) = self.shape_session(first, shape) {
+                let mut session = shaped
+                    .lock()
+                    .map_err(|_| Tier1Error::Inference("ORT session mutex poisoned".to_string()))?;
+                if let Ok(out) = Self::run_once(&mut session, shape, input, &self.prefer_f16_input) {
+                    return Ok(out);
+                }
+            }
+            guard = self
+                .inner
+                .lock()
+                .map_err(|_| Tier1Error::Inference("ORT session mutex poisoned".to_string()))?;
+        }
+
         match Self::run_once(&mut guard.0, shape, input, &self.prefer_f16_input) {
             Ok(out) => Ok(out),
             Err(first_err) if guard.1 != "cpu" => {
@@ -171,7 +252,7 @@ impl OrtSession {
                 if let Ok(mut cpu_session) = build_cpu_session(env, &self.model_path) {
                     let retry = Self::run_once(&mut cpu_session, shape, input, &self.prefer_f16_input);
                     if let Ok(out) = retry {
-                        *guard = (cpu_session, "cpu");
+                        *guard = (cpu_session, "cpu", None);
                         return Ok(out);
                     }
                 }
