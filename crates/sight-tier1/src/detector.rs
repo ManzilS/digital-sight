@@ -6,10 +6,10 @@ use crate::ort_backend::OrtSession;
 use crate::Tier1Error;
 
 pub const YOLO_INPUT_SIZE: usize = 640;
-const SAHI_TRIGGER_DIM: f32 = 960.0;
-const SAHI_TILE_W: f32 = 800.0;
-const SAHI_TILE_H: f32 = 640.0;
-const SAHI_OVERLAP: f32 = 0.20;
+pub(crate) const SAHI_TRIGGER_DIM: f32 = 960.0;
+pub(crate) const SAHI_TILE_W: f32 = 800.0;
+pub(crate) const SAHI_TILE_H: f32 = 640.0;
+pub(crate) const SAHI_OVERLAP: f32 = 0.20;
 
 #[derive(Debug, Clone)]
 pub(crate) struct RawDetection {
@@ -79,6 +79,28 @@ impl OnnxUiDetector {
         Ok(combined)
     }
 
+    /// Runs the detector on each window (letterboxed to the model input like any tile) and
+    /// merges overlapping results when there is more than one window. Used by incremental
+    /// perception, which picks windows at the same scale as the full-frame tiles.
+    pub fn detect_windows(
+        &self,
+        frame: RawFrameView<'_>,
+        windows: &[BoundingBox],
+    ) -> Result<Vec<RawDetection>, Tier1Error> {
+        let tiles: Vec<BoundingBox> = windows
+            .iter()
+            .filter_map(|w| w.clamp_to_frame(frame.width, frame.height))
+            .collect();
+        if tiles.is_empty() {
+            return Ok(Vec::new());
+        }
+        let combined = self.detect_tiles(frame, &tiles)?;
+        if tiles.len() > 1 {
+            return Ok(merge_sahi_detections(combined, self.iou_threshold));
+        }
+        Ok(combined)
+    }
+
     /// Runs every tile in order, letterboxing tile k+1 on a helper thread while tile k is in
     /// the model, so the CPU preprocessing hides behind inference.
     fn detect_tiles(
@@ -94,6 +116,13 @@ impl OnnxUiDetector {
         let mut cur = pool.pop().unwrap_or_default();
         let mut next = pool.pop().unwrap_or_default();
 
+        for tile in tiles {
+            let dst = YOLO_INPUT_SIZE as f32;
+            let scale = (dst / tile.width).min(dst / tile.height);
+            let content = (tile.width * scale).round().clamp(1.0, dst) as u64
+                * (tile.height * scale).round().clamp(1.0, dst) as u64;
+            crate::work::add_detector_run(content);
+        }
         let mut combined = Vec::new();
         let mut result = Ok(());
         let t_pre = std::time::Instant::now();

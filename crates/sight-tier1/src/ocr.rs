@@ -28,7 +28,13 @@ pub(crate) struct OnnxOcrEngine {
     det_session: Option<OrtSession>,
     rec_session: OrtSession,
     charset: Vec<char>,
+    /// Recognizer results keyed by the exact pixels (and sub-pixel placement) its input is
+    /// sampled from, so a text line that hasn't changed is never recognized twice.
+    rec_cache: std::sync::Mutex<std::collections::HashMap<u64, Option<(String, f32)>>>,
 }
+
+/// Most recognizer results kept; the cache is emptied when it fills up.
+const REC_CACHE_MAX: usize = 16_384;
 
 impl OnnxOcrEngine {
     pub fn load(
@@ -46,6 +52,7 @@ impl OnnxOcrEngine {
             det_session,
             rec_session,
             charset,
+            rec_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
         })
     }
 
@@ -124,10 +131,13 @@ impl OnnxOcrEngine {
         // Long text lines whose proportional width at height 48 exceeds REC_MAX_WIDTH (1280) are split
         // into overlapping horizontal chunks and stitched back cleanly; +2 px horizontal padding avoids
         // clipping first/last letters.
-        type RecBucketItem = (usize, usize, BoundingBox, Vec<f32>);
+        type RecBucketItem = (usize, usize, BoundingBox, Vec<f32>, u64);
         let mut bucket_groups: std::collections::BTreeMap<usize, Vec<RecBucketItem>> =
             std::collections::BTreeMap::new();
         let mut orig_bounds: Vec<Option<BoundingBox>> = vec![None; boxes.len()];
+        let mut chunk_results: std::collections::BTreeMap<usize, Vec<(usize, TextSpan)>> =
+            std::collections::BTreeMap::new();
+        let mut fresh: Vec<(u64, Option<(String, f32)>)> = Vec::new();
 
         for (orig_idx, &b) in boxes.iter().enumerate() {
             let Some(clamped) = b.clamp_to_frame(frame.width, frame.height) else {
@@ -141,16 +151,37 @@ impl OnnxOcrEngine {
             let padded = pad_crop_horizontal(clamped, 2.0, frame.width, frame.height);
             let chunks = split_long_ocr_crop(padded, frame.width, frame.height);
             for (chunk_idx, chunk_box) in chunks.into_iter().enumerate() {
+                let key = rec_input_key(frame, chunk_box);
+                let cached = self
+                    .rec_cache
+                    .lock()
+                    .ok()
+                    .and_then(|c| c.get(&key).cloned());
+                if let Some(hit) = cached {
+                    crate::work::add_rec_cache_hit();
+                    if let Some((text, confidence)) = hit {
+                        chunk_results.entry(orig_idx).or_default().push((
+                            chunk_idx,
+                            TextSpan {
+                                bounds: chunk_box,
+                                text,
+                                confidence,
+                            },
+                        ));
+                    }
+                    continue;
+                }
                 let (buf, bucket_w) = preprocess_ocr_rec(frame, chunk_box);
+                let content_w = ((chunk_box.width * (REC_HEIGHT as f32) / chunk_box.height.max(1.0))
+                    .round() as usize)
+                    .clamp(16, REC_MAX_WIDTH);
+                crate::work::add_rec_item((REC_HEIGHT * content_w) as u64);
                 bucket_groups
                     .entry(bucket_w)
                     .or_default()
-                    .push((orig_idx, chunk_idx, chunk_box, buf));
+                    .push((orig_idx, chunk_idx, chunk_box, buf, key));
             }
         }
-
-        let mut chunk_results: std::collections::BTreeMap<usize, Vec<(usize, TextSpan)>> =
-            std::collections::BTreeMap::new();
 
         // DirectML runs each input shape fastest in a session of its own (see
         // `OrtSession`), and every extra session costs memory. So on DirectML only two batch
@@ -164,13 +195,13 @@ impl OnnxOcrEngine {
             for chunk in items.chunks(chunk_size) {
                 let batch_n = chunk.len();
                 if batch_n == 1 || (dml && batch_n <= REC_DML_SINGLES_MAX) {
-                    for &(orig_idx, chunk_idx, clamped, ref buf) in chunk {
+                    for &(orig_idx, chunk_idx, clamped, ref buf, key) in chunk {
                         if let Ok((shape, out)) =
                             self.rec_session.run_nchw([1, 3, REC_HEIGHT, bucket_w], buf)
                         {
-                            if let Some(span) =
-                                self.decode_single_rec_item(&shape, &out, 0, clamped)
-                            {
+                            let decoded = self.decode_single_rec_item(&shape, &out, 0, clamped);
+                            fresh.push((key, decoded.as_ref().map(|s| (s.text.clone(), s.confidence))));
+                            if let Some(span) = decoded {
                                 chunk_results
                                     .entry(orig_idx)
                                     .or_default()
@@ -183,7 +214,7 @@ impl OnnxOcrEngine {
 
                 let run_n = if dml { REC_DML_BATCH } else { batch_n };
                 let mut batch_buf = Vec::with_capacity(run_n * item_elems);
-                for (_, _, _, buf) in chunk {
+                for (_, _, _, buf, _) in chunk {
                     batch_buf.extend_from_slice(buf);
                 }
                 batch_buf.resize(run_n * item_elems, 0.0);
@@ -200,9 +231,10 @@ impl OnnxOcrEngine {
                 match batch_out
                 {
                     Ok((shape, out)) if shape.len() == 3 && shape[0] == run_n => {
-                        for (b_i, &(orig_idx, chunk_idx, clamped, _)) in chunk.iter().enumerate() {
-                            if let Some(span) =
-                                self.decode_single_rec_item(&shape, &out, b_i, clamped)
+                        for (b_i, &(orig_idx, chunk_idx, clamped, _, key)) in chunk.iter().enumerate() {
+                            let decoded = self.decode_single_rec_item(&shape, &out, b_i, clamped);
+                            fresh.push((key, decoded.as_ref().map(|s| (s.text.clone(), s.confidence))));
+                            if let Some(span) = decoded
                             {
                                 chunk_results
                                     .entry(orig_idx)
@@ -213,12 +245,13 @@ impl OnnxOcrEngine {
                     }
                     _ => {
                         // Fallback to batch-1 if model has static batch=1 dimension.
-                        for &(orig_idx, chunk_idx, clamped, ref buf) in chunk {
+                        for &(orig_idx, chunk_idx, clamped, ref buf, key) in chunk {
                             if let Ok((shape, out)) =
                                 self.rec_session.run_nchw([1, 3, REC_HEIGHT, bucket_w], buf)
                             {
-                                if let Some(span) =
-                                    self.decode_single_rec_item(&shape, &out, 0, clamped)
+                                let decoded = self.decode_single_rec_item(&shape, &out, 0, clamped);
+                                fresh.push((key, decoded.as_ref().map(|s| (s.text.clone(), s.confidence))));
+                                if let Some(span) = decoded
                                 {
                                     chunk_results
                                         .entry(orig_idx)
@@ -229,6 +262,15 @@ impl OnnxOcrEngine {
                         }
                     }
                 }
+            }
+        }
+
+        if !fresh.is_empty() {
+            if let Ok(mut cache) = self.rec_cache.lock() {
+                if cache.len() + fresh.len() > REC_CACHE_MAX {
+                    cache.clear();
+                }
+                cache.extend(fresh);
             }
         }
 
@@ -406,6 +448,37 @@ pub(crate) fn stitch_overlapping_ocr_chunks(chunks: &[&str]) -> String {
     out
 }
 
+/// Identifies the recognizer input `preprocess_ocr_rec` would build for `crop`: a hash of the
+/// pixels its bilinear samples read, the crop's size and its sub-pixel offset. Equal keys mean
+/// equal inputs (up to hash collisions), wherever the crop sits in the frame.
+pub(crate) fn rec_input_key(frame: RawFrameView<'_>, crop: BoundingBox) -> u64 {
+    const K: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mix = |h: u64, v: u64| (h.rotate_left(5) ^ v).wrapping_mul(K);
+    let x0 = (crop.x.max(0.0).floor() as u32).min(frame.width - 1);
+    let y0 = (crop.y.max(0.0).floor() as u32).min(frame.height - 1);
+    let x1 = ((crop.right().ceil() as u32) + 2).min(frame.width);
+    let y1 = ((crop.bottom().ceil() as u32) + 2).min(frame.height);
+    let mut h = mix(0, crop.width.to_bits() as u64);
+    h = mix(h, crop.height.to_bits() as u64);
+    h = mix(h, (crop.x - x0 as f32).to_bits() as u64);
+    h = mix(h, (crop.y - y0 as f32).to_bits() as u64);
+    // Sampling clamps at the frame's right and bottom edges, so where those are matters.
+    h = mix(h, (((frame.width - x0) as u64) << 32) | (frame.height - y0) as u64);
+    let row_bytes = frame.width as usize * 4;
+    for y in y0..y1 {
+        let start = y as usize * row_bytes + x0 as usize * 4;
+        let row = &frame.rgba[start..start + (x1 - x0) as usize * 4];
+        let mut chunks = row.chunks_exact(8);
+        for c in &mut chunks {
+            h = mix(h, u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]));
+        }
+        for &b in chunks.remainder() {
+            h = mix(h, b as u64);
+        }
+    }
+    h
+}
+
 /// Resizes `crop` proportionally to height `48` (preserving glyph aspect ratio without squishing!)
 /// and pads right into one of 5 fixed width buckets (`160`, `320`, `640`, `960`, `1280`) in PaddleOCR BGR order.
 fn preprocess_ocr_rec(frame: RawFrameView<'_>, crop: BoundingBox) -> (Vec<f32>, usize) {
@@ -572,6 +645,7 @@ fn detect_dbnet_single_tile(
     let content_h = ((roi.height * scale).round() as usize).clamp(8, DET_MAX_SIDE);
     let det_w = snap_det_bucket(content_w);
     let det_h = snap_det_bucket(content_h);
+    crate::work::add_text_detector_run((det_w * det_h) as u64, (content_w * content_h) as u64);
 
     let t_pre = std::time::Instant::now();
     // The 20 MB full-tile input is reused between tiles and frames (fresh zeroed allocations

@@ -1,10 +1,13 @@
 mod detector;
 mod fallback;
+mod incremental;
 mod ocr;
 mod ort_backend;
+mod work;
 
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sight_core::{BoundingBox, QueryRequest, RawFrame, UiElement};
@@ -14,6 +17,74 @@ use crate::fallback::analyze_structural_and_fuse;
 use crate::ocr::OnnxOcrEngine;
 
 pub use crate::ocr::{render_text_5x7, TextSpan};
+pub use crate::work::WorkCounters;
+
+/// Raw Tier 1 outputs (UI detections and recognized text lines) of one whole frame, kept so
+/// the next frame only re-reads what changed. Fusing them gives the frame's elements.
+#[derive(Clone)]
+pub struct Tier1Scene {
+    frame: Arc<RawFrame>,
+    detections: Vec<crate::detector::RawDetection>,
+    spans: Vec<TextSpan>,
+}
+
+impl Tier1Scene {
+    /// The frame these outputs describe.
+    pub fn frame(&self) -> &Arc<RawFrame> {
+        &self.frame
+    }
+}
+
+/// How [`Tier1Engine::analyze_scene`] produced a frame's elements.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SceneMode {
+    /// Every model ran on the whole frame.
+    Full,
+    /// The models ran only on the changed regions; the rest came from the previous scene.
+    Incremental,
+    /// No pixel changed: the previous scene's outputs were fused again.
+    Unchanged,
+}
+
+/// What [`Tier1Engine::analyze_scene`] did for one frame.
+#[derive(Debug, Clone)]
+pub struct SceneStats {
+    pub mode: SceneMode,
+    /// Share of the frame's 16x16 tiles that differ from the previous scene's frame (1.0
+    /// without a usable previous scene).
+    pub changed_fraction: f32,
+    /// Share of the frame the text detector re-read (1.0 for a full run).
+    pub processed_fraction: f32,
+    /// Changed boxes (tile-aligned).
+    pub dirty: Vec<BoundingBox>,
+    /// Re-read regions (the changed boxes grown over the text and controls they touch).
+    pub regions: Vec<BoundingBox>,
+    /// UI detector windows run (0 for a full run, which uses its own tiling).
+    pub detector_windows: usize,
+    /// Model work, as counted by [`WorkCounters`] around this call.
+    pub work: WorkCounters,
+}
+
+/// Above this share of changed tiles (or of re-read area) a frame is analyzed in full: the
+/// regions then cover most of the frame and cost about as much as a full run. Override with
+/// `SIGHT_INCREMENTAL_MAX` (0.0..=1.0); `SIGHT_INCREMENTAL=0` turns incremental analysis off.
+pub const DEFAULT_MAX_INCREMENTAL_FRACTION: f32 = 0.35;
+
+fn incremental_limit() -> Option<f32> {
+    static LIMIT: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        if std::env::var("SIGHT_INCREMENTAL").is_ok_and(|v| v == "0") {
+            return None;
+        }
+        Some(
+            std::env::var("SIGHT_INCREMENTAL_MAX")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+                .filter(|v| (0.0..=1.0).contains(v))
+                .unwrap_or(DEFAULT_MAX_INCREMENTAL_FRACTION),
+        )
+    })
+}
 
 #[derive(Debug)]
 pub enum Tier1Error {
@@ -184,24 +255,162 @@ impl Tier1Engine {
         query: Option<&QueryRequest>,
     ) -> Result<Vec<UiElement>, Tier1Error> {
         let view = frame.as_view();
-        if view.width == 0 || view.height == 0 {
-            return Err(Tier1Error::InvalidFrame(
-                "frame dimensions must be positive".to_string(),
-            ));
-        }
-        if let Some(q) = query {
-            q.validate()
-                .map_err(|e| Tier1Error::InvalidConfig(e.to_string()))?;
+        validate_input(frame, query)?;
+        let search_rois = crate::fallback::search_regions(view, rois);
+        let (onnx_detections, spans) = self.run_models(view, rois, &search_rois)?;
+        Ok(self.fuse(view, rois, onnx_detections, spans, query))
+    }
+
+    /// Analyzes a whole frame, re-reading only what changed since `prev` (see
+    /// [`Tier1Scene`]). Falls back to a full run when there is no previous scene of the same
+    /// size, or when the change covers more than [`DEFAULT_MAX_INCREMENTAL_FRACTION`] of the
+    /// frame. Returns the frame's elements, its scene for the next call, and what was done.
+    pub fn analyze_scene(
+        &self,
+        frame: &Arc<RawFrame>,
+        prev: Option<&Tier1Scene>,
+        query: Option<&QueryRequest>,
+    ) -> Result<(Vec<UiElement>, Tier1Scene, SceneStats), Tier1Error> {
+        validate_input(frame, query)?;
+        let before = WorkCounters::now();
+        let view = frame.as_view();
+        let (w, h) = (frame.width, frame.height);
+        let frame_area = w as f32 * h as f32;
+
+        let diff = prev.and_then(|p| {
+            crate::incremental::changed_regions(p.frame(), frame).map(|(d, f)| (p, d, f))
+        });
+        let limit = incremental_limit();
+
+        let full = |changed_fraction: f32| -> Result<_, Tier1Error> {
+            let search = crate::fallback::search_regions(view, &[]);
+            let (dets, spans) = self.run_models(view, &[], &search)?;
+            let scene = Tier1Scene {
+                frame: Arc::clone(frame),
+                detections: dets.clone(),
+                spans: spans.clone(),
+            };
+            let elements = self.fuse(view, &[], dets, spans, query);
+            let whole: Vec<BoundingBox> =
+                BoundingBox::new(0.0, 0.0, w as f32, h as f32).into_iter().collect();
+            let stats = SceneStats {
+                mode: SceneMode::Full,
+                changed_fraction,
+                processed_fraction: 1.0,
+                dirty: whole.clone(),
+                regions: whole,
+                detector_windows: 0,
+                work: WorkCounters::now().since(&before),
+            };
+            Ok((elements, scene, stats))
+        };
+
+        let (prev, dirty, changed_fraction, limit) = match (diff, limit) {
+            (Some((p, d, f)), Some(limit)) if f <= limit => (p, d, f, limit),
+            (Some((_, _, f)), _) => return full(f),
+            (None, _) => return full(1.0),
+        };
+        if dirty.is_empty() {
+            let scene = Tier1Scene {
+                frame: Arc::clone(frame),
+                detections: prev.detections.clone(),
+                spans: prev.spans.clone(),
+            };
+            let elements = self.fuse(view, &[], scene.detections.clone(), scene.spans.clone(), query);
+            let stats = SceneStats {
+                mode: SceneMode::Unchanged,
+                changed_fraction: 0.0,
+                processed_fraction: 0.0,
+                dirty,
+                regions: Vec::new(),
+                detector_windows: 0,
+                work: WorkCounters::now().since(&before),
+            };
+            return Ok((elements, scene, stats));
         }
 
-        // The UI detector and OCR don't depend on each other, and they usually run on different
-        // devices (detector on CPU, OCR on the GPU, or both queued on the GPU), so run them at
-        // the same time. The fusion step that needs both waits for them.
-        let search_rois = crate::fallback::search_regions(view, rois);
+        let cached_boxes: Vec<BoundingBox> = prev
+            .detections
+            .iter()
+            .map(|d| d.bounds)
+            .chain(prev.spans.iter().map(|s| s.bounds))
+            .collect();
+        let regions = crate::incremental::plan_regions(&dirty, &cached_boxes, w, h);
+        let processed_fraction = crate::incremental::total_area(&regions) / frame_area;
+        if processed_fraction > limit {
+            return full(changed_fraction);
+        }
+
+        let windows: Vec<BoundingBox> = if self.detector.is_some() {
+            let mut all: Vec<BoundingBox> = Vec::new();
+            for r in &regions {
+                for win in crate::incremental::detector_windows(r, w, h) {
+                    if !all.iter().any(|a| a.iou(&win) > 0.95) {
+                        all.push(win);
+                    }
+                }
+            }
+            all
+        } else {
+            Vec::new()
+        };
+        let t = std::time::Instant::now();
+        let (det_result, spans) = std::thread::scope(|scope| {
+            let ocr_job = scope.spawn(|| {
+                crate::fallback::collect_text_spans(view, &regions, self.ocr.as_ref())
+            });
+            let det = match &self.detector {
+                Some(d) => d.detect_windows(view, &windows),
+                None => Ok(Vec::new()),
+            };
+            (det, ocr_job.join().unwrap_or_default())
+        });
+        let fresh_dets = det_result?;
+        let detections =
+            crate::incremental::merge_detections(&prev.detections, fresh_dets, &dirty, &regions);
+        let spans = crate::incremental::merge_spans(&prev.spans, spans, &dirty, w, h);
+        let scene = Tier1Scene {
+            frame: Arc::clone(frame),
+            detections: detections.clone(),
+            spans: spans.clone(),
+        };
+        let elements = self.fuse(view, &[], detections, spans, query);
+        profile(
+            "incremental",
+            t,
+            format_args!(
+                "changed={:.1}% read={:.1}% regions={} windows={}",
+                changed_fraction * 100.0,
+                processed_fraction * 100.0,
+                regions.len(),
+                windows.len()
+            ),
+        );
+        let stats = SceneStats {
+            mode: SceneMode::Incremental,
+            changed_fraction,
+            processed_fraction,
+            dirty,
+            regions,
+            detector_windows: windows.len(),
+            work: WorkCounters::now().since(&before),
+        };
+        Ok((elements, scene, stats))
+    }
+
+    /// Runs the UI detector and the text reader. They don't depend on each other, and they
+    /// usually run on different devices (detector on CPU, OCR on the GPU, or both queued on
+    /// the GPU), so they run at the same time.
+    fn run_models(
+        &self,
+        view: sight_core::RawFrameView<'_>,
+        rois: &[BoundingBox],
+        search_rois: &[BoundingBox],
+    ) -> Result<(Vec<crate::detector::RawDetection>, Vec<TextSpan>), Tier1Error> {
         let (det_result, spans) = std::thread::scope(|scope| {
             let ocr_job = scope.spawn(|| {
                 let t = std::time::Instant::now();
-                let spans = crate::fallback::collect_text_spans(view, &search_rois, self.ocr.as_ref());
+                let spans = crate::fallback::collect_text_spans(view, search_rois, self.ocr.as_ref());
                 profile("ocr-total", t, format_args!("spans={}", spans.len()));
                 spans
             });
@@ -209,21 +418,28 @@ impl Tier1Engine {
             let spans = ocr_job.join().unwrap_or_default();
             (det, spans)
         });
-        let onnx_detections = det_result?;
-        let t_det = std::time::Instant::now();
+        Ok((det_result?, spans))
+    }
 
-        let _ = t_det;
+    fn fuse(
+        &self,
+        view: sight_core::RawFrameView<'_>,
+        rois: &[BoundingBox],
+        detections: Vec<crate::detector::RawDetection>,
+        spans: Vec<TextSpan>,
+        query: Option<&QueryRequest>,
+    ) -> Vec<UiElement> {
         let t_fuse = std::time::Instant::now();
         let out = analyze_structural_and_fuse(
             view,
             rois,
-            onnx_detections,
+            detections,
             self.ocr.as_ref(),
             query,
             Some(spans),
         );
         profile("fuse", t_fuse, format_args!("elements={}", out.len()));
-        Ok(out)
+        out
     }
 
     fn run_detector(
@@ -256,6 +472,19 @@ impl Tier1Engine {
         );
         Ok(onnx_detections)
     }
+}
+
+fn validate_input(frame: &RawFrame, query: Option<&QueryRequest>) -> Result<(), Tier1Error> {
+    if frame.width == 0 || frame.height == 0 {
+        return Err(Tier1Error::InvalidFrame(
+            "frame dimensions must be positive".to_string(),
+        ));
+    }
+    if let Some(q) = query {
+        q.validate()
+            .map_err(|e| Tier1Error::InvalidConfig(e.to_string()))?;
+    }
+    Ok(())
 }
 
 /// Set `SIGHT_PROFILE=1` to print per-stage Tier 1 timings to stderr.

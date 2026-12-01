@@ -1,0 +1,321 @@
+//! Incremental Tier 1: rerun the models only where the frame changed.
+//!
+//! A [`crate::Tier1Scene`] keeps the raw model outputs (UI detections and recognized text
+//! lines) of the frame they were computed on. For a new frame:
+//!
+//! 1. An exact pixel diff against the scene's frame finds the dirty 16x16 tiles, grouped
+//!    into dirty boxes `D`.
+//! 2. Each dirty box is padded and grown to cover every cached detection or text line it
+//!    touches (repeatedly, so a word or control is never cut in half), giving the regions
+//!    `R` that get re-read. Very large cached boxes (page panels) don't grow `R`.
+//! 3. The text detector runs on `R` at the same 1:1 scale as on a full frame; the UI
+//!    detector runs on windows around `R` at the same scale as the full-frame tiles.
+//! 4. Cached outputs that touch `D` are dropped (those that don't are kept); new outputs that
+//!    touch `D` are added. Everything is then fused again over the whole frame, so labels,
+//!    captions and roles of elements crossing the boundary are re-derived, and the caller
+//!    recomputes groups and regions when it publishes.
+
+use sight_core::{BoundingBox, RawFrame};
+
+use crate::detector::{RawDetection, SAHI_TILE_H, SAHI_TILE_W, SAHI_TRIGGER_DIM};
+use crate::ocr::TextSpan;
+
+/// Side of the tiles the exact diff works on.
+pub(crate) const DIFF_TILE: u32 = 16;
+/// A pixel changed when one of its channels moved by more than this.
+pub(crate) const DIFF_THRESHOLD: u8 = 8;
+/// Context added around each dirty box before growing it.
+const REGION_PAD: f32 = 16.0;
+/// Cached boxes larger than this share of the frame never grow a region.
+const MAX_GROW_BOX_FRACTION: f32 = 0.10;
+/// The text detector upscales crops whose longer side is under 96 px; keep regions above it.
+const MIN_REGION_SIDE: f32 = 128.0;
+
+/// Dirty boxes (tile-aligned, merged when they touch) between two frames of the same size,
+/// and the share of the frame's tiles that changed. `None` if the sizes differ.
+pub(crate) fn changed_regions(prev: &RawFrame, cur: &RawFrame) -> Option<(Vec<BoundingBox>, f32)> {
+    if prev.width != cur.width || prev.height != cur.height || prev.rgba.len() != cur.rgba.len() {
+        return None;
+    }
+    let (w, h) = (cur.width, cur.height);
+    let tiles_x = w.div_ceil(DIFF_TILE) as usize;
+    let tiles_y = h.div_ceil(DIFF_TILE) as usize;
+    let mut dirty = vec![false; tiles_x * tiles_y];
+    let row_bytes = w as usize * 4;
+    for ty in 0..tiles_y {
+        let y0 = ty as u32 * DIFF_TILE;
+        let y1 = (y0 + DIFF_TILE).min(h);
+        for y in y0..y1 {
+            let row = y as usize * row_bytes;
+            let a_row = &prev.rgba[row..row + row_bytes];
+            let b_row = &cur.rgba[row..row + row_bytes];
+            if a_row == b_row {
+                continue;
+            }
+            for tx in 0..tiles_x {
+                let idx = ty * tiles_x + tx;
+                if dirty[idx] {
+                    continue;
+                }
+                let x0 = tx * DIFF_TILE as usize * 4;
+                let x1 = ((tx + 1) * DIFF_TILE as usize * 4).min(row_bytes);
+                let (a, b) = (&a_row[x0..x1], &b_row[x0..x1]);
+                if a != b
+                    && a
+                        .iter()
+                        .zip(b)
+                        .any(|(&p, &q)| p.abs_diff(q) > DIFF_THRESHOLD)
+                {
+                    dirty[idx] = true;
+                }
+            }
+        }
+    }
+    let count = dirty.iter().filter(|&&d| d).count();
+    let fraction = count as f32 / dirty.len().max(1) as f32;
+
+    // 8-connected components of dirty tiles, as pixel boxes.
+    let mut seen = vec![false; dirty.len()];
+    let mut boxes = Vec::new();
+    let mut stack = Vec::new();
+    for start in 0..dirty.len() {
+        if !dirty[start] || seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        stack.push(start);
+        let (mut min_x, mut min_y, mut max_x, mut max_y) = (usize::MAX, usize::MAX, 0, 0);
+        while let Some(i) = stack.pop() {
+            let (cx, cy) = (i % tiles_x, i / tiles_x);
+            min_x = min_x.min(cx);
+            max_x = max_x.max(cx);
+            min_y = min_y.min(cy);
+            max_y = max_y.max(cy);
+            for ny in cy.saturating_sub(1)..=(cy + 1).min(tiles_y - 1) {
+                for nx in cx.saturating_sub(1)..=(cx + 1).min(tiles_x - 1) {
+                    let n = ny * tiles_x + nx;
+                    if dirty[n] && !seen[n] {
+                        seen[n] = true;
+                        stack.push(n);
+                    }
+                }
+            }
+        }
+        let x = (min_x as u32 * DIFF_TILE) as f32;
+        let y = (min_y as u32 * DIFF_TILE) as f32;
+        let r = (((max_x + 1) as u32) * DIFF_TILE).min(w) as f32;
+        let b = (((max_y + 1) as u32) * DIFF_TILE).min(h) as f32;
+        if let Ok(bb) = BoundingBox::new(x, y, r - x, b - y) {
+            boxes.push(bb);
+        }
+    }
+    Some((merge_touching(boxes, 0.0), fraction))
+}
+
+fn touches(a: &BoundingBox, b: &BoundingBox, gap: f32) -> bool {
+    a.x <= b.right() + gap && b.x <= a.right() + gap && a.y <= b.bottom() + gap && b.y <= a.bottom() + gap
+}
+
+/// Strictly overlapping (positive area).
+pub(crate) fn overlaps(a: &BoundingBox, b: &BoundingBox) -> bool {
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+}
+
+/// Unions boxes that overlap or are within `gap` px of each other, until none do.
+fn merge_touching(mut boxes: Vec<BoundingBox>, gap: f32) -> Vec<BoundingBox> {
+    loop {
+        let mut merged_any = false;
+        let mut out: Vec<BoundingBox> = Vec::with_capacity(boxes.len());
+        for b in boxes {
+            if let Some(existing) = out.iter_mut().find(|e| touches(e, &b, gap)) {
+                *existing = existing.union(&b);
+                merged_any = true;
+            } else {
+                out.push(b);
+            }
+        }
+        boxes = out;
+        if !merged_any {
+            return boxes;
+        }
+    }
+}
+
+fn pad_box(b: &BoundingBox, pad: f32, w: u32, h: u32) -> BoundingBox {
+    let x = (b.x - pad).max(0.0);
+    let y = (b.y - pad).max(0.0);
+    let r = (b.right() + pad).min(w as f32);
+    let bt = (b.bottom() + pad).min(h as f32);
+    BoundingBox::new(x, y, (r - x).max(1.0), (bt - y).max(1.0)).unwrap_or(*b)
+}
+
+/// Grows a box to at least `min_side` on each axis (centered, kept inside the frame).
+fn at_least(b: &BoundingBox, min_w: f32, min_h: f32, w: u32, h: u32) -> BoundingBox {
+    let (fw, fh) = (w as f32, h as f32);
+    let nw = b.width.max(min_w).min(fw);
+    let nh = b.height.max(min_h).min(fh);
+    let (cx, cy) = b.center();
+    let x = (cx - nw / 2.0).clamp(0.0, fw - nw);
+    let y = (cy - nh / 2.0).clamp(0.0, fh - nh);
+    BoundingBox::new(x, y, nw, nh).unwrap_or(*b)
+}
+
+/// The regions to re-read: dirty boxes padded and grown over every cached box they touch.
+pub(crate) fn plan_regions(
+    dirty: &[BoundingBox],
+    cached: &[BoundingBox],
+    frame_w: u32,
+    frame_h: u32,
+) -> Vec<BoundingBox> {
+    let cap = frame_w as f32 * frame_h as f32 * MAX_GROW_BOX_FRACTION;
+    let growable: Vec<&BoundingBox> = cached.iter().filter(|b| b.area() <= cap).collect();
+    let mut regions: Vec<BoundingBox> = dirty
+        .iter()
+        .map(|d| pad_box(d, REGION_PAD, frame_w, frame_h))
+        .collect();
+    loop {
+        let mut grew = false;
+        for r in &mut regions {
+            for b in &growable {
+                if overlaps(r, b) && (b.x < r.x || b.y < r.y || b.right() > r.right() || b.bottom() > r.bottom()) {
+                    *r = r.union(b);
+                    grew = true;
+                }
+            }
+        }
+        let before = regions.len();
+        regions = merge_touching(regions, 0.0);
+        if !grew && regions.len() == before {
+            break;
+        }
+    }
+    let regions: Vec<BoundingBox> = regions
+        .iter()
+        .map(|r| pad_box(r, 4.0, frame_w, frame_h))
+        .map(|r| at_least(&r, MIN_REGION_SIDE, 0.0, frame_w, frame_h))
+        .collect();
+    merge_touching(regions, 0.0)
+}
+
+/// UI detector windows covering `region` at the scale the full frame is detected at: the
+/// whole frame for frames the detector reads in one pass, else SAHI-sized windows.
+pub(crate) fn detector_windows(region: &BoundingBox, frame_w: u32, frame_h: u32) -> Vec<BoundingBox> {
+    let (fw, fh) = (frame_w as f32, frame_h as f32);
+    if fw <= SAHI_TRIGGER_DIM && fh <= SAHI_TRIGGER_DIM {
+        return BoundingBox::new(0.0, 0.0, fw, fh).into_iter().collect();
+    }
+    let (ww, wh) = (SAHI_TILE_W.min(fw), SAHI_TILE_H.min(fh));
+    if region.width <= ww && region.height <= wh {
+        return vec![at_least(region, ww, wh, frame_w, frame_h)];
+    }
+    let grown = at_least(region, ww, wh, frame_w, frame_h);
+    crate::detector::generate_sahi_tiles(grown, ww, wh, crate::detector::SAHI_OVERLAP)
+}
+
+/// Total area of boxes that don't overlap each other.
+pub(crate) fn total_area(boxes: &[BoundingBox]) -> f32 {
+    boxes.iter().map(BoundingBox::area).sum()
+}
+
+/// Cached detections outside the change plus new detections inside it.
+pub(crate) fn merge_detections(
+    cached: &[RawDetection],
+    fresh: Vec<RawDetection>,
+    dirty: &[BoundingBox],
+    regions: &[BoundingBox],
+) -> Vec<RawDetection> {
+    let touches_dirty = |b: &BoundingBox| dirty.iter().any(|d| overlaps(d, b));
+    let inside_region = |b: &BoundingBox| {
+        regions
+            .iter()
+            .any(|r| b.intersection(r).is_some_and(|i| i.area() >= 0.9 * b.area()))
+    };
+    let mut out: Vec<RawDetection> = cached
+        .iter()
+        .filter(|c| !(touches_dirty(&c.bounds) && inside_region(&c.bounds)))
+        .cloned()
+        .collect();
+    let kept = out.len();
+    for det in fresh {
+        if !touches_dirty(&det.bounds) {
+            continue;
+        }
+        // A large cached box kept above (one that didn't fit a region) is not detected twice.
+        if out[..kept].iter().any(|c| c.bounds.iou(&det.bounds) > 0.45) {
+            continue;
+        }
+        out.push(det);
+    }
+    out
+}
+
+/// Cached text lines outside the change plus newly read lines inside it.
+pub(crate) fn merge_spans(
+    cached: &[TextSpan],
+    fresh: Vec<TextSpan>,
+    dirty: &[BoundingBox],
+    frame_w: u32,
+    frame_h: u32,
+) -> Vec<TextSpan> {
+    let touches_dirty = |b: &BoundingBox| dirty.iter().any(|d| overlaps(d, b));
+    let mut out: Vec<TextSpan> = cached
+        .iter()
+        .filter(|s| !touches_dirty(&s.bounds))
+        .cloned()
+        .collect();
+    out.extend(fresh.into_iter().filter(|s| touches_dirty(&s.bounds)));
+    crate::ocr::deduplicate_text_spans(out, frame_w, frame_h)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bb(x: f32, y: f32, w: f32, h: f32) -> BoundingBox {
+        BoundingBox::new(x, y, w, h).unwrap()
+    }
+
+    #[test]
+    fn exact_diff_finds_a_small_change_and_nothing_else() {
+        let a = RawFrame::solid(320, 200, [240, 240, 240, 255], 0);
+        let mut b = a.clone();
+        assert_eq!(changed_regions(&a, &b).unwrap().0.len(), 0);
+        // One changed pixel at (100, 50): too small for a sampled diff, found here.
+        let idx = (50 * 320 + 100) * 4;
+        b.rgba[idx] = 20;
+        let (boxes, frac) = changed_regions(&a, &b).unwrap();
+        assert_eq!(boxes, vec![bb(96.0, 48.0, 16.0, 16.0)]);
+        assert!(frac > 0.0 && frac < 0.01);
+        // Sub-threshold noise is ignored.
+        let mut c = a.clone();
+        c.rgba[idx] = 236;
+        assert!(changed_regions(&a, &c).unwrap().0.is_empty());
+        assert!(changed_regions(&a, &RawFrame::solid(10, 10, [0; 4], 0)).is_none());
+    }
+
+    #[test]
+    fn regions_grow_over_touched_text_lines_but_not_page_panels() {
+        let dirty = vec![bb(96.0, 48.0, 16.0, 16.0)];
+        let line = bb(20.0, 50.0, 400.0, 20.0);
+        let panel = bb(0.0, 0.0, 1000.0, 700.0);
+        let far = bb(600.0, 500.0, 50.0, 20.0);
+        let regions = plan_regions(&dirty, &[line, panel, far], 1440, 900);
+        assert_eq!(regions.len(), 1);
+        let r = regions[0];
+        assert!(r.x <= line.x && r.right() >= line.right(), "{r:?}");
+        assert!(r.area() < 1440.0 * 900.0 * 0.1, "{r:?}");
+        assert!(!overlaps(&r, &far));
+    }
+
+    #[test]
+    fn detector_windows_match_full_frame_scale() {
+        let small = detector_windows(&bb(10.0, 10.0, 50.0, 50.0), 900, 600);
+        assert_eq!(small, vec![bb(0.0, 0.0, 900.0, 600.0)]);
+        let one = detector_windows(&bb(700.0, 400.0, 100.0, 60.0), 1440, 900);
+        assert_eq!(one.len(), 1);
+        assert_eq!((one[0].width, one[0].height), (800.0, 640.0));
+        assert!(one[0].contains(750.0, 430.0));
+        let many = detector_windows(&bb(0.0, 0.0, 1200.0, 300.0), 1440, 900);
+        assert!(many.len() >= 2);
+    }
+}
