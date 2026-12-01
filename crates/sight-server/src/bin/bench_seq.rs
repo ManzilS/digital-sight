@@ -138,6 +138,10 @@ struct FrameTiming {
     total_ms: f64,
     /// Changed tile share reported by the Tier 0 tile diff on the first query (percent).
     changed_tiles_pct: Option<f64>,
+    /// Model work of the whole frame (push, observe, queries), GFLOPs (`sight_tier1::cost`).
+    gflops: f64,
+    /// How Tier 1 analyzed the frame, from the first `T1:scene` route-trace entry.
+    t1_scene: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -234,6 +238,9 @@ struct PassSummary {
     first_query_first: LatencyStats,
     first_query_later: LatencyStats,
     per_query_later: LatencyStats,
+    /// Model work per frame (the `_ms` fields hold GFLOPs here).
+    gflops_first: LatencyStats,
+    gflops_later: LatencyStats,
 }
 
 #[derive(Debug, Serialize)]
@@ -417,6 +424,7 @@ async fn run_frame(
     args: &Args,
 ) -> Result<(FrameTiming, Vec<Result<Outcome, String>>), String> {
     let mut timing = FrameTiming::default();
+    let work_before = sight_tier1::cost::snapshot();
     let started = Instant::now();
     let pushed = engine
         .push_frame_bytes(session_id, bytes)
@@ -444,10 +452,17 @@ async fn run_frame(
                 timing.first_query_ms = Some(o.wall_ms);
                 timing.changed_tiles_pct = changed_tiles_pct(&o.route_trace);
             }
+            if timing.t1_scene.is_none() {
+                timing.t1_scene = o
+                    .route_trace
+                    .iter()
+                    .find_map(|t| t.strip_prefix("T1:scene ").map(String::from));
+            }
         }
         outcomes.push(o);
     }
     timing.total_ms = started.elapsed().as_secs_f64() * 1000.0;
+    timing.gflops = sight_tier1::cost::snapshot().since(&work_before).total_flops as f64 / 1e9;
     Ok((timing, outcomes))
 }
 
@@ -487,12 +502,35 @@ fn summarize(results: &[SequenceResult], reference: bool) -> PassSummary {
             }
         }
     }
+    let mut g_first: Vec<f64> = Vec::new();
+    let mut g_later: Vec<f64> = Vec::new();
+    for seq in results {
+        for f in &seq.frames {
+            let t = if reference { f.reference.as_ref() } else { Some(&f.incremental) };
+            if let Some(t) = t {
+                if f.index == 0 { g_first.push(t.gflops) } else { g_later.push(t.gflops) }
+            }
+        }
+    }
+    s.gflops_first = stats(&g_first);
+    s.gflops_later = stats(&g_later);
     s.frame_total_first = stats(&tot_first);
     s.frame_total_later = stats(&tot_later);
     s.first_query_first = stats(&fq_first);
     s.first_query_later = stats(&fq_later);
     s.per_query_later = stats(&per_q);
     s
+}
+
+fn gflops_row(name: &str, s: &LatencyStats) -> String {
+    format!(
+        "{name:<26} n={:<4} mean={:>8.2} p50={:>8.2} p95={:>8.2} GFLOPs  (ESP32-S3 mean {:.1} s)",
+        s.n,
+        s.mean_ms,
+        s.p50_ms,
+        s.p95_ms,
+        s.mean_ms * 1e9 / sight_tier1::cost::ESP32_S3_FLOPS
+    )
 }
 
 fn print_pass(name: &str, s: &PassSummary) {
@@ -503,6 +541,8 @@ fn print_pass(name: &str, s: &PassSummary) {
     for (seq, sc) in &s.by_sequence {
         println!("{}", sc.row(&format!("  {seq}")));
     }
+    println!("{}", gflops_row("GFLOPs/frame, first", &s.gflops_first));
+    println!("{}", gflops_row("GFLOPs/frame, later", &s.gflops_later));
     println!("{}", stats_row("frame total, first", &s.frame_total_first));
     println!("{}", stats_row("frame total, later", &s.frame_total_later));
     println!("{}", stats_row("1st query, first frame", &s.first_query_first));
@@ -656,8 +696,12 @@ async fn main() {
                 .map(|c| c.target.as_str())
                 .collect();
             println!(
-                "  {index:3} {:<44} tiles={:>5}  frame={:>7.1}ms 1st_q={:>7.1}ms{}  ok={}/{} wrong={}{}{}",
+                "  {index:3} {:<44} gflops={:>6.1}{} tiles={:>5}  frame={:>7.1}ms 1st_q={:>7.1}ms{}  ok={}/{} wrong={}{}{}",
                 truncate(&frame.step, 44),
+                fr.incremental.gflops,
+                fr.reference
+                    .as_ref()
+                    .map_or_else(String::new, |r| format!(" (ref {:.1})", r.gflops)),
                 fr.incremental
                     .changed_tiles_pct
                     .map_or_else(|| String::from("-"), |p| format!("{p:.1}%")),
