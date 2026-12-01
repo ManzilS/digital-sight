@@ -1,6 +1,6 @@
 """Box-level agreement of a student ONNX with the teacher's labels on the held-out val split.
 
-The student runs exactly like the engine with SIGHT_YOLO_SAHI=0 (one letterboxed pass per
+The student runs exactly like the engine with SIGHT_YOLO_TILES=off (one letterboxed pass per
 frame at --imgsz, conf 0.22, NMS 0.45, boxes < 10 px dropped). Labels are the teacher's
 full tiled pipeline output (pseudo_label.py). Reports precision / recall at IoU >= 0.5.
 

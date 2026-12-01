@@ -23,8 +23,8 @@ python.org, github, mdn, duckduckgo, weather.gov, archive.org, youtube) and
 ## Running a student in the engine
 
 ```
-SIGHT_YOLO_INPUT_SIZE=576   # student input side (detector.rs, default 640)
-SIGHT_YOLO_SAHI=0           # one pass per ROI instead of global + SAHI tiles
+SIGHT_YOLO_SIZE=576         # student input side (detector.rs, default 640)
+SIGHT_YOLO_TILES=off        # one pass per ROI instead of global + SAHI tiles
 SIGHT_MODELS_DIR=<dir with the student saved as ui_yolov8n.onnx + the OCR models>
 ```
 
