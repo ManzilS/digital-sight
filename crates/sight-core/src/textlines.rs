@@ -6,23 +6,34 @@
 //! microcontroller as the frame streams in:
 //!
 //! 1. **Edge mask.** Luma (`(77 r + 150 g + 29 b) >> 8`); a pixel is "ink edge" when it
-//!    differs from a horizontal or vertical neighbour by more than `edge_threshold`. The
-//!    test is symmetric, so light-on-dark and dark-on-light text look the same, and smooth
-//!    gradients (small per-pixel steps) never fire.
-//! 2. **Runs.** Each mask row becomes runs of edge pixels. Runs longer than
-//!    `max_run` (rules, underlines, box borders) are dropped so they cannot glue the glyphs
-//!    of a line, or a line and its frame, into one blob.
+//!    differs from a horizontal or vertical neighbour by more than `edge_threshold`, or
+//!    its two neighbours differ by more than `wide_threshold` (soft, low-contrast text).
+//!    The test is symmetric, so light-on-dark and dark-on-light text look the same, and
+//!    smooth gradients (small per-pixel steps) never fire.
+//! 2. **Runs.** Each mask row becomes runs of edge pixels. Runs longer than `max_run`
+//!    (rules, underlines, box borders) are dropped so they cannot glue the glyphs of a line,
+//!    or a line and its frame, into one blob. Tall hairlines (box sides) are dropped too.
 //! 3. **Glyph blobs.** Runs are joined with their 8-connected neighbours in the previous
 //!    row (union-find over runs; no label image), giving one bounding box and pixel count
-//!    per glyph-ish blob.
+//!    per glyph-ish blob. Bold glyphs give an outer blob plus one per counter (the hole of
+//!    "o"); both land in the same line.
 //! 4. **Lines.** Blobs, sorted left to right, join the open line whose vertical band they
 //!    overlap when their heights are compatible and the horizontal gap is at most
-//!    `gap_num / 16` of the line height. A larger gap starts a new line, which is what keeps
-//!    menu items such as "File  Edit  View" apart.
-//! 5. **Filtering.** Lines whose height is out of range, whose edge density looks like a
-//!    photo or a hollow frame, or that are a single blob shaped like an icon are dropped.
+//!    `max_gap(h)` (3/4 of the line height, capped for large text). A larger gap starts a
+//!    new line, which keeps menu items such as "File  Edit  View" and rows of desktop icons
+//!    apart. Small blobs (dots, punctuation, counters) and fragments are folded in by a
+//!    second pass, so an avatar or a pill outline cannot swallow the label next to it.
+//! 5. **Clean-up.** Each line is rebuilt from its blobs, dropping a squarish icon set off
+//!    at either end. Lines that enclose a line of text (button, input and chip outlines)
+//!    and lines inside other lines are removed, then lines whose height or edge density is
+//!    out of range, or that are a single narrow blob, are dropped.
 //! 6. **Box fit.** Box heights are mapped onto DBNet's (fitted on the test set) so the
 //!    recognizer gets the same crops it was tuned on.
+//!
+//! Cost: about 16 integer operations per pixel plus a little per run and blob (the
+//! `TextLineStats::ops_estimate`), i.e. ~33 M operations for a 1920x1080 frame, versus
+//! tens of GFLOPs for DBNet. Memory: three luma rows, one mask row, two run rows, and one
+//! record per connected component.
 
 use alloc::vec::Vec;
 
@@ -33,6 +44,8 @@ use crate::contracts::{BoundingBox, RawFrameView};
 pub struct TextLineConfig {
     /// Minimum luma step between neighbours that counts as an edge.
     pub edge_threshold: u8,
+    /// Minimum luma step across two pixels (0 = off).
+    pub wide_threshold: u8,
     /// Horizontal edge runs longer than this (px) are treated as rules/borders and dropped.
     pub max_run: u16,
     /// Blob height limits (px, edge-mask units).
@@ -65,6 +78,7 @@ impl Default for TextLineConfig {
     fn default() -> Self {
         Self {
             edge_threshold: 28,
+            wide_threshold: 28,
             max_run: 96,
             min_blob_h: 3,
             max_blob_h: 160,
@@ -281,6 +295,7 @@ fn extract_blobs(
 ) -> Vec<Blob> {
     let fw = frame.width as usize;
     let t = cfg.edge_threshold as i16;
+    let tw = cfg.wide_threshold as i16;
     let load_row = |y: usize, dst: &mut [u8]| {
         let base = ((ry0 + y) * fw + rx0) * 4;
         for (x, d) in dst.iter_mut().enumerate() {
@@ -317,6 +332,16 @@ fn extract_blobs(
             }
             if y + 1 < rh && (c - next[x] as i16).abs() > t {
                 mask[x] = true;
+            }
+            // Two-pixel steps catch soft, low-contrast (anti-aliased, disabled) text whose
+            // one-pixel steps all stay under the threshold.
+            if tw > 0 {
+                if x >= 1 && x + 1 < rw && (cur[x + 1] as i16 - cur[x - 1] as i16).abs() > tw {
+                    mask[x] = true;
+                }
+                if y > 0 && y + 1 < rh && (next[x] as i16 - prev[x] as i16).abs() > tw {
+                    mask[x] = true;
+                }
             }
         }
 
@@ -388,8 +413,7 @@ fn extract_blobs(
     }
 
     let mut blobs = Vec::new();
-    for i in 0..comps.len() {
-        let c = comps[i];
+    for (i, &c) in comps.iter().enumerate() {
         if c.parent != i as u32 {
             continue;
         }
@@ -638,6 +662,7 @@ fn merge_lines(lines: &mut Vec<Line>, parent: &mut [u32], cfg: &TextLineConfig) 
                 // A fragment (dot, accent) inside the band of a much taller line, touching it.
                 let frag = if a.h() < b.h() { a } else { b };
                 let contained = frag.members <= 1
+                    && frag.w() <= 2 * frag.h()
                     && overlap * 2 >= mn
                     && mn * 5 < mx * 2
                     && gap * 16 <= lh * 4;
@@ -852,5 +877,57 @@ mod tests {
         let boxes = find_text_lines(f.as_view(), roi);
         assert_eq!(boxes.len(), 1);
         assert!(boxes[0].x >= 120.0 && boxes[0].x < 150.0);
+    }
+
+    #[test]
+    fn icon_before_a_label_is_trimmed_from_the_line() {
+        // A 14x14 icon, 8 px gap, then a 5-letter word 12 px tall.
+        let mut rects = vec![(10, 10, 14, 14, [200, 40, 40])];
+        for i in 0..5 {
+            rects.extend(word(36 + i * 11, 11, 1, 12, [0, 0, 0]));
+        }
+        let f = canvas(160, 40, [255, 255, 255], &rects);
+        let boxes = find_text_lines(f.as_view(), full(&f));
+        assert_eq!(boxes.len(), 1, "{boxes:?}");
+        assert!(boxes[0].x >= 26.0, "{boxes:?}");
+    }
+
+    #[test]
+    fn avatar_and_pill_do_not_swallow_their_labels() {
+        // A 60 px "avatar" disc-like block, then a label, then a pill outline with a label.
+        let mut rects = vec![(4, 4, 60, 60, [90, 60, 30])];
+        rects.extend(word(80, 26, 6, 16, [0, 0, 0]));
+        rects.extend([
+            (170, 6, 1, 56, [0, 0, 0]),
+            (270, 6, 1, 56, [0, 0, 0]),
+            (170, 6, 101, 1, [0, 0, 0]),
+            (170, 62, 101, 1, [0, 0, 0]),
+        ]);
+        rects.extend(word(190, 26, 5, 16, [0, 0, 0]));
+        let f = canvas(300, 70, [255, 255, 255], &rects);
+        let mut boxes = find_text_lines(f.as_view(), full(&f));
+        boxes.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap());
+        assert_eq!(boxes.len(), 2, "{boxes:?}");
+        assert!(boxes[0].x >= 70.0 && boxes[0].height < 30.0, "{boxes:?}");
+        assert!(boxes[1].x >= 180.0 && boxes[1].right() < 268.0, "{boxes:?}");
+    }
+
+    #[test]
+    fn bold_glyphs_with_counters_form_one_line() {
+        // Thick ring glyphs ("o" with a counter) and stems, 30 px tall.
+        let mut rects = Vec::new();
+        for i in 0..4u32 {
+            let x = 10 + i * 30;
+            rects.extend([
+                (x, 10, 24, 6, [0, 0, 0]),
+                (x, 34, 24, 6, [0, 0, 0]),
+                (x, 10, 6, 30, [0, 0, 0]),
+                (x + 18, 10, 6, 30, [0, 0, 0]),
+            ]);
+        }
+        let f = canvas(150, 50, [255, 255, 255], &rects);
+        let boxes = find_text_lines(f.as_view(), full(&f));
+        assert_eq!(boxes.len(), 1, "{boxes:?}");
+        assert!(boxes[0].x <= 10.0 && boxes[0].right() >= 122.0, "{boxes:?}");
     }
 }

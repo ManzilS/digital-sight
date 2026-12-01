@@ -52,6 +52,9 @@ fn env_cfg() -> TextLineConfig {
     if let Some(v) = get("EDGE_THRESHOLD") {
         c.edge_threshold = v as u8;
     }
+    if let Some(v) = get("WIDE_THRESHOLD") {
+        c.wide_threshold = v as u8;
+    }
     macro_rules! f {
         ($($n:ident),*) => {$(
             if let Some(v) = get(&stringify!($n).to_ascii_uppercase()) { c.$n = v; }
