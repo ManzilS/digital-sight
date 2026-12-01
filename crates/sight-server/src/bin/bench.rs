@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use sight_capture::CaptureConfig;
 use sight_core::{ElementRole, QueryRequest, QueryStatus, TierLevel, UiElement};
 use sight_server::{resolve_models_dir, SightEngine};
+use sight_tier1::cost::{self as work, CostCounters};
 use sight_tier1::Tier1Config;
 use sight_tier2::Tier2Config;
 
@@ -106,6 +107,10 @@ struct CaseResult {
     gt_box: [f32; 4],
     cold: Option<RunOutcome>,
     warm: Option<RunOutcome>,
+    /// Model work for the cold frame (frame push + first query), from `sight_tier1::cost`.
+    cost: Option<CostCounters>,
+    /// Model work for the warm repeat query (normally zero: served from memory).
+    warm_cost: Option<CostCounters>,
     error: Option<String>,
 }
 
@@ -511,6 +516,8 @@ async fn run_case(
         gt_box: case.gt_box(),
         cold: None,
         warm: None,
+        cost: None,
+        warm_cost: None,
         error: None,
     };
 
@@ -523,6 +530,8 @@ async fn run_case(
     };
 
     let outcome = async {
+        work::reset_peaks();
+        let before = work::snapshot();
         let frame = engine
             .push_frame_bytes(&session.id, bytes)
             .await
@@ -535,20 +544,78 @@ async fn run_case(
             sy: frame.height as f32 / dh,
         };
         let cold = run_query(engine, &session.id, case, scale, args).await?;
+        let after_cold = work::snapshot();
+        work::reset_peaks();
         let warm = run_query(engine, &session.id, case, scale, args).await?;
-        Ok::<_, String>((cold, warm))
+        let after_warm = work::snapshot();
+        Ok::<_, String>((cold, warm, after_cold.since(&before), after_warm.since(&after_cold)))
     }
     .await;
 
     match outcome {
-        Ok((cold, warm)) => {
+        Ok((cold, warm, cold_cost, warm_cost)) => {
             result.cold = Some(cold);
             result.warm = Some(warm);
+            result.cost = Some(cold_cost);
+            result.warm_cost = Some(warm_cost);
         }
         Err(e) => result.error = Some(e),
     }
     let _ = engine.delete_session(&session.id).await;
     result
+}
+
+fn mean_median(mut v: Vec<f64>) -> (f64, f64) {
+    if v.is_empty() {
+        return (0.0, 0.0);
+    }
+    v.sort_by(|a, b| a.total_cmp(b));
+    let mean = v.iter().sum::<f64>() / v.len() as f64;
+    let mid = v.len() / 2;
+    let median = if v.len().is_multiple_of(2) { (v[mid - 1] + v[mid]) / 2.0 } else { v[mid] };
+    (mean, median)
+}
+
+/// Model work per cold frame and what it would take on an ESP32 (throughputs and their
+/// sources are documented on the constants in `sight_tier1::cost`).
+fn print_cost_summary(results: &[CaseResult]) {
+    let costs: Vec<&CostCounters> = results.iter().filter_map(|r| r.cost.as_ref()).collect();
+    if costs.is_empty() {
+        return;
+    }
+    let g = |f: fn(&CostCounters) -> u64| mean_median(costs.iter().map(|c| f(c) as f64 / 1e9).collect());
+    let (total_mean, total_median) = g(|c| c.total_flops);
+    let (det, _) = g(|c| c.det_flops);
+    let (ocr_det, _) = g(|c| c.ocr_det_flops);
+    let (ocr_rec, _) = g(|c| c.ocr_rec_flops);
+    let n = costs.len() as f64;
+    let avg = |f: fn(&CostCounters) -> u64| costs.iter().map(|c| f(c) as f64).sum::<f64>() / n;
+    let peak_act = costs.iter().map(|c| c.peak_act_int8_bytes).max().unwrap_or(0);
+    let warm_total: u64 = results.iter().filter_map(|r| r.warm_cost.map(|c| c.total_flops)).sum();
+    println!();
+    println!(
+        "== Work per cold frame (n={}) == GFLOPs mean={total_mean:.1} median={total_median:.1} | det={det:.1} ocr_det={ocr_det:.1} ocr_rec={ocr_rec:.1} (means) | runs/frame det={:.2} ocr_det={:.2} rec_batches={:.1} rec_lines={:.1} | peak int8 activations {:.1} MB | warm queries total {:.1} GFLOPs",
+        costs.len(),
+        avg(|c| c.det_runs),
+        avg(|c| c.ocr_det_runs),
+        avg(|c| c.ocr_rec_runs),
+        avg(|c| c.rec_lines),
+        peak_act as f64 / 1e6,
+        warm_total as f64 / 1e9,
+    );
+    println!(
+        "   implied s/frame (mean / median): ESP32-S3 {:.1} / {:.1} s, ESP32-P4 {:.1} / {:.1} s (ESP-DL int8 at {:.2} / {:.2} GFLOP/s; S3 at the older {:.2} GFLOP/s: {:.0} s). 1 fps needs <= {:.2} GFLOPs/frame on S3, <= {:.2} on P4.",
+        total_mean * 1e9 / work::ESP32_S3_FLOPS,
+        total_median * 1e9 / work::ESP32_S3_FLOPS,
+        total_mean * 1e9 / work::ESP32_P4_FLOPS,
+        total_median * 1e9 / work::ESP32_P4_FLOPS,
+        work::ESP32_S3_FLOPS / 1e9,
+        work::ESP32_P4_FLOPS / 1e9,
+        work::ESP32_S3_FLOPS_OLD / 1e9,
+        total_mean * 1e9 / work::ESP32_S3_FLOPS_OLD,
+        work::ESP32_S3_FLOPS / 1e9,
+        work::ESP32_P4_FLOPS / 1e9,
+    );
 }
 
 fn mark(o: &RunOutcome) -> &'static str {
@@ -635,6 +702,8 @@ async fn main() {
                         gt_box: case.gt_box(),
                         cold: None,
                         warm: None,
+                        cost: None,
+                        warm_cost: None,
                         error: Some(format!("cannot read image: {e}")),
                     });
                     continue;
@@ -688,6 +757,7 @@ async fn main() {
     if overall_cold.errors > 0 {
         println!("errors: {}", overall_cold.errors);
     }
+    print_cost_summary(&results);
 
     let report = Report {
         max_tier: args.max_tier,

@@ -1,3 +1,4 @@
+pub mod cost;
 mod detector;
 mod fallback;
 mod ocr;
