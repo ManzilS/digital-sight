@@ -562,11 +562,11 @@ pub(crate) fn rec_input_key(frame: RawFrameView<'_>, crop: BoundingBox) -> u64 {
     for y in y0..y1 {
         let start = y as usize * row_bytes + x0 as usize * 4;
         let row = &frame.rgba[start..start + (x1 - x0) as usize * 4];
-        let mut chunks = row.chunks_exact(8);
-        for c in &mut chunks {
-            h = mix(h, u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]));
+        let (words, rest) = row.as_chunks::<8>();
+        for c in words {
+            h = mix(h, u64::from_le_bytes(*c));
         }
-        for &b in chunks.remainder() {
+        for &b in rest {
             h = mix(h, b as u64);
         }
     }

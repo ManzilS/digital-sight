@@ -238,16 +238,18 @@ pub(crate) fn detect_scroll(prev: &RawFrame, cur: &RawFrame, dirty: &[BoundingBo
     let hash_row = |f: &RawFrame, y: usize| -> Option<u64> {
         let seg = &f.rgba[y * row + x0 * 4..y * row + x1 * 4];
         // Rows of one color match any offset: they carry no vote.
-        if seg.chunks_exact(4).all(|p| p == &seg[..4]) {
+        let (px, _) = seg.as_chunks::<4>();
+        if px.iter().all(|p| p == &px[0]) {
             return None;
         }
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for c in seg.chunks_exact(8) {
-            h = (h ^ u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
+        let (words, rest) = seg.as_chunks::<8>();
+        for c in words {
+            h = (h ^ u64::from_le_bytes(*c))
                 .wrapping_mul(0x100_0000_01b3)
                 .rotate_left(7);
         }
-        for &b in seg.chunks_exact(8).remainder() {
+        for &b in rest {
             h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
         }
         Some(h)
@@ -390,7 +392,9 @@ pub(crate) fn plan_mosaics(
     }
     crops.sort_by(|a, b| b.height.total_cmp(&a.height));
     // Shelf packing: each canvas is a list of shelves (y, height, used width).
-    let mut layouts: Vec<(Vec<(u32, u32, u32)>, Vec<(BoundingBox, (u32, u32))>)> = Vec::new();
+    type Shelf = (u32, u32, u32);
+    type Placed = (BoundingBox, (u32, u32));
+    let mut layouts: Vec<(Vec<Shelf>, Vec<Placed>)> = Vec::new();
     for c in crops {
         let (w, h) = (c.width as u32, c.height as u32);
         let mut done = false;
