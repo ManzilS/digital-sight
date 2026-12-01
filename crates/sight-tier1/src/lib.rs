@@ -164,6 +164,19 @@ impl Tier1Engine {
         }
     }
 
+    /// Text-line boxes from the DBNet detector alone, or `None` when it is not loaded.
+    /// Used to evaluate the classical detector (`sight_core::find_text_lines`) against it.
+    pub fn dbnet_text_boxes(
+        &self,
+        frame: &RawFrame,
+        roi: BoundingBox,
+    ) -> Result<Option<Vec<BoundingBox>>, Tier1Error> {
+        match &self.ocr {
+            Some(ocr) => ocr.detect_boxes_dbnet(frame.as_view(), roi),
+            None => Ok(None),
+        }
+    }
+
     pub fn analyze_rois(
         &self,
         frame: &RawFrame,
@@ -262,6 +275,15 @@ pub(crate) fn profile(stage: &str, started: std::time::Instant, detail: impl fmt
 
 fn regions_exceed_one(rois: &[BoundingBox]) -> bool {
     rois.len() > 1
+}
+
+/// `SIGHT_TEXT_DET=classical` makes OCR find text lines with the classical detector
+/// (`sight_core::find_text_lines`) instead of DBNet; the recognizer is unchanged.
+pub(crate) fn classical_text_det() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("SIGHT_TEXT_DET").is_ok_and(|v| v.eq_ignore_ascii_case("classical"))
+    })
 }
 
 #[cfg(test)]

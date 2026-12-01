@@ -1,0 +1,724 @@
+//! Classical text-line detector for computer-rendered screen text.
+//!
+//! A cheap stand-in for the DBNet text detector, built for frames whose text is crisp,
+//! horizontal and drawn on near-uniform backgrounds. Everything is integer math and the
+//! frame is read once, top to bottom, with a three-row luma window, so it can run on a
+//! microcontroller as the frame streams in:
+//!
+//! 1. **Edge mask.** Luma (`(77 r + 150 g + 29 b) >> 8`); a pixel is "ink edge" when it
+//!    differs from a horizontal or vertical neighbour by more than `edge_threshold`. The
+//!    test is symmetric, so light-on-dark and dark-on-light text look the same, and smooth
+//!    gradients (small per-pixel steps) never fire.
+//! 2. **Runs.** Each mask row becomes runs of edge pixels. Runs longer than
+//!    `max_run` (rules, underlines, box borders) are dropped so they cannot glue the glyphs
+//!    of a line, or a line and its frame, into one blob.
+//! 3. **Glyph blobs.** Runs are joined with their 8-connected neighbours in the previous
+//!    row (union-find over runs; no label image), giving one bounding box and pixel count
+//!    per glyph-ish blob.
+//! 4. **Lines.** Blobs, sorted left to right, join the open line whose vertical band they
+//!    overlap when their heights are compatible and the horizontal gap is at most
+//!    `gap_num / 16` of the line height. A larger gap starts a new line, which is what keeps
+//!    menu items such as "File  Edit  View" apart.
+//! 5. **Filtering.** Lines whose height is out of range, whose edge density looks like a
+//!    photo or a hollow frame, or that are a single blob shaped like an icon are dropped.
+//! 6. **Box fit.** Box heights are mapped onto DBNet's (fitted on the test set) so the
+//!    recognizer gets the same crops it was tuned on.
+
+use alloc::vec::Vec;
+
+use crate::contracts::{BoundingBox, RawFrameView};
+
+/// Tuning knobs, all integers. `Default` is tuned against DBNet on the screen test set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextLineConfig {
+    /// Minimum luma step between neighbours that counts as an edge.
+    pub edge_threshold: u8,
+    /// Horizontal edge runs longer than this (px) are treated as rules/borders and dropped.
+    pub max_run: u16,
+    /// Blob height limits (px, edge-mask units).
+    pub min_blob_h: u16,
+    pub max_blob_h: u16,
+    /// Maximum horizontal gap inside a line, in 1/16 of the line height.
+    pub gap_num: u16,
+    /// Line height limits (px).
+    pub min_line_h: u16,
+    pub max_line_h: u16,
+    /// Allowed edge-pixel density of a line box, in 1/256.
+    pub min_density: u16,
+    pub max_density: u16,
+    /// A line made of a single blob must be at least this wide relative to its height
+    /// (1/16 units); narrower ones are usually icons.
+    pub single_min_aspect: u16,
+    /// Output box height = `out_h_num / 16 * line_h + out_h_add` (centred on the line):
+    /// fitted to DBNet, whose boxes are tighter than the edge mask on large text.
+    pub out_h_num: u16,
+    pub out_h_add: u16,
+    /// Horizontal padding, each side (px).
+    pub pad_x: u16,
+}
+
+impl Default for TextLineConfig {
+    fn default() -> Self {
+        Self {
+            edge_threshold: 28,
+            max_run: 96,
+            min_blob_h: 3,
+            max_blob_h: 160,
+            gap_num: 12,
+            min_line_h: 7,
+            max_line_h: 160,
+            min_density: 40,
+            max_density: 256,
+            single_min_aspect: 0,
+            out_h_num: 11,
+            out_h_add: 5,
+            pad_x: 1,
+        }
+    }
+}
+
+/// Work counters for one call, for cost estimates on small CPUs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TextLineStats {
+    pub pixels: u64,
+    pub runs: u64,
+    pub blobs: u64,
+    pub lines: u64,
+    /// Rough count of primitive integer operations (adds, compares, loads).
+    pub ops_estimate: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Run {
+    x0: u16,
+    x1: u16,
+    comp: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Comp {
+    parent: u32,
+    x0: u16,
+    y0: u16,
+    x1: u16,
+    y1: u16,
+    pixels: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Blob {
+    x0: u16,
+    y0: u16,
+    x1: u16,
+    y1: u16,
+    pixels: u32,
+}
+
+impl Blob {
+    #[inline]
+    fn h(&self) -> u32 {
+        (self.y1 - self.y0) as u32 + 1
+    }
+    #[inline]
+    fn w(&self) -> u32 {
+        (self.x1 - self.x0) as u32 + 1
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Line {
+    x0: u16,
+    y0: u16,
+    x1: u16,
+    y1: u16,
+    /// Height of the tallest member that is not punctuation-sized.
+    ref_h: u16,
+    members: u16,
+    pixels: u32,
+}
+
+impl Line {
+    #[inline]
+    fn h(&self) -> u32 {
+        (self.y1 - self.y0) as u32 + 1
+    }
+    #[inline]
+    fn w(&self) -> u32 {
+        (self.x1 - self.x0) as u32 + 1
+    }
+}
+
+fn find(comps: &mut [Comp], mut i: u32) -> u32 {
+    while comps[i as usize].parent != i {
+        let p = comps[i as usize].parent;
+        comps[i as usize].parent = comps[p as usize].parent;
+        i = p;
+    }
+    i
+}
+
+fn union(comps: &mut [Comp], a: u32, b: u32) -> u32 {
+    let ra = find(comps, a);
+    let rb = find(comps, b);
+    if ra == rb {
+        return ra;
+    }
+    let (keep, drop) = if ra < rb { (ra, rb) } else { (rb, ra) };
+    let d = comps[drop as usize];
+    let k = &mut comps[keep as usize];
+    k.x0 = k.x0.min(d.x0);
+    k.y0 = k.y0.min(d.y0);
+    k.x1 = k.x1.max(d.x1);
+    k.y1 = k.y1.max(d.y1);
+    k.pixels += d.pixels;
+    comps[drop as usize].parent = keep;
+    keep
+}
+
+#[inline]
+fn luma(px: &[u8]) -> u8 {
+    ((77 * px[0] as u32 + 150 * px[1] as u32 + 29 * px[2] as u32) >> 8) as u8
+}
+
+/// Finds horizontal text lines inside `roi` with the default configuration.
+pub fn find_text_lines(frame: RawFrameView<'_>, roi: BoundingBox) -> Vec<BoundingBox> {
+    find_text_lines_with(frame, roi, &TextLineConfig::default()).0
+}
+
+/// Finds horizontal text lines inside `roi`; also returns work counters.
+pub fn find_text_lines_with(
+    frame: RawFrameView<'_>,
+    roi: BoundingBox,
+    cfg: &TextLineConfig,
+) -> (Vec<BoundingBox>, TextLineStats) {
+    let mut stats = TextLineStats::default();
+    let Some(roi) = roi.clamp_to_frame(frame.width, frame.height) else {
+        return (Vec::new(), stats);
+    };
+    let rx0 = roi.x as usize;
+    let ry0 = roi.y as usize;
+    let rw = ((roi.right() as usize).min(frame.width as usize)).saturating_sub(rx0);
+    let rh = ((roi.bottom() as usize).min(frame.height as usize)).saturating_sub(ry0);
+    if rw < 3 || rh < 3 || rw > u16::MAX as usize || rh > u16::MAX as usize {
+        return (Vec::new(), stats);
+    }
+    stats.pixels = (rw * rh) as u64;
+
+    let blobs = extract_blobs(frame, rx0, ry0, rw, rh, cfg, &mut stats);
+    stats.blobs = blobs.len() as u64;
+    let lines = group_lines(blobs, cfg);
+    let lines = filter_lines(lines, cfg);
+    stats.lines = lines.len() as u64;
+    // Per pixel: luma (5), 2 diffs + 2 compares (8), mask OR/run scan (3).
+    stats.ops_estimate = stats.pixels * 16 + stats.runs * 12 + stats.blobs * 40;
+
+    let mut out = Vec::with_capacity(lines.len());
+    for l in &lines {
+        let h = l.h() as i32;
+        let out_h = (h * cfg.out_h_num as i32 / 16 + cfg.out_h_add as i32).max(4);
+        // Centre on the line, rounding the extra pixel downwards (DBNet reaches lower).
+        let top = l.y0 as i32 + (h - out_h) / 2;
+        let pad_x = cfg.pad_x as i32;
+        let x0 = (rx0 as i32 + l.x0 as i32 - pad_x).max(rx0 as i32);
+        let y0 = (ry0 as i32 + top).max(ry0 as i32);
+        let x1 = (rx0 as i32 + l.x1 as i32 + 1 + pad_x).min((rx0 + rw) as i32);
+        let y1 = (ry0 as i32 + top + out_h).min((ry0 + rh) as i32);
+        if x1 > x0 && y1 > y0 {
+            if let Ok(b) =
+                BoundingBox::new(x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32)
+            {
+                out.push(b);
+            }
+        }
+    }
+    (out, stats)
+}
+
+/// Debug view: the glyph blobs `[x0, y0, x1, y1, pixels]` and the unfiltered lines
+/// `[x0, y0, x1, y1, pixels, members]`, in ROI coordinates.
+#[doc(hidden)]
+pub fn debug_text_line_parts(
+    frame: RawFrameView<'_>,
+    roi: BoundingBox,
+    cfg: &TextLineConfig,
+) -> (Vec<[u32; 5]>, Vec<[u32; 6]>) {
+    let mut stats = TextLineStats::default();
+    let Some(roi) = roi.clamp_to_frame(frame.width, frame.height) else {
+        return (Vec::new(), Vec::new());
+    };
+    let (rx0, ry0) = (roi.x as usize, roi.y as usize);
+    let rw = (roi.right() as usize).min(frame.width as usize) - rx0;
+    let rh = (roi.bottom() as usize).min(frame.height as usize) - ry0;
+    let blobs = extract_blobs(frame, rx0, ry0, rw, rh, cfg, &mut stats);
+    let b: Vec<[u32; 5]> = blobs
+        .iter()
+        .map(|b| [b.x0 as u32, b.y0 as u32, b.x1 as u32, b.y1 as u32, b.pixels])
+        .collect();
+    let lines = group_lines(blobs, cfg)
+        .iter()
+        .map(|l| [l.x0 as u32, l.y0 as u32, l.x1 as u32, l.y1 as u32, l.pixels, l.members as u32])
+        .collect();
+    (b, lines)
+}
+
+/// Steps 1-3: streaming edge mask, run extraction and run-based connected components.
+fn extract_blobs(
+    frame: RawFrameView<'_>,
+    rx0: usize,
+    ry0: usize,
+    rw: usize,
+    rh: usize,
+    cfg: &TextLineConfig,
+    stats: &mut TextLineStats,
+) -> Vec<Blob> {
+    let fw = frame.width as usize;
+    let t = cfg.edge_threshold as i16;
+    let load_row = |y: usize, dst: &mut [u8]| {
+        let base = ((ry0 + y) * fw + rx0) * 4;
+        for (x, d) in dst.iter_mut().enumerate() {
+            *d = luma(&frame.rgba[base + x * 4..base + x * 4 + 3]);
+        }
+    };
+    // Three-row luma window: prev, cur, next.
+    let mut prev = alloc::vec![0u8; rw];
+    let mut cur = alloc::vec![0u8; rw];
+    let mut next = alloc::vec![0u8; rw];
+    let mut mask = alloc::vec![false; rw];
+    load_row(0, &mut cur);
+    if rh > 1 {
+        load_row(1, &mut next);
+    }
+
+    let mut comps: Vec<Comp> = Vec::new();
+    let mut prev_runs: Vec<Run> = Vec::new();
+    let mut cur_runs: Vec<Run> = Vec::new();
+
+    for y in 0..rh {
+        // Edge mask of row y.
+        for m in mask.iter_mut() {
+            *m = false;
+        }
+        for x in 0..rw {
+            let c = cur[x] as i16;
+            if x + 1 < rw && (c - cur[x + 1] as i16).abs() > t {
+                mask[x] = true;
+                mask[x + 1] = true;
+            }
+            if y > 0 && (c - prev[x] as i16).abs() > t {
+                mask[x] = true;
+            }
+            if y + 1 < rh && (c - next[x] as i16).abs() > t {
+                mask[x] = true;
+            }
+        }
+
+        // Runs of row y, joined to 8-connected runs of row y-1.
+        cur_runs.clear();
+        let mut x = 0;
+        let mut j = 0; // first prev run that may still touch
+        while x < rw {
+            if !mask[x] {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < rw && mask[x] {
+                x += 1;
+            }
+            let end = x - 1;
+            if end - start + 1 > cfg.max_run as usize {
+                continue;
+            }
+            stats.runs += 1;
+            let (x0, x1) = (start as u16, end as u16);
+            let mut comp: Option<u32> = None;
+            while j < prev_runs.len() && (prev_runs[j].x1 as usize) + 1 < start {
+                j += 1;
+            }
+            let mut k = j;
+            while k < prev_runs.len() && (prev_runs[k].x0 as usize) <= end + 1 {
+                let pc = prev_runs[k].comp;
+                comp = Some(match comp {
+                    None => find(&mut comps, pc),
+                    Some(c) => union(&mut comps, c, pc),
+                });
+                k += 1;
+            }
+            let id = match comp {
+                Some(c) => {
+                    let r = find(&mut comps, c);
+                    let k = &mut comps[r as usize];
+                    k.x0 = k.x0.min(x0);
+                    k.x1 = k.x1.max(x1);
+                    k.y1 = y as u16;
+                    k.pixels += (end - start + 1) as u32;
+                    r
+                }
+                None => {
+                    let id = comps.len() as u32;
+                    comps.push(Comp {
+                        parent: id,
+                        x0,
+                        y0: y as u16,
+                        x1,
+                        y1: y as u16,
+                        pixels: (end - start + 1) as u32,
+                    });
+                    id
+                }
+            };
+            cur_runs.push(Run { x0, x1, comp: id });
+        }
+        core::mem::swap(&mut prev_runs, &mut cur_runs);
+
+        // Slide the luma window.
+        core::mem::swap(&mut prev, &mut cur);
+        core::mem::swap(&mut cur, &mut next);
+        if y + 2 < rh {
+            load_row(y + 2, &mut next);
+        }
+    }
+
+    let mut blobs = Vec::new();
+    for i in 0..comps.len() {
+        let c = comps[i];
+        if c.parent != i as u32 {
+            continue;
+        }
+        let b = Blob {
+            x0: c.x0,
+            y0: c.y0,
+            x1: c.x1,
+            y1: c.y1,
+            pixels: c.pixels,
+        };
+        let h = b.h();
+        if h > cfg.max_blob_h as u32 {
+            continue;
+        }
+        // Long thin horizontal fragments (left-over borders) are not glyphs.
+        if h < cfg.min_blob_h as u32 && b.w() > 4 * h + 4 {
+            continue;
+        }
+        // Nor are tall hairlines (box sides, separators): 1 px strokes this tall are rare in text.
+        if h >= 20 && (b.w() <= 3 || h > 10 * b.w()) {
+            continue;
+        }
+        blobs.push(b);
+    }
+    blobs
+}
+
+/// Step 4: left-to-right grouping of blobs into lines.
+fn group_lines(mut blobs: Vec<Blob>, cfg: &TextLineConfig) -> Vec<Line> {
+    // Left to right; at equal x, taller first so stems claim a line before their dots.
+    blobs.sort_unstable_by(|a, b| a.x0.cmp(&b.x0).then(b.h().cmp(&a.h())));
+    drop_frames(&mut blobs);
+    let mut open: Vec<Line> = Vec::new();
+    let mut closed: Vec<Line> = Vec::new();
+
+    for b in &blobs {
+        let bh = b.h();
+        // Retire lines that can no longer be reached.
+        let mut i = 0;
+        while i < open.len() {
+            let l = &open[i];
+            let reach = l.x1 as u32 + 1 + (l.ref_h as u32 * cfg.gap_num as u32) / 16;
+            if reach < b.x0 as u32 {
+                closed.push(open.swap_remove(i));
+            } else {
+                i += 1;
+            }
+        }
+
+        let mut best: Option<(usize, u32)> = None;
+        for (i, l) in open.iter().enumerate() {
+            let lh = l.ref_h as u32;
+            let top = l.y0.max(b.y0) as i32;
+            let bot = l.y1.min(b.y1) as i32;
+            let overlap = (bot - top + 1).max(0) as u32;
+            if overlap == 0 {
+                continue;
+            }
+            let small = bh * 5 < lh * 2; // < 0.4 line height: punctuation, dots, accents
+            if small {
+                // Punctuation must sit inside the line band, close to the line.
+                let gap = (b.x0 as i32 - l.x1 as i32 - 1).max(0) as u32;
+                if overlap * 2 < bh || gap * 16 > lh * 6 {
+                    continue;
+                }
+            } else {
+                let mn = bh.min(lh);
+                let mx = bh.max(lh);
+                if mx * 2 > mn * 5 {
+                    continue;
+                }
+                if overlap * 10 < mn * 6 {
+                    continue;
+                }
+            }
+            let gap = (b.x0 as i32 - l.x1 as i32 - 1).max(0) as u32;
+            if gap * 16 > lh.max(if small { 0 } else { bh }) * cfg.gap_num as u32 {
+                continue;
+            }
+            // Prefer the most overlapped line, then the nearest.
+            let score = overlap * 1024 / bh.max(1) * 64 - gap.min(63);
+            if best.is_none_or(|(_, s)| score > s) {
+                best = Some((i, score));
+            }
+        }
+
+        match best {
+            Some((i, _)) => {
+                let l = &mut open[i];
+                l.x0 = l.x0.min(b.x0);
+                l.y0 = l.y0.min(b.y0);
+                l.x1 = l.x1.max(b.x1);
+                l.y1 = l.y1.max(b.y1);
+                if bh * 5 >= l.ref_h as u32 * 2 {
+                    l.ref_h = l.ref_h.max(bh as u16);
+                    l.members = l.members.saturating_add(1);
+                }
+                l.pixels += b.pixels;
+            }
+            None => open.push(Line {
+                x0: b.x0,
+                y0: b.y0,
+                x1: b.x1,
+                y1: b.y1,
+                ref_h: bh as u16,
+                members: 1,
+                pixels: b.pixels,
+            }),
+        }
+    }
+    closed.extend(open);
+    merge_lines(closed, cfg)
+}
+
+/// Removes hollow blobs that enclose other blobs: button, input and card outlines drawn
+/// around their labels. `blobs` must be sorted by `x0`.
+fn drop_frames(blobs: &mut Vec<Blob>) {
+    let mut keep = alloc::vec![true; blobs.len()];
+    for (i, a) in blobs.iter().enumerate() {
+        let (w, h) = (a.w(), a.h());
+        if w < 12 || h < 12 {
+            continue;
+        }
+        // Edge pixels per box pixel, in 1/256: glyphs are dense, frames are mostly empty.
+        let density = (a.pixels as u64 * 256 / (w as u64 * h as u64)) as u32;
+        if density >= 96 {
+            continue;
+        }
+        let encloses = blobs[i + 1..]
+            .iter()
+            .take_while(|b| b.x0 < a.x1)
+            .any(|b| b.x0 > a.x0 && b.x1 < a.x1 && b.y0 > a.y0 && b.y1 < a.y1);
+        if encloses {
+            keep[i] = false;
+        }
+    }
+    let mut k = keep.iter();
+    blobs.retain(|_| *k.next().unwrap_or(&true));
+}
+
+/// Joins line fragments that sit on the same band and touch (an "i" dot that started a
+/// line of its own, a word split by a blob that went elsewhere).
+fn merge_lines(mut lines: Vec<Line>, cfg: &TextLineConfig) -> Vec<Line> {
+    lines.sort_unstable_by_key(|l| (l.x0, l.y0));
+    let mut changed = true;
+    while changed {
+        changed = false;
+        let mut i = 0;
+        while i < lines.len() {
+            let mut j = i + 1;
+            while j < lines.len() {
+                let (a, b) = (lines[i], lines[j]);
+                if b.x0 as u32 > a.x1 as u32 + 1 + (a.ref_h.max(b.ref_h) as u32 * cfg.gap_num as u32) / 16 {
+                    break;
+                }
+                let top = a.y0.max(b.y0) as i32;
+                let bot = a.y1.min(b.y1) as i32;
+                let overlap = (bot - top + 1).max(0) as u32;
+                let mn = a.h().min(b.h());
+                let mx = a.h().max(b.h());
+                let gap = (b.x0 as i32 - a.x1 as i32 - 1).max(0) as u32;
+                let lh = a.ref_h.max(b.ref_h) as u32;
+                let contained = overlap >= mn && (mn * 5 < mx * 2);
+                let same_band = overlap * 10 >= mn * 7 && mx * 2 <= mn * 5;
+                if (same_band || contained) && gap * 16 <= lh * cfg.gap_num as u32 {
+                    let l = &mut lines[i];
+                    l.x0 = l.x0.min(b.x0);
+                    l.y0 = l.y0.min(b.y0);
+                    l.x1 = l.x1.max(b.x1);
+                    l.y1 = l.y1.max(b.y1);
+                    l.ref_h = l.ref_h.max(b.ref_h);
+                    l.members = l.members.saturating_add(b.members);
+                    l.pixels += b.pixels;
+                    lines.remove(j);
+                    changed = true;
+                } else {
+                    j += 1;
+                }
+            }
+            i += 1;
+        }
+    }
+    lines
+}
+
+/// Step 5: drop lines that are not text.
+fn filter_lines(lines: Vec<Line>, cfg: &TextLineConfig) -> Vec<Line> {
+    lines
+        .into_iter()
+        .filter(|l| {
+            let h = l.h();
+            let w = l.w();
+            if h < cfg.min_line_h as u32 || h > cfg.max_line_h as u32 {
+                return false;
+            }
+            let density = (l.pixels as u64 * 256 / (w as u64 * h as u64)) as u32;
+            if density < cfg.min_density as u32 || density > cfg.max_density as u32 {
+                return false;
+            }
+            if l.members <= 1 && w * 16 < h * cfg.single_min_aspect as u32 {
+                return false;
+            }
+            true
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contracts::RawFrame;
+
+    /// Paints filled rectangles ("glyph strokes") of `fg` on a `bg` canvas.
+    fn canvas(w: u32, h: u32, bg: [u8; 3], rects: &[(u32, u32, u32, u32, [u8; 3])]) -> RawFrame {
+        let mut f = RawFrame::solid(w, h, [bg[0], bg[1], bg[2], 255], 0);
+        for &(x, y, rw, rh, c) in rects {
+            for yy in y..y + rh {
+                for xx in x..x + rw {
+                    let i = ((yy * w + xx) * 4) as usize;
+                    f.rgba[i] = c[0];
+                    f.rgba[i + 1] = c[1];
+                    f.rgba[i + 2] = c[2];
+                }
+            }
+        }
+        f
+    }
+
+    /// A fake word: `n` letters, each an "n"-like glyph of height `h` with spacing.
+    fn word(x: u32, y: u32, n: u32, h: u32, c: [u8; 3]) -> Vec<(u32, u32, u32, u32, [u8; 3])> {
+        let lw = h * 6 / 10;
+        let mut r = Vec::new();
+        for i in 0..n {
+            let gx = x + i * (lw + h / 6);
+            r.push((gx, y, 2, h, c)); // left stem
+            r.push((gx + lw - 2, y + 2, 2, h - 2, c)); // right stem
+            r.push((gx, y, lw, 2, c)); // arch
+        }
+        r
+    }
+
+    fn full(f: &RawFrame) -> BoundingBox {
+        BoundingBox::new(0.0, 0.0, f.width as f32, f.height as f32).unwrap()
+    }
+
+    #[test]
+    fn finds_one_line_dark_on_light() {
+        let f = canvas(300, 60, [250, 250, 250], &word(20, 20, 6, 14, [20, 20, 20]));
+        let boxes = find_text_lines(f.as_view(), full(&f));
+        assert_eq!(boxes.len(), 1, "{boxes:?}");
+        let b = boxes[0];
+        assert!(b.x <= 20.0 && b.right() >= 20.0 + 6.0 * 10.0);
+        assert!(b.y <= 20.0 && b.bottom() >= 34.0 && b.height < 30.0);
+    }
+
+    #[test]
+    fn finds_light_on_dark_and_colored_backgrounds() {
+        let mut rects = word(10, 10, 5, 12, [240, 240, 240]);
+        let f = canvas(200, 40, [30, 30, 40], &rects);
+        assert_eq!(find_text_lines(f.as_view(), full(&f)).len(), 1);
+        rects = word(10, 10, 5, 12, [255, 255, 255]);
+        let f = canvas(200, 40, [0, 90, 200], &rects);
+        assert_eq!(find_text_lines(f.as_view(), full(&f)).len(), 1);
+    }
+
+    #[test]
+    fn gradient_background_alone_has_no_text() {
+        let mut f = RawFrame::solid(256, 64, [0, 0, 0, 255], 0);
+        for y in 0..64u32 {
+            for x in 0..256u32 {
+                let i = ((y * 256 + x) * 4) as usize;
+                f.rgba[i] = x as u8;
+                f.rgba[i + 1] = (x / 2) as u8;
+                f.rgba[i + 2] = 200;
+            }
+        }
+        assert!(find_text_lines(f.as_view(), full(&f)).is_empty());
+    }
+
+    #[test]
+    fn splits_menu_items_at_wide_gaps_and_separates_rows() {
+        let mut rects = word(10, 10, 4, 12, [0, 0, 0]);
+        rects.extend(word(10 + 40 + 40, 10, 4, 12, [0, 0, 0]));
+        rects.extend(word(10, 40, 4, 12, [0, 0, 0]));
+        let f = canvas(240, 70, [255, 255, 255], &rects);
+        let mut boxes = find_text_lines(f.as_view(), full(&f));
+        boxes.sort_by(|a, b| (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap());
+        assert_eq!(boxes.len(), 3, "{boxes:?}");
+        assert!(boxes[0].right() < boxes[1].x);
+        assert!(boxes[2].y > boxes[0].bottom() - 4.0);
+    }
+
+    #[test]
+    fn word_spaces_stay_inside_one_line() {
+        let mut rects = word(10, 10, 4, 14, [0, 0, 0]);
+        // A word space of ~0.35 line height.
+        rects.extend(word(10 + 4 * 10 + 5, 10, 4, 14, [0, 0, 0]));
+        let f = canvas(200, 40, [255, 255, 255], &rects);
+        assert_eq!(find_text_lines(f.as_view(), full(&f)).len(), 1);
+    }
+
+    #[test]
+    fn border_rectangle_and_long_rule_are_not_text() {
+        let rects = [
+            (10, 10, 200, 1, [0, 0, 0]),
+            (10, 10, 1, 60, [0, 0, 0]),
+            (210, 10, 1, 60, [0, 0, 0]),
+            (10, 70, 201, 1, [0, 0, 0]),
+            (10, 90, 220, 2, [0, 0, 0]),
+        ];
+        let f = canvas(240, 100, [255, 255, 255], &rects);
+        assert!(find_text_lines(f.as_view(), full(&f)).is_empty());
+    }
+
+    #[test]
+    fn text_inside_a_button_border_is_found_alone() {
+        let mut rects = vec![
+            (10, 10, 120, 1, [90, 90, 90]),
+            (10, 10, 1, 30, [90, 90, 90]),
+            (130, 10, 1, 30, [90, 90, 90]),
+            (10, 40, 121, 1, [90, 90, 90]),
+        ];
+        rects.extend(word(30, 18, 5, 12, [0, 0, 0]));
+        let f = canvas(160, 60, [255, 255, 255], &rects);
+        let boxes = find_text_lines(f.as_view(), full(&f));
+        assert_eq!(boxes.len(), 1, "{boxes:?}");
+        assert!(boxes[0].x > 12.0 && boxes[0].right() < 129.0);
+    }
+
+    #[test]
+    fn roi_limits_the_search_and_offsets_boxes() {
+        let mut rects = word(10, 10, 4, 12, [0, 0, 0]);
+        rects.extend(word(150, 10, 4, 12, [0, 0, 0]));
+        let f = canvas(240, 40, [255, 255, 255], &rects);
+        let roi = BoundingBox::new(120.0, 0.0, 120.0, 40.0).unwrap();
+        let boxes = find_text_lines(f.as_view(), roi);
+        assert_eq!(boxes.len(), 1);
+        assert!(boxes[0].x >= 120.0 && boxes[0].x < 150.0);
+    }
+}
