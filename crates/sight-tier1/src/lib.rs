@@ -130,6 +130,19 @@ impl Tier1Engine {
         profile("warm-up", started, "");
     }
 
+    /// Runs Tier 1 once on a blank frame of this size, so the input shapes that depend on the
+    /// frame's size (the text detector's) are built before the first real frame of that size.
+    /// Blocking, like `warm_up`.
+    pub fn warm_up_frame_size(&self, width: u32, height: u32) {
+        if width == 0 || height == 0 || (self.detector.is_none() && self.ocr.is_none()) {
+            return;
+        }
+        let started = std::time::Instant::now();
+        let frame = RawFrame::solid(width, height, [255, 255, 255, 255], 0);
+        let _ = self.analyze_rois(&frame, &[], None);
+        profile("warm-size", started, format_args!("{width}x{height}"));
+    }
+
     pub fn status(&self) -> Tier1Status {
         let detector_onnx_loaded = self.detector.is_some();
         let ocr_onnx_loaded = self.ocr.is_some();
