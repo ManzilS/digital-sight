@@ -8,6 +8,10 @@ const WORK_DIM: usize = 24;
 const GLYPH_DIM: usize = 16;
 const MIN_CLASSIFY_CONF: f32 = 0.76;
 const MIN_CLASSIFY_MARGIN: f32 = 0.08;
+/// Share of the outer band of the ink box a hollow checkbox fills. A 2 px frame on a 20 px
+/// box measures about 0.57 with block sampling; the empty-center test is what separates a
+/// checkbox from other square icons.
+const CHECKBOX_MIN_BORDER_INK: f32 = 0.55;
 
 /// Common UI iconography recognized purely from polarity-invariant geometry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -786,7 +790,7 @@ pub fn detect_checkbox(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<b
         return None;
     }
     let glyph = extract_glyph(frame, bounds)?;
-    if !(0.78..=1.28).contains(&glyph.ink_aspect) || glyph.border_ink < 0.65 {
+    if !(0.78..=1.28).contains(&glyph.ink_aspect) || glyph.border_ink < CHECKBOX_MIN_BORDER_INK {
         return None;
     }
     if glyph.center_ink <= 0.10 {
@@ -807,7 +811,7 @@ pub fn classify_icon_crop(frame: RawFrameView<'_>, bounds: BoundingBox) -> Optio
     if (10.0..=32.0).contains(&bounds.width)
         && (10.0..=32.0).contains(&bounds.height)
         && (0.78..=1.28).contains(&glyph.ink_aspect)
-        && glyph.border_ink >= 0.65
+        && glyph.border_ink >= CHECKBOX_MIN_BORDER_INK
         && glyph.center_ink <= 0.10
     {
         return None;
@@ -1295,11 +1299,8 @@ fn extract_glyph(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<Extract
     bg_b /= bg_count;
     let bg_luma = 0.299 * bg_r + 0.587 * bg_g + 0.114 * bg_b;
 
-    // 2. Sample crop onto WORK_DIM x WORK_DIM grid, tracking multicolor hue buckets + foreground contrast.
-    let mut contrasts = [0.0_f32; WORK_DIM * WORK_DIM];
-    let mut hue_buckets = [false; 6];
-    let mut max_contrast = 0.0_f32;
-
+    // 2. Hue buckets, from each grid cell's center pixel, to reject colorful app logos.
+    let mut hue_counts = [0u16; 6];
     for gy in 0..WORK_DIM {
         let py = (y0 + (gy * h + h / 2) / WORK_DIM).min(y1 - 1);
         for gx in 0..WORK_DIM {
@@ -1308,11 +1309,7 @@ fn extract_glyph(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<Extract
             if off + 2 >= frame.rgba.len() {
                 continue;
             }
-            let r = frame.rgba[off] as f32;
-            let g = frame.rgba[off + 1] as f32;
-            let b = frame.rgba[off + 2] as f32;
-
-            // Track multicolor saturation buckets to reject colorful app logos (Chrome, VSCode, etc.).
+            let (r, g, b) = (frame.rgba[off] as f32, frame.rgba[off + 1] as f32, frame.rgba[off + 2] as f32);
             let max_c = r.max(g).max(b);
             let min_c = r.min(g).min(b);
             let delta = max_c - min_c;
@@ -1328,30 +1325,94 @@ fn extract_glyph(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<Extract
                 } else {
                     60.0 * ((r - g) / delta + 4.0)
                 };
-                let shifted = if hue + 30.0 >= 360.0 {
-                    hue + 30.0 - 360.0
-                } else {
-                    hue + 30.0
-                };
-                let bucket = ((shifted / 60.0) as usize).min(5);
-                hue_buckets[bucket] = true;
-            }
-
-            let luma = 0.299 * r + 0.587 * g + 0.114 * b;
-            let luma_diff = fabsf(luma - bg_luma);
-            let rgb_diff = (fabsf(r - bg_r) + fabsf(g - bg_g) + fabsf(b - bg_b)) / 3.0;
-            let c = luma_diff.max(rgb_diff);
-            contrasts[gy * WORK_DIM + gx] = c;
-            if c > max_contrast {
-                max_contrast = c;
+                let shifted = if hue + 30.0 >= 360.0 { hue + 30.0 - 360.0 } else { hue + 30.0 };
+                hue_counts[((shifted / 60.0) as usize).min(5)] += 1;
             }
         }
     }
-
-    // Reject busy multicolor app logos (>= 3 distinct saturated hue buckets).
-    let sat_bucket_count = hue_buckets.iter().filter(|&&b| b).count();
+    // A hue counts only if it covers a real area of the crop. ClearType draws text and thin
+    // glyphs with red and blue edge pixels, which made gray "─ ▢ ✕" look like a rainbow logo.
+    let min_hue_cells = (((WORK_DIM * WORK_DIM) as f32) * 0.03) as u16;
+    let sat_bucket_count = hue_counts.iter().filter(|&&n| n >= min_hue_cells.max(3)).count();
     if sat_bucket_count >= 3 {
         return None;
+    }
+
+    // 3. Contrast grid. Each cell takes the strongest pixel in its block, not one sample point:
+    // with point sampling, 1-2 px strokes (outline icons, the window glyphs) fall between
+    // samples and the glyph comes out broken or empty. A pixel's contrast is its distance to
+    // the nearest of the given background colors.
+    let fw = frame.width as usize;
+    let contrast_grid = |bgs: &[[f32; 4]]| -> ([f32; WORK_DIM * WORK_DIM], f32) {
+        let mut grid = [0.0_f32; WORK_DIM * WORK_DIM];
+        let mut max_c = 0.0_f32;
+        for gy in 0..WORK_DIM {
+            let by0 = y0 + gy * h / WORK_DIM;
+            let by1 = (y0 + (gy + 1) * h / WORK_DIM).max(by0 + 1).min(y1);
+            for gx in 0..WORK_DIM {
+                let bx0 = x0 + gx * w / WORK_DIM;
+                let bx1 = (x0 + (gx + 1) * w / WORK_DIM).max(bx0 + 1).min(x1);
+                let mut c = 0.0_f32;
+                for qy in by0..by1 {
+                    for qx in bx0..bx1 {
+                        let o = (qy * fw + qx) * 4;
+                        if o + 2 >= frame.rgba.len() {
+                            continue;
+                        }
+                        let (r, g, b) = (frame.rgba[o] as f32, frame.rgba[o + 1] as f32, frame.rgba[o + 2] as f32);
+                        let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+                        let mut near = f32::MAX;
+                        for bg in bgs {
+                            let luma_diff = fabsf(luma - bg[3]);
+                            let rgb_diff = (fabsf(r - bg[0]) + fabsf(g - bg[1]) + fabsf(b - bg[2])) / 3.0;
+                            near = near.min(luma_diff.max(rgb_diff));
+                        }
+                        c = c.max(near);
+                    }
+                }
+                grid[gy * WORK_DIM + gx] = c;
+                max_c = max_c.max(c);
+            }
+        }
+        (grid, max_c)
+    };
+    let ink_share = |grid: &[f32; WORK_DIM * WORK_DIM], max_c: f32| {
+        let t = (max_c * 0.36).max(16.0);
+        grid.iter().filter(|&&c| c >= t).count() as f32 / (WORK_DIM * WORK_DIM) as f32
+    };
+    let ring = [bg_r, bg_g, bg_b, bg_luma];
+    let (mut contrasts, mut max_contrast) = contrast_grid(&[ring]);
+
+    // A glyph on a filled button (a colored FAB, a calculator key) makes the whole fill count
+    // as ink against the page around it. Then also measure against the button's own fill, the
+    // most common color in the middle of the crop, so only the glyph stands out.
+    if ink_share(&contrasts, max_contrast) > 0.55 {
+        let mut freq: alloc::collections::BTreeMap<u16, (u32, f32, f32, f32)> = alloc::collections::BTreeMap::new();
+        for qy in (y0 + h / 5)..(y1 - h / 5) {
+            for qx in (x0 + w / 5)..(x1 - w / 5) {
+                let o = (qy * fw + qx) * 4;
+                if o + 2 >= frame.rgba.len() {
+                    continue;
+                }
+                let (r, g, b) = (frame.rgba[o], frame.rgba[o + 1], frame.rgba[o + 2]);
+                let key = ((r as u16 >> 4) << 8) | ((g as u16 >> 4) << 4) | (b as u16 >> 4);
+                let e = freq.entry(key).or_insert((0, 0.0, 0.0, 0.0));
+                e.0 += 1;
+                e.1 += r as f32;
+                e.2 += g as f32;
+                e.3 += b as f32;
+            }
+        }
+        if let Some(&(n, r, g, b)) = freq.values().max_by_key(|e| e.0) {
+            let n = n.max(1) as f32;
+            let (r, g, b) = (r / n, g / n, b / n);
+            let fill = [r, g, b, 0.299 * r + 0.587 * g + 0.114 * b];
+            let (g2, m2) = contrast_grid(&[ring, fill]);
+            if m2 >= 22.0 {
+                contrasts = g2;
+                max_contrast = m2;
+            }
+        }
     }
 
     if max_contrast < 22.0 {
@@ -1778,7 +1839,7 @@ fn structural_adjustment(glyph: &ExtractedGlyph, icon: CommonIcon) -> f32 {
                 && fabsf(glyph.top_mass - glyph.bottom_mass) <= 0.10;
             if (0.75..=1.35).contains(&glyph.ink_aspect)
                 && radial_sym
-                && glyph.border_ink < 0.65
+                && glyph.border_ink < CHECKBOX_MIN_BORDER_INK
                 && (0.08..=0.48).contains(&glyph.center_ink)
             {
                 0.06
@@ -1810,6 +1871,18 @@ fn score_single_icon(glyph: &ExtractedGlyph, icon: CommonIcon) -> f32 {
         }
     }
     (best_f1 + structural_adjustment(glyph, icon)).clamp(0.0, 1.0)
+}
+
+/// Every common icon's score for a crop, best first (`None` if no glyph could be extracted).
+/// For diagnostics and tuning; `classify_icon_crop` is the decision.
+pub fn icon_scores(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<Vec<(&'static str, f32)>> {
+    let glyph = extract_glyph(frame, bounds)?;
+    let mut out: Vec<(&'static str, f32)> = ALL_ICONS
+        .iter()
+        .map(|&icon| (icon.label(), score_single_icon(&glyph, icon)))
+        .collect();
+    out.sort_by(|a, b| b.1.total_cmp(&a.1));
+    Some(out)
 }
 
 fn score_all_icons(glyph: &ExtractedGlyph) -> (CommonIcon, f32, f32) {

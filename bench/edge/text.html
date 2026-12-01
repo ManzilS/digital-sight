@@ -1,0 +1,35 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Hard text</title>
+<style>
+  body { margin:0; font:15px/1.4 Georgia, "Times New Roman", serif; background:#fafaf7; color:#222; }
+  .wrap { padding:30px 50px; display:grid; grid-template-columns: 1fr 1fr; gap:34px 60px; }
+  .hero { height:200px; border-radius:14px; background:linear-gradient(120deg,#ff6b6b,#f7b733 45%,#4facfe); display:grid; place-items:center; }
+  .hero a { color:#fff; font:700 26px/1 "Segoe UI", sans-serif; text-decoration:none; border:2px solid #fff; padding:12px 26px; border-radius:30px; }
+  .stripes { height:160px; border-radius:12px; background: repeating-linear-gradient(45deg, #334155 0 12px, #475569 12px 24px); display:grid; place-items:center; }
+  .stripes a { color:#fff; font:600 20px "Segoe UI", sans-serif; text-decoration:none; }
+  .trunc { width:220px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border:1px solid #ddd; padding:8px 10px; background:#fff; font-family:"Segoe UI", sans-serif; }
+  .lowc { color:#c9c9c4; font-family:"Segoe UI", sans-serif; }
+  .tinyt { font:9px "Segoe UI", sans-serif; color:#666; }
+  .italic { font-style:italic; color:#1d4ed8; }
+  .vert { position:fixed; right:0; top:300px; transform:rotate(-90deg); transform-origin:right bottom; background:#ef4444; color:#fff; padding:6px 14px; font:600 13px "Segoe UI", sans-serif; }
+  .mono { font:14px Consolas, monospace; background:#111; color:#a3e635; padding:8px 12px; border-radius:6px; display:inline-block; }
+  .serifbig { font:italic 700 30px Georgia, serif; }
+  .handwritten { font:24px "Segoe Script", "Comic Sans MS", cursive; }
+</style></head>
+<body><div class="wrap">
+  <div class="hero"><a href="#" data-bench="Get started" data-diff="medium" data-tags="gradient,outlined">Get started</a></div>
+  <div class="stripes"><a href="#" data-bench="Shop now" data-diff="hard" data-tags="busy-background">Shop now</a></div>
+  <div>
+    <div class="trunc" data-bench="Quarterly report" data-diff="medium" data-tags="truncated">Quarterly report for the finance team (final v3).xlsx</div>
+    <p><a href="#" class="italic" data-bench="Read more" data-diff="medium" data-tags="italic,serif">Read more</a></p>
+    <p class="lowc" data-bench="Skip" data-diff="hard" data-tags="low-contrast">Skip</p>
+    <p class="tinyt"><span data-bench="Terms" data-diff="hard" data-tags="tiny-text">Terms</span> · Privacy · Cookies</p>
+  </div>
+  <div>
+    <p class="mono" data-bench="cargo build" data-diff="medium" data-tags="monospace,dark">$ cargo build --release</p>
+    <p class="serifbig" data-bench="The Daily Paper" data-diff="medium" data-tags="large-serif,italic">The Daily Paper</p>
+    <p class="handwritten" data-bench="Thank you" data-diff="hard" data-tags="script-font">Thank you!</p>
+  </div>
+</div>
+<div class="vert" data-bench="Feedback" data-diff="hard" data-tags="rotated">Feedback</div>
+</body></html>

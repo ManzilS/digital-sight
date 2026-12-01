@@ -1,0 +1,42 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Forms</title>
+<style>
+  body { margin:0; font:15px/1.4 "Segoe UI", system-ui, sans-serif; background:#fff; color:#1f2937; }
+  .wrap { display:grid; grid-template-columns: 1fr 1fr; gap:40px; padding:36px 56px; }
+  label.f { display:block; font-size:13px; font-weight:600; margin:0 0 6px; color:#374151; }
+  input[type=text], input[type=email], input[type=password], select { width:320px; padding:10px 12px; border:1px solid #d1d5db; border-radius:6px; font:inherit; margin-bottom:22px; }
+  input::placeholder { color:#9ca3af; }
+  .check { display:flex; align-items:center; gap:8px; margin-bottom:16px; }
+  .check input { width:18px; height:18px; }
+  .switch { width:44px; height:24px; border-radius:12px; background:#16a34a; position:relative; display:inline-block; }
+  .switch::after { content:''; position:absolute; right:3px; top:3px; width:18px; height:18px; border-radius:50%; background:#fff; }
+  .switch.off { background:#d1d5db; } .switch.off::after { left:3px; right:auto; }
+  .radio { display:inline-flex; align-items:center; gap:6px; margin-right:18px; }
+  input[type=range] { width:300px; }
+  .btn { background:#111827; color:#fff; border:0; padding:11px 22px; border-radius:6px; font:inherit; }
+</style></head>
+<body><div class="wrap">
+  <div>
+    <h2 style="margin-top:0">Create account</h2>
+    <label class="f">First name</label>
+    <input type="text" data-bench="First name" data-diff="medium" data-tags="text-field,label-above">
+    <input type="email" placeholder="Email address" data-bench="Email address" data-diff="medium" data-tags="text-field,placeholder">
+    <input type="password" placeholder="Password" data-bench="Password" data-diff="medium" data-tags="text-field,placeholder">
+    <div class="check"><input type="checkbox" checked data-bench="Remember me checkbox" data-diff="hard" data-tags="checkbox,small"><span>Remember me</span></div>
+    <div class="check"><input type="checkbox"><span data-bench="I agree to the Terms" data-diff="medium" data-tags="checkbox-label">I agree to the Terms</span></div>
+    <button class="btn" data-bench="Create account" data-diff="easy" data-tags="button">Create account</button>
+  </div>
+  <div>
+    <h2 style="margin-top:0">Preferences</h2>
+    <div class="check" style="justify-content:space-between;width:320px"><span>Dark mode</span><span class="switch" data-bench="Dark mode toggle" data-diff="hard" data-tags="toggle,label-left"></span></div>
+    <div class="check" style="justify-content:space-between;width:320px"><span>Notifications</span><span class="switch off" data-bench="Notifications toggle" data-diff="hard" data-tags="toggle,off,label-left"></span></div>
+    <label class="f" style="margin-top:20px">Volume</label>
+    <input type="range" value="60" data-bench="Volume slider" data-diff="hard" data-tags="slider">
+    <div style="margin:22px 0">
+      <span class="radio"><input type="radio" name="plan" checked><span data-bench="Monthly" data-diff="medium" data-tags="radio-label">Monthly</span></span>
+      <span class="radio"><input type="radio" name="plan"><span data-bench="Yearly" data-diff="medium" data-tags="radio-label">Yearly</span></span>
+    </div>
+    <label class="f">Country</label>
+    <select data-bench="Country" data-diff="medium" data-tags="dropdown,label-above"><option>United States</option></select>
+  </div>
+</div></body></html>
