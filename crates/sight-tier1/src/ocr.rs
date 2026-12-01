@@ -15,6 +15,19 @@ const REC_DML_HALF_BATCH: usize = 4;
 const REC_WIDTH_BUCKETS: [usize; 5] = [160, 320, 640, 960, 1280];
 const DET_MAX_TILE_DIM: f32 = 1280.0;
 const DET_MAX_SIDE: usize = 1280;
+
+/// Longest side of a text-detector input. `SIGHT_OCR_DET_MAX_SIDE` (multiple of 32,
+/// 320..=1280) lowers it for compute/accuracy sweeps; default 1280.
+fn det_max_side() -> usize {
+    static SIDE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *SIDE.get_or_init(|| {
+        std::env::var("SIGHT_OCR_DET_MAX_SIDE")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|&n| (320..=DET_MAX_SIDE).contains(&n) && n % 32 == 0)
+            .unwrap_or(DET_MAX_SIDE)
+    })
+}
 const DET_TILE_OVERLAP: f32 = 160.0;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -70,7 +83,7 @@ impl OnnxOcrEngine {
         if let Some(det) = self.det_session.as_ref().filter(|d| d.provider_name() == "directml") {
             // The main session takes the first shape it sees at full speed: make that the
             // full-frame tile size.
-            let (h, w) = (DET_MAX_SIDE, DET_MAX_SIDE);
+            let (h, w) = (det_max_side(), det_max_side());
             let _ = det.run_nchw([1, 3, h, w], &vec![0.0_f32; 3 * h * w]);
         }
     }
@@ -549,14 +562,14 @@ fn detect_dbnet_single_tile(
     let max_dim = roi.width.max(roi.height);
     let scale = if max_dim < 96.0 {
         2.0
-    } else if max_dim > DET_MAX_SIDE as f32 {
-        (DET_MAX_SIDE as f32) / max_dim
+    } else if max_dim > det_max_side() as f32 {
+        (det_max_side() as f32) / max_dim
     } else {
         1.0
     };
 
-    let content_w = ((roi.width * scale).round() as usize).clamp(8, DET_MAX_SIDE);
-    let content_h = ((roi.height * scale).round() as usize).clamp(8, DET_MAX_SIDE);
+    let content_w = ((roi.width * scale).round() as usize).clamp(8, det_max_side());
+    let content_h = ((roi.height * scale).round() as usize).clamp(8, det_max_side());
     let det_w = snap_det_bucket(content_w);
     let det_h = snap_det_bucket(content_h);
 
@@ -866,6 +879,12 @@ pub(crate) fn sort_reading_order<T>(items: &mut [T], bounds_of: impl Fn(&T) -> B
 }
 
 fn snap_det_bucket(v: usize) -> usize {
+    let max_side = det_max_side();
+    if max_side < DET_MAX_SIDE && v <= max_side {
+        // Reduced-resolution sweep: never pad past the configured side.
+        let bucket = if v <= 640 { 640 } else if v <= 960 { 960 } else { 1280 };
+        return bucket.min(max_side);
+    }
     if v <= 640 {
         640
     } else if v <= 960 {
