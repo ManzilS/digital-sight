@@ -780,7 +780,45 @@ fn classify_box_role(width: f32, height: f32, aspect_ratio: f32, edge_density: f
     }
 }
 
+/// Words in a query that describe the action or the kind of control rather than its text:
+/// "Open menu", "Home tab", "Close dialog", "Dark mode toggle". A label rarely contains them.
+const QUERY_FILLER: &[&str] = &[
+    "open", "click", "tap", "press", "select", "choose", "the", "a", "an", "to", "on",
+    "button", "btn", "icon", "tab", "toggle", "switch", "checkbox", "slider", "field", "input",
+    "textbox", "link", "dialog", "modal", "dropdown",
+];
+
+/// Control kinds whose text sits beside them rather than inside: a query naming one ("Dark
+/// mode toggle") wants the control, not its label.
+const LABELED_CONTROLS: &[&str] = &[
+    "toggle", "switch", "checkbox", "slider", "field", "input", "textbox", "dropdown",
+];
+
+/// True if the query names a control whose label sits beside it (a toggle, checkbox, slider,
+/// text field or dropdown), so a text label that matches it points at the control next to it.
+pub fn query_names_labeled_control(query: &str) -> bool {
+    normalize_tokens(query).split(' ').any(|t| LABELED_CONTROLS.contains(&t))
+}
+
+/// How well `label` matches `query`, from 0 to 1. A query that names the action or the kind
+/// of control ("Open menu", "Home tab") is also scored without those words; that score is
+/// lowered a little, so an exact match still wins.
 pub fn fuzzy_match_score(query: &str, label: &str) -> f32 {
+    let full = fuzzy_match_score_raw(query, label);
+    let q_norm = normalize_tokens(query);
+    let kept: Vec<&str> = q_norm
+        .split(' ')
+        .filter(|t| !t.is_empty() && !QUERY_FILLER.contains(t))
+        .collect();
+    let total = q_norm.split(' ').filter(|t| !t.is_empty()).count();
+    if kept.is_empty() || kept.len() == total {
+        return full;
+    }
+    let core = kept.join(" ");
+    full.max(fuzzy_match_score_raw(&core, label) * 0.95)
+}
+
+fn fuzzy_match_score_raw(query: &str, label: &str) -> f32 {
     let q_norm = normalize_tokens(query);
     let l_norm = normalize_tokens(label);
     if q_norm.is_empty() || l_norm.is_empty() {
@@ -1040,5 +1078,15 @@ mod tests {
         let partial = fuzzy_match_score("Search Wikipedia", "WIKIPEDIA");
         assert!(partial < 0.62, "expected < 0.62, got {partial}");
         assert!(fuzzy_match_score("Search Wikipedia", "Search Wikipedia") > 0.99);
+
+        // Action and control-kind words in the query don't have to be in the label.
+        for (q, l) in [("Open menu", "Menu"), ("Home tab", "Home"), ("Close dialog", "Close"), ("Dark mode toggle", "Dark mode")] {
+            let s = fuzzy_match_score(q, l);
+            assert!(s >= 0.85, "{q} vs {l}: {s}");
+        }
+        // ...but they still lose to a label that has them, and content words still count.
+        assert!(fuzzy_match_score("Home tab", "Home tab") > fuzzy_match_score("Home tab", "Home"));
+        assert!(fuzzy_match_score("Search Wikipedia", "WIKIPEDIA") < 0.62);
+        assert!(fuzzy_match_score("Open settings", "Open") < 0.62);
     }
 }

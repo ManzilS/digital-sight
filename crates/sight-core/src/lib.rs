@@ -76,5 +76,5 @@ pub use journal::{
 };
 pub use memory::{MemoryEntry, MemoryMatch, VisualMemory, VisualPatch};
 pub use tier0::{
-    fuzzy_match_score, ClassicalProposer, Proposal, TileDiffConfig, TileDiffGate, TileDiffReport,
+    fuzzy_match_score, query_names_labeled_control, ClassicalProposer, Proposal, TileDiffConfig, TileDiffGate, TileDiffReport,
 };

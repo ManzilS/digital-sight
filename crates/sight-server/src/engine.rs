@@ -2002,6 +2002,7 @@ fn rank_elements_for_query(
     frame: Option<sight_core::RawFrameView<'_>>,
 ) -> Vec<(f32, UiElement, f32)> {
     let mut ranked: Vec<(f32, UiElement, f32)> = Vec::new();
+    let names_control = sight_core::query_names_labeled_control(&req.target);
 
     for el in elements {
         if let Some(hint) = req.role_hint {
@@ -2022,13 +2023,25 @@ fn rank_elements_for_query(
         };
 
         // Keep elements with meaningful semantic/label match OR role match.
-        let combined = if ocr_score > 0.0 {
+        let mut combined = if ocr_score > 0.0 {
             (0.68 * ocr_score + 0.32 * el.confidence + role_adj).clamp(0.0, 1.0)
         } else if req.role_hint == Some(el.role) {
             (0.55 * el.confidence).clamp(0.0, 1.0)
         } else {
             0.0
         };
+
+        // "Dark mode toggle" matches the text "Dark mode", but the toggle is what to click.
+        // When the match isn't that kind of control, trust it less, so the engine abstains
+        // rather than pointing at the label. (Moving to the control beside the label needs a
+        // better label box than the detector gives; see bench/edge/NOTES.md.)
+        let is_control = matches!(
+            el.role,
+            ElementRole::Toggle | ElementRole::Checkbox | ElementRole::Slider | ElementRole::TextBox | ElementRole::Dropdown | ElementRole::Radio
+        );
+        if !is_control && ocr_score > 0.0 && names_control {
+            combined *= 0.75;
+        }
 
         if combined >= 0.35 {
             ranked.push((combined, localized_for_query(el, &req.target, frame), ocr_score));

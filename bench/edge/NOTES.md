@@ -68,3 +68,27 @@ with block sampling, and the empty-center test is what tells a checkbox from oth
 Still open from pattern 1: the gear, trash and magnifier at 36 px score below the 0.76 cutoff
 (their outline style differs from the built-in prototypes), the bell is misread as Home, and
 the window glyphs score low because the crop includes the title bar's border line.
+
+## Iteration 2: role and action words in queries (kept)
+
+Edge 54.2% → **58.3%** (WRONG 7.3% → 7.3%). Main unchanged at 77.2% (WRONG 3.5%).
+
+- The matcher (`fuzzy_match_score`) now also scores a query without words that describe the
+  action or the kind of control ("open", "click", "tap", "button", "tab", "toggle", "dialog",
+  "slider" and so on), at 0.95 of that score so a label that has the words still wins. "Open
+  menu", "Close dialog", "Search tab" and "Profile tab" now match "Menu", "Close", "Search" and
+  "Profile". Content words still count: "WIKIPEDIA" still doesn't match "Search Wikipedia".
+- A query naming a control whose label sits beside it (toggle, switch, checkbox, slider, field,
+  input, dropdown) trusts a match that isn't that kind of control less (x0.75), so the engine
+  abstains instead of pointing at the label.
+
+Gained: `edge-modal-close-dialog`, `edge-mobile-open-menu`, `edge-mobile-search-tab`,
+`edge-mobile-profile-tab`. `edge-forms-notifications-toggle` went WRONG → abstain, and
+`edge-forms-remember-me-checkbox` went abstain → WRONG (one detector box covers the checkbox
+and its text, and its center lands on the text).
+
+Tried and dropped: answering with the control beside the matched label. The detector's boxes
+around form labels are too coarse ("Dark mode" sat in a 319x162 box spanning several rows), so
+"beside" picked the wrong neighbor ("Monthly" for "Dark mode toggle") and WRONG rose to 10.4%.
+That needs a label-to-control pairing at fusion time, from OCR text boxes rather than detector
+boxes.
