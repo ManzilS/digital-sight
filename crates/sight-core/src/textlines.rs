@@ -581,24 +581,48 @@ fn rebuild_lines(blobs: &[Blob], owner: &[u32], parent: &mut [u32]) -> Vec<Line>
         let is_main = |b: &Blob| b.h() * 5 >= full_h * 2;
         let mains: Vec<&Blob> = group.iter().copied().filter(|b| is_main(b)).collect();
         let (mut lo_x, mut hi_x) = (0u16, u16::MAX);
-        if mains.len() >= 3 {
-            let icon = |icon: &Blob, rest: &[&Blob], gap: u32| {
-                let text_h = rest.iter().map(|b| b.h()).max().unwrap_or(1);
-                let (w, h) = (icon.w(), icon.h());
-                w * 16 >= h * 11 && w * 16 <= h * 24 && h * 16 >= text_h * 14 && gap * 16 > text_h * 7
-            };
-            let first = mains[0];
-            let rest_x0 = mains[1..].iter().map(|b| b.x0).min().unwrap_or(first.x1);
-            let gap = (rest_x0 as i32 - first.x1 as i32 - 1).max(0) as u32;
-            if icon(first, &mains[1..], gap) {
-                lo_x = first.x1 + 1;
+        // An end blob is not text when it is an icon (squarish, at least text height, set
+        // off by a gap; a smaller gap will do for one clearly taller than the text) or much
+        // taller than the line's typical glyph (a pill or toggle end).
+        let not_text = |end: &Blob, rest: &[&Blob], gap: u32| {
+            let text_h = rest.iter().map(|b| b.h()).max().unwrap_or(1);
+            let mut hs: Vec<u32> = rest.iter().map(|b| b.h()).collect();
+            hs.sort_unstable();
+            let median_h = hs.get(hs.len() / 2).copied().unwrap_or(1);
+            let (w, h) = (end.w(), end.h());
+            let squarish = w * 16 >= h * 11 && w * 16 <= h * 24;
+            (squarish && h * 16 >= text_h * 14 && gap * 16 > text_h * 7)
+                || (squarish && h * 16 >= text_h * 20 && gap * 16 > text_h * 4)
+                || h * 16 >= median_h * 30
+        };
+        for _ in 0..2 {
+            let inner: Vec<&Blob> =
+                mains.iter().copied().filter(|b| b.x0 >= lo_x && b.x1 <= hi_x).collect();
+            if inner.len() < 3 {
+                break;
             }
-            let last = mains.iter().copied().max_by_key(|b| b.x1).unwrap_or(first);
-            let others: Vec<&Blob> = mains.iter().copied().filter(|b| !core::ptr::eq(*b, last)).collect();
+            let mut trimmed = false;
+            let first = inner[0];
+            let rest_x0 = inner[1..].iter().map(|b| b.x0).min().unwrap_or(first.x1);
+            let gap = (rest_x0 as i32 - first.x1 as i32 - 1).max(0) as u32;
+            if not_text(first, &inner[1..], gap) {
+                lo_x = first.x1 + 1;
+                trimmed = true;
+            }
+            let last = inner.iter().copied().max_by_key(|b| b.x1).unwrap_or(first);
+            let others: Vec<&Blob> = inner
+                .iter()
+                .copied()
+                .filter(|b| !core::ptr::eq(*b, last) && !core::ptr::eq(*b, first))
+                .collect();
             let rest_x1 = others.iter().map(|b| b.x1).max().unwrap_or(last.x0);
             let gap = (last.x0 as i32 - rest_x1 as i32 - 1).max(0) as u32;
-            if !core::ptr::eq(last, first) && icon(last, &others, gap) {
+            if !core::ptr::eq(last, first) && !others.is_empty() && not_text(last, &others, gap) {
                 hi_x = last.x0.saturating_sub(1);
+                trimmed = true;
+            }
+            if !trimmed {
+                break;
             }
         }
         let mut l: Option<Line> = None;
