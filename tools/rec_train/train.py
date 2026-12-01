@@ -11,64 +11,28 @@ import os
 import random
 import time
 
-import numpy as np
-import torch
-import torch.nn.functional as F
-from torch.utils.data import DataLoader, IterableDataset
+import collections
+import multiprocessing as mp
 
+import datagen
 import synth
-from model import TinyRec
-from teacher import load_teacher
 
-STRIDE = 8
-
-
-def encode(text):
-    return [synth.CHARSET.index(c) + 1 for c in text if c in synth.CHARSET_SET]
+# torch is imported in main() only: spawned data workers re-import this module, and on Windows
+# every torch import commits ~1.6 GB.
+torch = F = None
 
 
-class Stream(IterableDataset):
-    def __init__(self, teacher, teacher_frac, seed):
-        self.teacher, self.teacher_frac, self.seed = teacher, teacher_frac, seed
+def batches(pool, n, depth):
+    """Bounded prefetch of `depth` batches from the worker pool."""
+    q = collections.deque(pool.apply_async(datagen.make_batch, (n,)) for _ in range(depth))
+    while True:
+        r = q.popleft()
+        q.append(pool.apply_async(datagen.make_batch, (n,)))
+        try:
+            yield r.get(timeout=120)
+        except Exception as e:  # a worker died (e.g. out of memory): its task is lost
+            print("batch lost:", type(e).__name__, flush=True)
 
-    def __iter__(self):
-        wi = torch.utils.data.get_worker_info()
-        rng = random.Random(self.seed * 1000 + (wi.id if wi else 0) + int(time.time()))
-        while True:
-            if self.teacher and rng.random() < self.teacher_frac:
-                img, text = rng.choice(self.teacher)
-            else:
-                img, text = synth.make_sample(rng)
-                if img.shape[1] > 640 and rng.random() < 0.7:
-                    continue  # keep most batches narrow (cheaper); long lines still seen
-            yield img, text
-
-
-BUCKETS = [160, 320, 640, 960, 1280]
-
-
-def collate(batch):
-    """Each line alone at x=0, right-edge padded to its ocr.rs width bucket; the CTC window is
-    all of that bucket's steps (what ocr.rs decodes)."""
-    rows, labels, spans = [], [], []
-    for img, text in batch:
-        w = img.shape[1]
-        bw = next((b for b in BUCKETS if w <= b), BUCKETS[-1])
-        # Past ~64 px of edge padding the input is constant for the receptive field, so the
-        # rest of the bucket only repeats those steps; cut it to save compute.
-        bw = min(bw, -(-(w + 64) // 32) * 32)
-        rows.append((img[:, :bw], bw))
-        spans.append((0, bw // STRIDE))
-        labels.append(encode(text))
-    # Few distinct input shapes: first calls per shape are very slow (cuDNN/oneDNN plans).
-    W = max(bw for _, bw in rows)
-    W = next(b for b in (160, 320, 640, 1280) if W <= b)
-    out = np.empty((len(rows), 48, W, 3), np.uint8)
-    for i, (r, _) in enumerate(rows):
-        out[i, :, :r.shape[1]] = r
-        out[i, :, r.shape[1]:] = r[:, -1:]
-    t = torch.from_numpy(out).permute(0, 3, 1, 2)[:, [2, 1, 0]]  # RGB -> BGR planes
-    return t, labels, spans
 
 
 def ctc_loss(logits, labels, spans):
@@ -100,6 +64,11 @@ def greedy(logits, spans):
 
 
 def main():
+    global torch, F
+    import torch
+    import torch.nn.functional as F
+    from model import TinyRec
+
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--minutes", type=float, default=40)
@@ -115,23 +84,20 @@ def main():
     ap.add_argument("--threads", type=int, default=8)
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
-    teacher = []
-    for d in args.teacher:
-        teacher += [(img, text) for img, text, _ in load_teacher(d, args.teacher_split, args.min_conf)]
-    print("teacher samples", len(teacher), flush=True)
-
     dev = args.device
     torch.set_num_threads(args.threads)
     model = TinyRec().to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
-    dl = DataLoader(Stream(teacher, args.teacher_frac, args.seed), batch_size=args.batch,
-                    num_workers=args.workers, collate_fn=collate, persistent_workers=True,
-                    prefetch_factor=4)
+    pool = mp.get_context("spawn").Pool(
+        args.workers, datagen.init_worker,
+        (args.teacher, args.teacher_split, args.min_conf, args.teacher_frac, args.seed))
+    dl = batches(pool, args.batch, 2 * args.workers)
     budget = args.minutes * 60
     t0 = time.time()
     step, ema, ema_acc = 0, None, None
     last_save = t0
     for x, labels, spans in dl:
+        x = torch.from_numpy(x)
         frac = (time.time() - t0) / budget
         if frac >= 1:
             break

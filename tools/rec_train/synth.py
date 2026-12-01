@@ -44,6 +44,8 @@ def _font_files():
             if not cands:
                 continue
             p = cands[0]
+        if os.path.getsize(p) > 3_000_000:
+            continue  # big CJK collections: every cached size would hold a copy of the file
         out.append((p, FONT_WEIGHT.get(n, 1.0)))
     return out
 
