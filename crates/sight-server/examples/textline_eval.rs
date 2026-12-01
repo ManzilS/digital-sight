@@ -206,6 +206,21 @@ fn main() {
         }
         let stats: sight_core::TextLineStats = stats;
 
+        if let Ok(spec) = std::env::var("TL_BOXES_AT") {
+            // "x,y,w,h": print both detectors' boxes that intersect that rectangle.
+            let v: Vec<f32> = spec.split(',').filter_map(|t| t.parse().ok()).collect();
+            if let Ok(q) = BoundingBox::new(v[0], v[1], v[2], v[3]) {
+                let hit = |b: &BoundingBox| {
+                    b.x < q.right() && b.right() > q.x && b.y < q.bottom() && b.bottom() > q.y
+                };
+                for d in dbnet.iter().filter(|b| hit(b)) {
+                    println!("   dbnet {:.0},{:.0} {:.0}x{:.0}", d.x, d.y, d.width, d.height);
+                }
+                for o in ours.iter().filter(|b| hit(b)) {
+                    println!("   ours  {:.0},{:.0} {:.0}x{:.0}", o.x, o.y, o.width, o.height);
+                }
+            }
+        }
         let r = dbnet.iter().filter(|d| ours.iter().any(|o| iou(d, o) >= 0.5)).count();
         let p = ours.iter().filter(|o| dbnet.iter().any(|d| iou(d, o) >= 0.5)).count();
         let md = mask(&dbnet, w, h);
@@ -292,6 +307,21 @@ fn main() {
             }
             for o in &ours {
                 draw(&mut frame, o, [255, 0, 0]);
+            }
+            // `TL_CROP=x,y,w,h` writes only that part of the overlay.
+            let crop: Vec<u32> = std::env::var("TL_CROP")
+                .unwrap_or_default()
+                .split(',')
+                .filter_map(|t| t.parse().ok())
+                .collect();
+            if let [cx, cy, cw, ch] = crop[..] {
+                let (cw, ch) = (cw.min(frame.width - cx), ch.min(frame.height - cy));
+                let mut out = Vec::with_capacity((cw * ch * 4) as usize);
+                for y in cy..cy + ch {
+                    let i = ((y * frame.width + cx) * 4) as usize;
+                    out.extend_from_slice(&frame.rgba[i..i + (cw * 4) as usize]);
+                }
+                frame = RawFrame::new(cw, ch, out, 0).expect("crop");
             }
             let png = sight_capture::encode_frame_png(&frame).expect("png");
             let stem = name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s);

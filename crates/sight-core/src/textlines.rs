@@ -125,7 +125,7 @@ impl Blob {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Line {
     x0: u16,
     y0: u16,
@@ -413,7 +413,6 @@ fn extract_blobs(
 fn group_lines(mut blobs: Vec<Blob>, cfg: &TextLineConfig) -> Vec<Line> {
     // Left to right; at equal x, taller first so stems claim a line before their dots.
     blobs.sort_unstable_by(|a, b| a.x0.cmp(&b.x0).then(b.h().cmp(&a.h())));
-    drop_frames(&mut blobs);
     let mut open: Vec<Line> = Vec::new();
     let mut closed: Vec<Line> = Vec::new();
 
@@ -440,23 +439,33 @@ fn group_lines(mut blobs: Vec<Blob>, cfg: &TextLineConfig) -> Vec<Line> {
             if overlap == 0 {
                 continue;
             }
-            let small = bh * 5 < lh * 2; // < 0.4 line height: punctuation, dots, accents
+            // Punctuation, dots, accents and glyph counters (< 0.4 line height) start lines
+            // of their own here; `merge_lines` folds them into the line around them. Joining
+            // them here would let avatars and pill outlines swallow the text beside them.
+            let small = bh * 5 < lh * 2;
             if small {
-                // Punctuation must sit inside the band of an established line (two or more
-                // glyphs: not an avatar or a pill outline), close to it.
-                let gap = (b.x0 as i32 - l.x1 as i32 - 1).max(0) as u32;
-                if l.members < 2 || overlap * 2 < bh || gap * 16 > lh * 6 {
-                    continue;
-                }
-            } else {
+                continue;
+            }
+            {
                 let mn = bh.min(lh);
                 let mx = bh.max(lh);
                 if mx * 2 > mn * 5 {
                     continue;
                 }
+                // Tall thin blobs (button sides, separators) only join text of similar height.
+                let thin_line = l.members == 1 && l.w() * 4 < lh;
+                let thin_blob = b.w() * 4 < bh;
+                if (thin_line || thin_blob) && mx * 8 > mn * 13 {
+                    continue;
+                }
                 if overlap * 10 < mn * 6 {
                     continue;
                 }
+            }
+            // A single blob that encloses this one is a frame (or the glyph whose counter
+            // this is): never extend it from inside.
+            if l.members == 1 && b.x0 > l.x0 && b.x1 < l.x1 && b.y0 > l.y0 && b.y1 < l.y1 {
+                continue;
             }
             let gap = (b.x0 as i32 - l.x1 as i32 - 1).max(0) as u32;
             if gap * 16 > lh.max(if small { 0 } else { bh }) * cfg.gap_num as u32 {
@@ -497,32 +506,6 @@ fn group_lines(mut blobs: Vec<Blob>, cfg: &TextLineConfig) -> Vec<Line> {
     merge_lines(closed, cfg)
 }
 
-/// Removes hollow blobs that enclose other blobs: button, input and card outlines drawn
-/// around their labels. `blobs` must be sorted by `x0`.
-fn drop_frames(blobs: &mut Vec<Blob>) {
-    let mut keep = alloc::vec![true; blobs.len()];
-    for (i, a) in blobs.iter().enumerate() {
-        let (w, h) = (a.w(), a.h());
-        if w < 12 || h < 12 {
-            continue;
-        }
-        // Edge pixels per box pixel, in 1/256: glyphs are dense, frames are mostly empty.
-        let density = (a.pixels as u64 * 256 / (w as u64 * h as u64)) as u32;
-        if density >= 96 {
-            continue;
-        }
-        let encloses = blobs[i + 1..]
-            .iter()
-            .take_while(|b| b.x0 < a.x1)
-            .any(|b| b.x0 > a.x0 && b.x1 < a.x1 && b.y0 > a.y0 && b.y1 < a.y1);
-        if encloses {
-            keep[i] = false;
-        }
-    }
-    let mut k = keep.iter();
-    blobs.retain(|_| *k.next().unwrap_or(&true));
-}
-
 /// Joins line fragments that sit on the same band and touch (an "i" dot that started a
 /// line of its own, a word split by a blob that went elsewhere).
 fn merge_lines(mut lines: Vec<Line>, cfg: &TextLineConfig) -> Vec<Line> {
@@ -547,9 +530,14 @@ fn merge_lines(mut lines: Vec<Line>, cfg: &TextLineConfig) -> Vec<Line> {
                 let mx = a.h().max(b.h());
                 // A fragment (dot, accent) inside the band of a much taller line, touching it.
                 let frag = if a.h() < b.h() { a } else { b };
-                let contained =
-                    frag.members <= 1 && overlap >= mn && mn * 5 < mx * 2 && gap * 16 <= lh * 4;
-                let same_band = overlap * 10 >= mn * 7 && mx * 2 <= mn * 5;
+                let contained = frag.members <= 1
+                    && overlap * 2 >= mn
+                    && mn * 5 < mx * 2
+                    && gap * 16 <= lh * 4;
+                // Tall thin singles (button sides, separators) only join similar heights.
+                let thin = |l: &Line| l.members == 1 && l.w() * 4 < l.h();
+                let max_ratio_16 = if thin(&a) || thin(&b) { 26 } else { 40 };
+                let same_band = overlap * 10 >= mn * 7 && mx * 16 <= mn * max_ratio_16;
                 if (same_band || contained) && gap * 16 <= lh * cfg.gap_num as u32 {
                     let l = &mut lines[i];
                     l.x0 = l.x0.min(b.x0);
@@ -573,6 +561,39 @@ fn merge_lines(mut lines: Vec<Line>, cfg: &TextLineConfig) -> Vec<Line> {
 
 /// Step 5: drop lines that are not text.
 fn filter_lines(lines: Vec<Line>, cfg: &TextLineConfig) -> Vec<Line> {
+    let inside = |a: &Line, b: &Line| {
+        // `a` lies within `b`.
+        a.x0 >= b.x0 && a.x1 <= b.x1 && a.y0 >= b.y0 && a.y1 <= b.y1
+    };
+    let mut lines = lines;
+    lines.sort_unstable_by_key(|l| (l.x0, l.y0));
+    // Single blobs (or chains of much taller blobs) that enclose a line of text are frames
+    // (buttons, inputs, chips, avatar + pill rows): drop them. Then lines inside another line (glyph counters, fragments) are redundant.
+    let mut keep = alloc::vec![true; lines.len()];
+    for i in 0..lines.len() {
+        let a = lines[i];
+        let frames = lines[i + 1..]
+            .iter()
+            .take_while(|b| b.x0 <= a.x1)
+            .any(|b| b.members >= 2 && inside(b, &a) && (a.members == 1 || b.h() * 2 <= a.h()));
+        if frames {
+            keep[i] = false;
+        }
+    }
+    for i in 0..lines.len() {
+        if !keep[i] {
+            continue;
+        }
+        let a = lines[i];
+        let contained = (0..lines.len()).any(|j| {
+            j != i && keep[j] && inside(&a, &lines[j]) && (lines[j] != a || j < i)
+        });
+        if contained {
+            keep[i] = false;
+        }
+    }
+    let mut k = keep.into_iter();
+    lines.retain(|_| k.next().unwrap_or(true));
     lines
         .into_iter()
         .filter(|l| {
