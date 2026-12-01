@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use sight_capture::decode_encoded_frame;
 use sight_core::{BoundingBox, ElementRole, RawFrame, UiElement};
-use sight_tier1::{render_text_5x7, SceneMode, Tier1Config, Tier1Engine, WorkCounters};
+use sight_tier1::{cost, render_text_5x7, SceneMode, Tier1Config, Tier1Engine};
 
 fn fill(frame: &mut RawFrame, b: BoundingBox, f: impl Fn([u8; 4]) -> [u8; 4]) {
     let x0 = b.x.max(0.0) as u32;
@@ -123,6 +123,8 @@ fn main() {
     let engine = Tier1Engine::new(Tier1Config { models_dir, ..Tier1Config::default() }).expect("tier1");
     engine.warm_up();
 
+    let mut gflops: Vec<f64> = Vec::new();
+    let mut gflops_exact: Vec<f64> = Vec::new();
     let mut tot_full = 0.0f64;
     let mut tot_incr = 0.0f64;
     let mut tot_full_exact = 0.0f64;
@@ -137,11 +139,10 @@ fn main() {
         let bytes = std::fs::read(format!("test-set/{name}")).expect("read image");
         let base = Arc::new(decode_encoded_frame(&bytes, 0).expect("decode"));
         // Cold full analysis: the reference cost of one frame.
-        let w0 = WorkCounters::now();
-        let (els0, mut scene, _) = engine.analyze_scene(&base, None, None).expect("full");
-        let full_cost = WorkCounters::now().since(&w0);
-        let full_flops = full_cost.estimated_flops(false);
-        let full_flops_exact = full_cost.estimated_flops(true);
+        let (els0, mut scene, base_stats) = engine.analyze_scene(&base, None, None).expect("full");
+        let full_flops = base_stats.work.total_flops as f64;
+        let full_flops_exact = full_flops;
+        println!("{name}: cold full frame {:.1} GFLOPs ({} detector runs, {} text det runs, {} lines)", full_flops / 1e9, base_stats.work.det_runs, base_stats.work.ocr_det_runs, base_stats.work.rec_lines);
         let mut frame = (*base).clone();
         let mut prev_els = els0;
         for edit in edits() {
@@ -160,8 +161,10 @@ fn main() {
             n_full += full.len();
             m_incr += mi;
             n_incr += inc.len();
-            let flops = stats.work.estimated_flops(false);
-            let flops_exact = stats.work.estimated_flops(true);
+            let flops = stats.work.total_flops as f64;
+            let flops_exact = stats.exact_size_flops;
+            gflops.push(flops / 1e9);
+            gflops_exact.push(flops_exact / 1e9);
             tot_full += full_flops;
             tot_incr += flops;
             tot_full_exact += full_flops_exact;
@@ -191,9 +194,9 @@ fn main() {
                 100.0 * mi as f64 / inc.len().max(1) as f64,
                 t_inc,
                 t_full,
-                stats.work.detector_runs,
-                stats.work.rec_items,
-                stats.work.rec_cache_hits,
+                stats.work.det_runs,
+                stats.work.rec_lines,
+                stats.rec_cache_hits,
             );
             if std::env::var_os("INCR_VERBOSE").is_some() {
                 for x in full.iter().filter(|x| !inc.iter().any(|y| x.bounds.iou(&y.bounds) >= 0.6 && x.role == y.role && norm(x.label.as_deref()) == norm(y.label.as_deref()))) {
@@ -221,6 +224,22 @@ fn main() {
             100.0 * *m as f64 / (*nf).max(1) as f64
         );
     }
+    let med = |v: &mut Vec<f64>| {
+        v.sort_by(|a, b| a.total_cmp(b));
+        v.get(v.len() / 2).copied().unwrap_or(0.0)
+    };
+    let mean_g = gflops.iter().sum::<f64>() / gflops.len().max(1) as f64;
+    let mean_ge = gflops_exact.iter().sum::<f64>() / gflops_exact.len().max(1) as f64;
+    println!(
+        "per incremental frame: mean {:.1} GFLOPs (median {:.1}) as run; exact-size inputs mean {:.2} GFLOPs (median {:.2}); ESP32-S3 at {:.2} GFLOP/s: {:.1} s as run, {:.2} s exact-size",
+        mean_g,
+        med(&mut gflops),
+        mean_ge,
+        med(&mut gflops_exact),
+        cost::ESP32_S3_FLOPS / 1e9,
+        mean_g * 1e9 / cost::ESP32_S3_FLOPS,
+        mean_ge * 1e9 / cost::ESP32_S3_FLOPS
+    );
     println!(
         "TOTAL work(as run)={:.1}% work(exact-size)={:.2}% of full; elements: full matched by incremental {:.1}% ({}/{}), incremental matched by full {:.1}% ({}/{})",
         100.0 * tot_incr / tot_full,

@@ -116,13 +116,6 @@ impl OnnxUiDetector {
         let mut cur = pool.pop().unwrap_or_default();
         let mut next = pool.pop().unwrap_or_default();
 
-        for tile in tiles {
-            let dst = YOLO_INPUT_SIZE as f32;
-            let scale = (dst / tile.width).min(dst / tile.height);
-            let content = (tile.width * scale).round().clamp(1.0, dst) as u64
-                * (tile.height * scale).round().clamp(1.0, dst) as u64;
-            crate::work::add_detector_run(content);
-        }
         let mut combined = Vec::new();
         let mut result = Ok(());
         let t_pre = std::time::Instant::now();

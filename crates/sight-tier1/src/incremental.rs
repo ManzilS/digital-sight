@@ -212,6 +212,37 @@ pub(crate) fn detector_windows(region: &BoundingBox, frame_w: u32, frame_h: u32)
     crate::detector::generate_sahi_tiles(grown, ww, wh, crate::detector::SAHI_OVERLAP)
 }
 
+/// FLOPs of an incremental call if the UI detector and text detector ran on inputs the size
+/// of the regions (at full-frame scale) rather than fixed 640x640 windows and padded text
+/// detector buckets. Recognition is counted as run.
+pub(crate) fn exact_size_flops(
+    regions: &[BoundingBox],
+    frame_w: u32,
+    frame_h: u32,
+    detector: bool,
+    work: &crate::cost::CostCounters,
+) -> f64 {
+    let area = total_area(regions) as f64;
+    let (fw, fh) = (frame_w as f32, frame_h as f32);
+    let det_scale = if fw <= SAHI_TRIGGER_DIM && fh <= SAHI_TRIGGER_DIM {
+        640.0 / fw.max(fh)
+    } else {
+        (640.0 / SAHI_TILE_W).min(640.0 / SAHI_TILE_H)
+    } as f64;
+    let det = if detector {
+        area * det_scale * det_scale * crate::cost::DET_FLOPS_PER_PX
+    } else {
+        0.0
+    };
+    let ocr_det = if work.ocr_det_runs > 0 {
+        area * crate::cost::OCR_DET_FLOPS_PER_PX
+            + regions.len() as f64 * crate::cost::OCR_DET_FLOPS_CONST
+    } else {
+        0.0
+    };
+    det + ocr_det + work.ocr_rec_flops as f64
+}
+
 /// Total area of boxes that don't overlap each other.
 pub(crate) fn total_area(boxes: &[BoundingBox]) -> f32 {
     boxes.iter().map(BoundingBox::area).sum()

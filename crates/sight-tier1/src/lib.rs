@@ -1,9 +1,9 @@
+pub mod cost;
 mod detector;
 mod fallback;
 mod incremental;
 mod ocr;
 mod ort_backend;
-mod work;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -17,7 +17,6 @@ use crate::fallback::analyze_structural_and_fuse;
 use crate::ocr::OnnxOcrEngine;
 
 pub use crate::ocr::{render_text_5x7, TextSpan};
-pub use crate::work::WorkCounters;
 
 /// Raw Tier 1 outputs (UI detections and recognized text lines) of one whole frame, kept so
 /// the next frame only re-reads what changed. Fusing them gives the frame's elements.
@@ -61,8 +60,21 @@ pub struct SceneStats {
     pub regions: Vec<BoundingBox>,
     /// UI detector windows run (0 for a full run, which uses its own tiling).
     pub detector_windows: usize,
-    /// Model work, as counted by [`WorkCounters`] around this call.
-    pub work: WorkCounters,
+    /// Model work, as counted by [`cost`] around this call (global counters: valid when
+    /// frames are analyzed one at a time).
+    pub work: cost::CostCounters,
+    /// Text lines answered from the recognition cache during this call.
+    pub rec_cache_hits: u64,
+    /// FLOPs this call would take if each model ran on inputs exactly the size of the
+    /// re-read regions (at the scale the full frame uses) instead of its fixed input sizes:
+    /// what fully convolutional, dynamic-shape exports would cost. Equals `work` for full
+    /// runs and is 0 for unchanged frames.
+    pub exact_size_flops: f64,
+}
+
+/// Text lines answered from the recognition cache so far (cumulative, process-wide).
+pub fn rec_cache_hits() -> u64 {
+    crate::ocr::REC_CACHE_HITS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Above this share of changed tiles (or of re-read area) a frame is analyzed in full: the
@@ -272,7 +284,8 @@ impl Tier1Engine {
         query: Option<&QueryRequest>,
     ) -> Result<(Vec<UiElement>, Tier1Scene, SceneStats), Tier1Error> {
         validate_input(frame, query)?;
-        let before = WorkCounters::now();
+        let before = cost::snapshot();
+        let hits_before = rec_cache_hits();
         let view = frame.as_view();
         let (w, h) = (frame.width, frame.height);
         let frame_area = w as f32 * h as f32;
@@ -300,8 +313,12 @@ impl Tier1Engine {
                 dirty: whole.clone(),
                 regions: whole,
                 detector_windows: 0,
-                work: WorkCounters::now().since(&before),
+                work: cost::snapshot().since(&before),
+                rec_cache_hits: rec_cache_hits() - hits_before,
+                exact_size_flops: 0.0,
             };
+            let mut stats = stats;
+            stats.exact_size_flops = stats.work.total_flops as f64;
             Ok((elements, scene, stats))
         };
 
@@ -324,7 +341,9 @@ impl Tier1Engine {
                 dirty,
                 regions: Vec::new(),
                 detector_windows: 0,
-                work: WorkCounters::now().since(&before),
+                work: cost::snapshot().since(&before),
+                rec_cache_hits: rec_cache_hits() - hits_before,
+                exact_size_flops: 0.0,
             };
             return Ok((elements, scene, stats));
         }
@@ -393,8 +412,18 @@ impl Tier1Engine {
             dirty,
             regions,
             detector_windows: windows.len(),
-            work: WorkCounters::now().since(&before),
+            work: cost::snapshot().since(&before),
+            rec_cache_hits: rec_cache_hits() - hits_before,
+            exact_size_flops: 0.0,
         };
+        let mut stats = stats;
+        stats.exact_size_flops = crate::incremental::exact_size_flops(
+            &stats.regions,
+            w,
+            h,
+            self.detector.is_some(),
+            &stats.work,
+        );
         Ok((elements, scene, stats))
     }
 
