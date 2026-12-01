@@ -61,7 +61,7 @@ fn env_cfg() -> TextLineConfig {
         )*};
     }
     f!(max_run, min_blob_h, max_blob_h, gap_num, gap_abs, gap_big_num, min_line_h, max_line_h, min_density,
-       max_density, single_min_aspect, out_h_num, out_h_add, pad_x);
+       max_density, single_min_aspect, rescans, out_h_num, out_h_add, pad_x);
     c
 }
 

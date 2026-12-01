@@ -66,6 +66,8 @@ pub struct TextLineConfig {
     /// A line made of a single blob must be at least this wide relative to its height
     /// (1/16 units); narrower ones are usually icons.
     pub single_min_aspect: u16,
+    /// Rescans (at 2x, 3x the thresholds) of components taller than `max_blob_h`.
+    pub rescans: u16,
     /// Output box height = `out_h_num / 16 * line_h + out_h_add` (centred on the line):
     /// fitted to DBNet, whose boxes are tighter than the edge mask on large text.
     pub out_h_num: u16,
@@ -90,6 +92,7 @@ impl Default for TextLineConfig {
             min_density: 40,
             max_density: 256,
             single_min_aspect: 8,
+            rescans: 2,
             out_h_num: 10,
             out_h_add: 9,
             pad_x: 2,
@@ -461,7 +464,7 @@ fn collect_blobs(
     stats: &mut TextLineStats,
 ) -> Vec<Blob> {
     let (mut blobs, mut giants) = extract_blobs(frame, rx0, ry0, rw, rh, cfg, stats);
-    for level in 2..4u16 {
+    for level in 2..2 + cfg.rescans {
         if giants.is_empty() {
             break;
         }

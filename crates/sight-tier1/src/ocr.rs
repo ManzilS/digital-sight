@@ -116,7 +116,7 @@ impl OnnxOcrEngine {
         };
         let t_det = std::time::Instant::now();
         let boxes = if crate::classical_text_det() {
-            sight_core::find_text_lines(frame, clamped)
+            crate::classical_text_lines(frame, clamped)
         } else if let Some(det) = &self.det_session {
             detect_text_boxes_dbnet(det, frame, clamped)?
         } else {
