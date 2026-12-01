@@ -1,7 +1,7 @@
 use sight_core::{
     apply_spatial_icon_priors, classify_icon_crop, detect_checkbox, fuzzy_match_score, BoundingBox,
-    ClassicalProposer, ElementRole, ElementState, Proposal, QueryRequest, RawFrameView, TierLevel,
-    UiElement,
+    ClassicalProposer, ElementPart, ElementRole, ElementState, PartKind, Proposal, QueryRequest,
+    RawFrameView, TierLevel, UiElement,
 };
 
 use crate::detector::RawDetection;
@@ -232,6 +232,9 @@ pub(crate) fn analyze_structural_and_fuse(
         }
         let mut label: Option<String> = None;
         let mut label_conf = 0.0_f32;
+        // Text that sits outside the control's box (a caption under an icon, a label beside
+        // it) is kept as its own part, so an agent can aim at the text (e.g. to rename).
+        let mut text_part: Option<(BoundingBox, String)> = None;
 
         // Punctuation-only spans (".", ".::.") are OCR noise, not text: treat the control as
         // unlabeled so it still gets its own interior read below.
@@ -300,6 +303,9 @@ pub(crate) fn analyze_structural_and_fuse(
                             confidence: conf,
                             provenance: TierLevel::T1Onnx,
                             state: Some(estimate_button_state(frame, s_bounds, &s_hsv)),
+                            parts: Vec::new(),
+                            group: None,
+                            region: None,
                         };
                         if elem.validate().is_ok() {
                             elements.push(elem);
@@ -319,6 +325,24 @@ pub(crate) fn analyze_structural_and_fuse(
             if !joined.is_empty() {
                 label = Some(joined);
                 label_conf = avg_conf;
+            }
+            // Icons always get a Text part: the detector often draws one box around a desktop
+            // shortcut's picture and its caption together, so "outside the box" isn't enough.
+            let outside: Vec<&(BoundingBox, String, f32)> = attached
+                .iter()
+                .filter(|(b, _, _)| !span_inside_control(b, &bounds))
+                .collect();
+            let text_spans: Vec<&(BoundingBox, String, f32)> = if !outside.is_empty() {
+                outside
+            } else if role == ElementRole::Icon {
+                attached.iter().collect()
+            } else {
+                Vec::new()
+            };
+            if let Some(first) = text_spans.first() {
+                let area = text_spans.iter().skip(1).fold(first.0, |acc, (b, _, _)| acc.union(b));
+                let text = text_spans.iter().map(|(_, t, _)| t.as_str()).collect::<Vec<_>>().join(" ");
+                text_part = Some((area, text));
             }
         } else if onnx_ocr.is_none() {
             // In offline 5x7 fallback mode, also probe interior button crop directly (with 4px border inset).
@@ -402,6 +426,26 @@ pub(crate) fn analyze_structural_and_fuse(
             query,
         );
 
+        let parts = match text_part {
+            Some((text_bounds, text)) => {
+                let main_kind = if role == ElementRole::Icon { PartKind::Icon } else { PartKind::Control };
+                // When the caption sits in the lower part of the same box, the picture is the
+                // part above it.
+                let above = text_bounds.y - bounds.y;
+                let main_bounds = if bounds.contains(text_bounds.x + text_bounds.width / 2.0, text_bounds.y + text_bounds.height / 2.0)
+                    && above >= bounds.height * 0.3
+                {
+                    BoundingBox::new(bounds.x, bounds.y, bounds.width, above).unwrap_or(bounds)
+                } else {
+                    bounds
+                };
+                vec![
+                    ElementPart::new(main_kind, None, main_bounds),
+                    ElementPart::new(PartKind::Text, Some(text), text_bounds),
+                ]
+            }
+            None => Vec::new(),
+        };
         let elem = UiElement {
             id: format!("t1:{idx}"),
             role,
@@ -412,6 +456,9 @@ pub(crate) fn analyze_structural_and_fuse(
             confidence: conf,
             provenance: TierLevel::T1Onnx,
             state: elem_state,
+            parts,
+            group: None,
+            region: None,
         };
         if elem.validate().is_ok() {
             elements.push(elem);
@@ -447,6 +494,9 @@ pub(crate) fn analyze_structural_and_fuse(
             confidence: conf,
             provenance: TierLevel::T1Onnx,
             state: None,
+            parts: Vec::new(),
+            group: None,
+            region: None,
         };
         if elem.validate().is_ok() {
             elements.push(elem);
@@ -541,6 +591,7 @@ pub(crate) fn analyze_structural_and_fuse(
     let mut deduped: Vec<UiElement> = Vec::with_capacity(elements.len());
     for mut cand in elements {
         let mut drop_cand = false;
+        let mut kept_idx = 0usize;
         let mut i = 0usize;
         while i < deduped.len() {
             let kept = &deduped[i];
@@ -549,6 +600,7 @@ pub(crate) fn analyze_structural_and_fuse(
 
             if iou >= 0.55 {
                 drop_cand = true;
+                kept_idx = i;
                 break;
             }
 
@@ -557,6 +609,7 @@ pub(crate) fn analyze_structural_and_fuse(
                 .max(containment_ratio(&kept.bounds, &cand.bounds));
             if same_label && (iou >= 0.30 || max_cont >= 0.65) {
                 drop_cand = true;
+                kept_idx = i;
                 break;
             }
 
@@ -567,6 +620,7 @@ pub(crate) fn analyze_structural_and_fuse(
                 && containment_ratio(&cand.bounds, &kept.bounds) >= 0.80
             {
                 drop_cand = true;
+                kept_idx = i;
                 break;
             }
             if cand.role == ElementRole::Icon
@@ -575,7 +629,10 @@ pub(crate) fn analyze_structural_and_fuse(
                 && containment_ratio(&kept.bounds, &cand.bounds) >= 0.80
             {
                 cand.confidence = cand.confidence.max(kept.confidence);
-                deduped.remove(i);
+                let removed = deduped.remove(i);
+                if cand.parts.is_empty() {
+                    cand.parts = removed.parts;
+                }
                 continue;
             }
 
@@ -587,6 +644,7 @@ pub(crate) fn analyze_structural_and_fuse(
                         && kept.bounds.area() <= cand.bounds.area() * 3.5));
             if kept_wraps_cand {
                 drop_cand = true;
+                kept_idx = i;
                 break;
             }
 
@@ -598,7 +656,10 @@ pub(crate) fn analyze_structural_and_fuse(
                         && cand.bounds.area() <= kept.bounds.area() * 3.5));
             if cand_wraps_kept {
                 cand.confidence = cand.confidence.max(kept.confidence);
-                deduped.remove(i);
+                let removed = deduped.remove(i);
+                if cand.parts.is_empty() {
+                    cand.parts = removed.parts;
+                }
                 continue;
             }
 
@@ -612,6 +673,7 @@ pub(crate) fn analyze_structural_and_fuse(
                 .is_some()
             {
                 drop_cand = true;
+                kept_idx = i;
                 break;
             }
             if cand.role == ElementRole::Icon
@@ -624,7 +686,10 @@ pub(crate) fn analyze_structural_and_fuse(
                 .is_some()
             {
                 cand.confidence = cand.confidence.max(kept.confidence);
-                deduped.remove(i);
+                let removed = deduped.remove(i);
+                if cand.parts.is_empty() {
+                    cand.parts = removed.parts;
+                }
                 continue;
             }
 
@@ -632,6 +697,8 @@ pub(crate) fn analyze_structural_and_fuse(
         }
         if !drop_cand {
             deduped.push(cand);
+        } else if deduped[kept_idx].parts.is_empty() && !cand.parts.is_empty() {
+            deduped[kept_idx].parts = cand.parts;
         }
     }
 

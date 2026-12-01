@@ -121,6 +121,66 @@ The server can capture your screen, so every API call needs a bearer token:
 - `SIGHT_WARMUP=0`: skip the startup warm-up. By default the server compiles the GPU kernels for the common input shapes in the background at startup (about 3.5 s), so the first queries don't pay for it.
 - `SIGHT_PROFILE=1`: prints per-stage Tier 1 timings (detector, OCR detection, OCR recognition, fusion) to stderr, plus each new per-shape session.
 
+### Element parts
+
+Some elements are made of more than one visible piece, and they list them in `parts`, each with its own `bounds` and `safe_point`. A desktop shortcut, for example, has an `Icon` part (the picture) and a `Text` part (its caption). The element's own `bounds` stays the main clickable box. `parts` is left out of the JSON when an element has none.
+
+```json
+{"label": "Recycle Bin", "role": "Icon", "bounds": {"x": 0, "y": 47, "width": 71, "height": 73},
+ "parts": [
+   {"kind": "Icon", "bounds": {"x": 0, "y": 47, "width": 71, "height": 53}, "safe_point": {"...": "..."}},
+   {"kind": "Text", "label": "Recycle Bin", "bounds": {"x": 2, "y": 100, "width": 65, "height": 16}, "safe_point": {"...": "..."}}
+ ]}
+```
+
+To aim at one piece, add `"part": "Text"` (or `"Icon"`, or `"Control"`) to a query, as in `POST /sessions/{id}/query {"target": "Recycle Bin", "part": "Text"}`. Each candidate that has that part comes back with the part's box and safe point, which is where you click to rename the shortcut. Candidates without that part are unchanged.
+
+Parts come from the fusion step that attaches text to controls:
+
+- Icons always split into the picture and their caption, including when the detector drew one box around both.
+- Other controls get a `Text` part only when their label sits outside their box, such as a label beside a small icon.
+- Text inside a button is not a separate part.
+
+### Layout groups
+
+An observation also lists `groups`: sets of elements that belong together, found from their positions. Each member's `group` field holds its group's id, and a query answer includes the groups of its candidates.
+
+| `kind` | What it finds | Example |
+|---|---|---|
+| `WindowControls` | Minimize, maximize (or restore) and close side by side. | The top-right trio of a window, labeled `"window controls"`. |
+| `Grid` | Same-size icons in at least 2 rows and 2 columns. | Desktop shortcuts, app grids. |
+| `Row` | 3 or more similar-height elements in a line with small gaps. | Taskbar, toolbar, tab strip, one file row in Explorer. |
+| `Column` | 3 or more similar-height elements stacked with aligned left edges. | Sidebar, list, a column of dates. |
+
+```json
+{"id": "window-controls@1752,248", "kind": "WindowControls", "label": "window controls",
+ "bounds": {"x": 1756, "y": 253, "width": 113, "height": 33},
+ "members": ["t1:12", "t1:13", "t1:14"]}
+```
+
+Members are in reading order. Each element joins at most one group, and the kinds are tried in the order above. A group's id comes from its kind and position, so it stays the same across frames while the layout doesn't move. The grouping runs in `sight-core` (`layout.rs`) whenever an observation is published.
+
+### Regions
+
+An observation also lists `regions`: the windows and system bars on screen. Each element's `region` field holds the id of the region it's in, and a query answer includes the regions of its candidates. So "Close" comes back as the close button of the window titled "Downloads", not just a close button somewhere.
+
+| `kind` | How it's found | `label` |
+|---|---|---|
+| `Window` | From the window's minimize / maximize / close trio, which marks its top-right corner. The left edge is where the title bar's color ends, walking left along it. The bottom is where the seam between the window's border and the desktop ends. A maximized window runs down to the taskbar. | The first text in the title bar. |
+| `SystemBar` | A layout row along the bottom of the screen (or the top of a portrait screen). | `"taskbar"`, `"navigation bar"` or `"status bar"` |
+
+```json
+{"id": "window@816,248", "kind": "Window", "label": "Downloads",
+ "bounds": {"x": 821, "y": 253, "width": 1048, "height": 640}}
+```
+
+An element whose center is in several regions gets the smallest one, so a window in front wins over the one behind it. Elements outside every region, like desktop icons or a page screenshot with no window frame, have no `region`.
+
+Not covered yet:
+
+- Windows without a minimize / maximize / close trio, such as dialogs, popups and notifications.
+- Panels inside a window, such as a sidebar or the file list.
+
 ### Conditional observe
 
 `GET /sessions/{id}/observe?if_sequence=N&if_epoch=E` returns `304 Not Modified` only when the current frame is the one that observation `E:N` described. The frame is always captured first. Pass `if_epoch` too: sequence numbers restart after a reset, so without it a 304 is only possible before the first reset. A repeat observe of an unchanged frame returns the cached observation without re-running Tier 1.

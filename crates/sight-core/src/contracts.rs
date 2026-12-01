@@ -308,6 +308,100 @@ impl TierLevel {
     }
 }
 
+/// What a piece of an element is: the picture, the text, or the clickable control itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PartKind {
+    Icon,
+    Text,
+    Control,
+}
+
+/// One visible piece of an element, with its own box. A desktop shortcut has an Icon part
+/// (open or drag it) and a Text part (its caption, which is where you click to rename it).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ElementPart {
+    pub kind: PartKind,
+    #[serde(default)]
+    pub label: Option<String>,
+    pub bounds: BoundingBox,
+    #[serde(default)]
+    pub safe_point: Option<SafePoint>,
+}
+
+impl ElementPart {
+    pub fn new(kind: PartKind, label: Option<String>, bounds: BoundingBox) -> Self {
+        let safe_point = bounds
+            .safe_interior_point(1.0)
+            .or_else(|| bounds.safe_interior_point(0.0));
+        Self { kind, label, bounds, safe_point }
+    }
+}
+
+/// A kind of layout set (see `layout::group_elements`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GroupKind {
+    /// Minimize, maximize (or restore) and close side by side.
+    WindowControls,
+    /// Same-size icons in rows and columns, like desktop shortcuts.
+    Grid,
+    /// Elements in a line left to right: toolbars, menu bars, tab strips.
+    Row,
+    /// Elements stacked with aligned left edges: sidebars, lists.
+    Column,
+}
+
+impl GroupKind {
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::WindowControls => "window-controls",
+            Self::Grid => "grid",
+            Self::Row => "row",
+            Self::Column => "column",
+        }
+    }
+}
+
+/// A set of elements that belong together. `members` are element ids in reading order, and
+/// `bounds` covers them all.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ElementGroup {
+    pub id: String,
+    pub kind: GroupKind,
+    #[serde(default)]
+    pub label: Option<String>,
+    pub bounds: BoundingBox,
+    pub members: Vec<String>,
+}
+
+/// A kind of screen region (see `regions::find_regions`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RegionKind {
+    /// An application window, found from its minimize / maximize / close buttons.
+    Window,
+    /// A taskbar, phone navigation bar or status bar.
+    SystemBar,
+}
+
+impl RegionKind {
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Window => "window",
+            Self::SystemBar => "system-bar",
+        }
+    }
+}
+
+/// An area of the screen elements can be in: a window or a system bar. `label` is the window's
+/// title, or the bar's name ("taskbar", "status bar", "navigation bar").
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Region {
+    pub id: String,
+    pub kind: RegionKind,
+    #[serde(default)]
+    pub label: Option<String>,
+    pub bounds: BoundingBox,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UiElement {
     pub id: String,
@@ -320,9 +414,38 @@ pub struct UiElement {
     pub provenance: TierLevel,
     #[serde(default)]
     pub state: Option<ElementState>,
+    /// The pieces this element is made of, when it has more than one (an icon and its caption,
+    /// a control and the label beside it). Empty for simple elements. `bounds` stays the
+    /// element's main clickable box.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<ElementPart>,
+    /// Id of the layout group this element belongs to (see `ObservationEnvelope::groups`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Id of the region (window or system bar) this element is in (see
+    /// `ObservationEnvelope::regions`). None for elements on the desktop or a plain page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
 }
 
 impl UiElement {
+    pub fn part(&self, kind: PartKind) -> Option<&ElementPart> {
+        self.parts.iter().find(|p| p.kind == kind)
+    }
+
+    /// Points the element at one of its parts: `bounds` and `safe_point` become the part's.
+    /// Returns false (and changes nothing) if the element has no such part. Any calibrated
+    /// target is cleared, since it was computed for the old point.
+    pub fn focus_part(&mut self, kind: PartKind) -> bool {
+        let Some(part) = self.part(kind).cloned() else {
+            return false;
+        };
+        self.bounds = part.bounds;
+        self.safe_point = part.safe_point;
+        self.calibrated = None;
+        true
+    }
+
     pub fn validate(&self) -> Result<(), CoreError> {
         if self.id.trim().is_empty() {
             return Err(CoreError::InvalidArgument("element id cannot be empty"));
@@ -374,6 +497,12 @@ pub struct ObservationEnvelope {
     pub health: FrameHealth,
     pub elements: Vec<UiElement>,
     pub dirty_regions: Vec<BoundingBox>,
+    /// Layout groups found among `elements`; each member's `group` names its group.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<ElementGroup>,
+    /// Windows and system bars; each element's `region` names the one it's in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<Region>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -382,6 +511,10 @@ pub struct QueryRequest {
     pub role_hint: Option<ElementRole>,
     pub min_confidence: f32,
     pub max_tier: u8,
+    /// Ask for one part of the element (for example `Text` to rename a shortcut). Candidates
+    /// that have that part come back with its box and point; others are unchanged.
+    #[serde(default)]
+    pub part: Option<PartKind>,
 }
 
 impl QueryRequest {
@@ -408,7 +541,13 @@ impl QueryRequest {
             role_hint,
             min_confidence,
             max_tier,
+            part: None,
         })
+    }
+
+    pub fn with_part(mut self, part: Option<PartKind>) -> Self {
+        self.part = part;
+        self
     }
 
     pub fn validate(&self) -> Result<(), CoreError> {
@@ -607,6 +746,9 @@ mod tests {
                 enabled: true,
                 checked: None,
             }),
+            parts: Vec::new(),
+            group: None,
+            region: None,
         };
         elem.validate().unwrap();
 
@@ -617,6 +759,8 @@ mod tests {
             health: FrameHealth::Clear,
             elements: vec![elem],
             dirty_regions: vec![bounds],
+            groups: Vec::new(),
+            regions: Vec::new(),
         };
         let json = serde_json::to_string(&env).unwrap();
         let decoded: ObservationEnvelope = serde_json::from_str(&json).unwrap();

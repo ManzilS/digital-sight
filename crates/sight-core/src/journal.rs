@@ -5,7 +5,8 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 use crate::contracts::{
-    BoundingBox, CoreError, ElementRole, FrameHealth, ObservationEnvelope, SessionRevision,
+    BoundingBox, CoreError, ElementRole, FrameHealth, ObservationEnvelope, RawFrameView,
+    SessionRevision,
     UiElement,
 };
 use crate::math::{fabsf, sqrtf};
@@ -301,6 +302,29 @@ impl SessionStore {
         dirty_regions: Vec<BoundingBox>,
         timestamp_ms: u64,
     ) -> Result<ObservationEnvelope, CoreError> {
+        self.publish_with_frame(
+            frame_width,
+            frame_height,
+            health,
+            elements,
+            dirty_regions,
+            timestamp_ms,
+            None,
+        )
+    }
+
+    /// Like `publish`, and with the frame's pixels also finds regions (windows, system bars).
+    #[allow(clippy::too_many_arguments)]
+    pub fn publish_with_frame(
+        &mut self,
+        frame_width: u32,
+        frame_height: u32,
+        health: FrameHealth,
+        mut elements: Vec<UiElement>,
+        dirty_regions: Vec<BoundingBox>,
+        timestamp_ms: u64,
+        frame: Option<RawFrameView<'_>>,
+    ) -> Result<ObservationEnvelope, CoreError> {
         if frame_width == 0 || frame_height == 0 {
             return Err(CoreError::InvalidFrame(
                 "frame width and height must be positive",
@@ -320,6 +344,13 @@ impl SessionStore {
             sequence: next_seq,
             timestamp_ms,
         };
+        let groups = crate::layout::group_elements(&mut elements);
+        let regions = match frame {
+            Some(f) if f.width == frame_width && f.height == frame_height => {
+                crate::regions::find_regions(f, &mut elements, &groups)
+            }
+            _ => Vec::new(),
+        };
         let envelope = ObservationEnvelope {
             revision,
             frame_width,
@@ -327,6 +358,8 @@ impl SessionStore {
             health,
             elements,
             dirty_regions,
+            groups,
+            regions,
         };
 
         self.journal.append(self.latest.as_ref(), &envelope)?;
@@ -594,6 +627,9 @@ mod tests {
             confidence: 0.9,
             provenance: TierLevel::T0Memory,
             state: None,
+            parts: Vec::new(),
+            group: None,
+            region: None,
         }
     }
 

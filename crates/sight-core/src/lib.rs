@@ -54,13 +54,16 @@ pub mod contracts;
 pub mod decision;
 pub mod icons;
 pub mod journal;
+pub mod layout;
+pub mod regions;
 pub mod memory;
 pub mod tier0;
 
 pub use calibration::Homography3x3;
 pub use contracts::{
-    BoundingBox, CalibratedTarget, CoordinateSpace, CoreError, ElementRole, ElementState,
-    FrameHealth, ObservationEnvelope, QueryRequest, QueryResult, QueryStatus, RawFrame,
+    BoundingBox, CalibratedTarget, CoordinateSpace, CoreError, ElementGroup, ElementPart,
+    ElementRole, ElementState, FrameHealth, GroupKind, ObservationEnvelope, PartKind, QueryRequest, Region,
+    RegionKind, QueryResult, QueryStatus, RawFrame,
     RawFrameView, SafePoint, SessionRevision, TierLevel, UiElement,
 };
 pub use decision::{DecisionContext, DecisionFeatures, DecisionOutput, DecisionRouter, RouteAction};

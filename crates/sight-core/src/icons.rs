@@ -1990,6 +1990,9 @@ mod tests {
                 confidence: 0.90,
                 provenance: TierLevel::T1Onnx,
                 state: None,
+                parts: Vec::new(),
+                group: None,
+                region: None,
             },
             UiElement {
                 id: "t1:min".to_string(),
@@ -2001,6 +2004,9 @@ mod tests {
                 confidence: 0.55,
                 provenance: TierLevel::T1Onnx,
                 state: None,
+                parts: Vec::new(),
+                group: None,
+                region: None,
             },
             UiElement {
                 id: "t1:max".to_string(),
@@ -2012,6 +2018,9 @@ mod tests {
                 confidence: 0.55,
                 provenance: TierLevel::T1Onnx,
                 state: None,
+                parts: Vec::new(),
+                group: None,
+                region: None,
             },
             UiElement {
                 id: "t1:cls".to_string(),
@@ -2023,6 +2032,9 @@ mod tests {
                 confidence: 0.55,
                 provenance: TierLevel::T1Onnx,
                 state: None,
+                parts: Vec::new(),
+                group: None,
+                region: None,
             },
         ];
 

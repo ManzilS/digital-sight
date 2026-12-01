@@ -267,7 +267,7 @@ fn regions_exceed_one(rois: &[BoundingBox]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sight_core::{ElementRole, TierLevel};
+    use sight_core::{ElementRole, PartKind, TierLevel};
 
     fn draw_rect(frame: &mut RawFrame, x0: u32, y0: u32, w: u32, h: u32, color: [u8; 4]) {
         for y in y0..(y0 + h).min(frame.height) {
@@ -347,6 +347,21 @@ mod tests {
         assert_eq!(top_icon.label.as_deref(), Some("CHROME"));
         assert!(top_icon.bounds.contains(72.0, 132.0));
         assert!(top_icon.confidence >= 0.85, "got {}", top_icon.confidence);
+
+        // The caption under the icon is kept as its own Text part, so an agent can click the
+        // text itself (to rename a shortcut). Text inside a button is not a separate part.
+        let icon_part = top_icon.part(PartKind::Icon).expect("icon part");
+        assert!(icon_part.bounds.contains(72.0, 132.0));
+        let text_part = top_icon.part(PartKind::Text).expect("text part");
+        assert_eq!(text_part.label.as_deref(), Some("CHROME"));
+        assert!(text_part.bounds.contains(70.0, 166.0), "{:?}", text_part.bounds);
+        assert!(!text_part.bounds.contains(72.0, 132.0));
+        assert!(top.parts.is_empty(), "{:?}", top.parts);
+
+        let mut focused = top_icon.clone();
+        assert!(focused.focus_part(PartKind::Text));
+        assert_eq!(focused.bounds, text_part.bounds);
+        assert!(focused.validate().is_ok());
     }
 
     #[test]

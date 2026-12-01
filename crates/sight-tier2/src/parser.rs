@@ -246,6 +246,9 @@ fn build_ui_element(
         confidence,
         provenance: TierLevel::T2Vlm,
         state: None,
+        parts: Vec::new(),
+        group: None,
+        region: None,
     }
 }
 

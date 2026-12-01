@@ -14,7 +14,7 @@ use sight_capture::{
 use sight_core::{
     fuzzy_match_score, BoundingBox, ClassicalProposer, CoordinateSpace, CoreError, Cursor,
     DecisionContext, DecisionFeatures, DecisionRouter, DiffEvent, ElementRole, FrameHealth,
-    Homography3x3, MemoryEntry, ObservationEnvelope, QueryRequest, QueryResult, QueryStatus,
+    ElementGroup, Homography3x3, MemoryEntry, ObservationEnvelope, PartKind, QueryRequest, Region, QueryResult, QueryStatus,
     RawFrame, ReadResult, ReplayBatch, RouteAction, SessionStore, TierLevel, TileDiffGate,
     UiElement, VisualMemory,
 };
@@ -157,6 +157,10 @@ pub struct QueryApiRequest {
     pub min_confidence: f32,
     #[serde(default = "default_max_tier")]
     pub max_tier: u8,
+    /// `"Text"`, `"Icon"` or `"Control"`: answer with that part of the element, e.g. the
+    /// caption of a desktop shortcut when the agent wants to rename it.
+    #[serde(default)]
+    pub part: Option<PartKind>,
 }
 
 fn default_min_confidence() -> f32 {
@@ -170,6 +174,7 @@ fn default_max_tier() -> u8 {
 impl QueryApiRequest {
     pub fn into_core(self) -> Result<QueryRequest, CoreError> {
         QueryRequest::new(self.target, self.role_hint, self.min_confidence, self.max_tier)
+            .map(|q| q.with_part(self.part))
     }
 }
 
@@ -180,6 +185,12 @@ pub struct QueryApiResponse {
     pub memory_entries: usize,
     pub memory_hits: u64,
     pub calibrated: bool,
+    /// The layout groups the candidates belong to (each candidate's `group` names one).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<ElementGroup>,
+    /// The regions (windows, system bars) the candidates are in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<Region>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -794,8 +805,7 @@ impl SightEngine {
         let envelope = publish_and_broadcast(
             &mut state,
             &session.events_tx,
-            frame.width,
-            frame.height,
+            &frame,
             diff_report.health,
             elements,
             diff_report.dirty_regions,
@@ -811,6 +821,59 @@ impl SightEngine {
     }
 
     pub async fn query_session(
+        &self,
+        id: &str,
+        req: QueryRequest,
+    ) -> Result<QueryApiResponse, EngineError> {
+        let part = req.part;
+        let mut resp = self.query_session_whole(id, req).await?;
+        let session = self.get_session(id).await?;
+        let state = session.state.lock().await;
+        // Groups are found when a scene is published; give each candidate the group of the
+        // matching scene element (same frame only) and return those groups with the answer.
+        if let Some(scene) = state.store.latest().filter(|env| env.revision == resp.result.revision) {
+            for el in &mut resp.result.candidates {
+                let twin = scene
+                    .elements
+                    .iter()
+                    .map(|s| (s.bounds.iou(&el.bounds), s))
+                    .filter(|(iou, _)| *iou >= 0.5)
+                    .max_by(|a, b| a.0.total_cmp(&b.0))
+                    .map(|(_, s)| s);
+                if el.group.is_none() {
+                    el.group = twin.and_then(|s| s.group.clone());
+                }
+                if el.region.is_none() {
+                    el.region = twin.and_then(|s| s.region.clone());
+                }
+                if let Some(r) = &el.region {
+                    if !resp.regions.iter().any(|x| &x.id == r) {
+                        if let Some(found) = scene.regions.iter().find(|x| &x.id == r) {
+                            resp.regions.push(found.clone());
+                        }
+                    }
+                }
+                if let Some(g) = &el.group {
+                    if !resp.groups.iter().any(|x| &x.id == g) {
+                        if let Some(found) = scene.groups.iter().find(|x| &x.id == g) {
+                            resp.groups.push(found.clone());
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(kind) = part {
+            for el in &mut resp.result.candidates {
+                if el.focus_part(kind) {
+                    calibrate_element(el, state.homography.as_ref());
+                }
+            }
+        }
+        drop(state);
+        Ok(resp)
+    }
+
+    async fn query_session_whole(
         &self,
         id: &str,
         req: QueryRequest,
@@ -913,6 +976,8 @@ impl SightEngine {
                             memory_entries: state.memory.len(),
                             memory_hits: state.memory_hits,
                             calibrated: state.homography.is_some(),
+                            groups: Vec::new(),
+                            regions: Vec::new(),
                         });
                     }
                 }
@@ -1037,6 +1102,15 @@ impl SightEngine {
                         confidence: m.combined_score.clamp(0.0, 1.0),
                         provenance: TierLevel::T0Memory,
                         state: None,
+                        // Memory matches only know the icon; take the parts (e.g. the caption)
+                        // from the same element in the current scene, when it's the same frame.
+                        parts: if diff_report.changed_tile_ratio == 0.0 {
+                            parts_from_scene(&m.bounds, &cached_scene_elements)
+                        } else {
+                            Vec::new()
+                        },
+                        group: None,
+                        region: None,
                     });
                 }
                 route_trace.push(format!(
@@ -1215,8 +1289,7 @@ impl SightEngine {
             let envelope = publish_and_broadcast(
                 &mut state,
                 &session.events_tx,
-                frame.width,
-                frame.height,
+                &frame,
                 diff_report.health.clone(),
                 kept_elements,
                 diff_report.dirty_regions,
@@ -1239,6 +1312,8 @@ impl SightEngine {
                 memory_entries: state.memory.len(),
                 memory_hits: state.memory_hits,
                 calibrated: state.homography.is_some(),
+                groups: Vec::new(),
+                regions: Vec::new(),
             });
         }
 
@@ -1315,8 +1390,7 @@ impl SightEngine {
             let envelope = publish_and_broadcast(
                 &mut state,
                 &session.events_tx,
-                frame.width,
-                frame.height,
+                &frame,
                 diff_report.health.clone(),
                 published_elements,
                 diff_report.dirty_regions,
@@ -1340,6 +1414,8 @@ impl SightEngine {
                 memory_entries: state.memory.len(),
                 memory_hits: state.memory_hits,
                 calibrated: state.homography.is_some(),
+                groups: Vec::new(),
+                regions: Vec::new(),
             });
         }
 
@@ -1562,8 +1638,7 @@ impl SightEngine {
                             let envelope = publish_and_broadcast(
                                 &mut state,
                                 &session.events_tx,
-                                frame.width,
-                                frame.height,
+                                &frame,
                                 diff_report.health.clone(),
                                 published_elements,
                                 diff_report.dirty_regions,
@@ -1591,6 +1666,8 @@ impl SightEngine {
                                 memory_entries,
                                 memory_hits,
                                 calibrated,
+                                groups: Vec::new(),
+                                regions: Vec::new(),
                             });
                         }
                         Ok(_) => {
@@ -1652,8 +1729,7 @@ impl SightEngine {
         let envelope = publish_and_broadcast(
             &mut state,
             &session.events_tx,
-            frame.width,
-            frame.height,
+            &frame,
             diff_report.health.clone(),
             published_elements,
             diff_report.dirty_regions,
@@ -1677,6 +1753,8 @@ impl SightEngine {
             memory_entries: state.memory.len(),
             memory_hits: state.memory_hits,
             calibrated: state.homography.is_some(),
+            groups: Vec::new(),
+            regions: Vec::new(),
         })
     }
 
@@ -2285,6 +2363,32 @@ fn classify_query_status(candidates: &[UiElement], min_confidence: f32) -> Query
     QueryStatus::Found
 }
 
+/// Parts of the scene element that is the same thing as `bounds` (IoU >= 0.5), if any.
+fn parts_from_scene(bounds: &BoundingBox, scene: &[UiElement]) -> Vec<sight_core::ElementPart> {
+    scene
+        .iter()
+        .filter(|el| !el.parts.is_empty())
+        .map(|el| (el.bounds.iou(bounds), el))
+        .filter(|(iou, _)| *iou >= 0.5)
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, el)| el.parts.clone())
+        .unwrap_or_default()
+}
+
+/// Maps the element's safe point and bounds through the calibration homography, if any.
+fn calibrate_element(el: &mut UiElement, homography: Option<&Homography3x3>) {
+    if let (Some(h), Some(sp)) = (homography, &el.safe_point) {
+        el.calibrated = h.map_safe_point(sp).ok().map(|mut cal| {
+            if cal.calibrated_bounds.is_none() {
+                cal.calibrated_bounds = map_calibrated_bounds(h, &el.bounds);
+            }
+            cal
+        });
+    } else {
+        el.calibrated = None;
+    }
+}
+
 fn apply_calibration_and_sanitize(
     elements: &mut Vec<UiElement>,
     frame: &RawFrame,
@@ -2311,16 +2415,7 @@ fn apply_calibration_and_sanitize(
             .filter(|sp| sp.is_valid() && el.bounds.contains(sp.x, sp.y))
             .or_else(|| el.bounds.safe_interior_point(1.0));
 
-        if let (Some(h), Some(sp)) = (homography, &el.safe_point) {
-            el.calibrated = h.map_safe_point(sp).ok().map(|mut cal| {
-                if cal.calibrated_bounds.is_none() {
-                    cal.calibrated_bounds = map_calibrated_bounds(h, &el.bounds);
-                }
-                cal
-            });
-        } else {
-            el.calibrated = None;
-        }
+        calibrate_element(&mut el, homography);
 
         if el.validate().is_ok() {
             sanitized.push(el);
@@ -2337,8 +2432,7 @@ fn apply_calibration_and_sanitize(
 fn publish_and_broadcast(
     state: &mut SessionState,
     events_tx: &broadcast::Sender<DiffEvent>,
-    frame_width: u32,
-    frame_height: u32,
+    frame: &RawFrame,
     health: FrameHealth,
     elements: Vec<UiElement>,
     dirty_regions: Vec<BoundingBox>,
@@ -2347,13 +2441,14 @@ fn publish_and_broadcast(
 ) -> Result<ObservationEnvelope, CoreError> {
     let prev_seq = state.store.sequence();
     let epoch = state.store.epoch();
-    let envelope = state.store.publish(
-        frame_width,
-        frame_height,
+    let envelope = state.store.publish_with_frame(
+        frame.width,
+        frame.height,
         health,
         elements,
         dirty_regions,
         timestamp_ms,
+        Some(frame.as_view()),
     )?;
     state.published_frame_hash = frame_hash;
 
