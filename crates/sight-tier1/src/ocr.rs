@@ -8,16 +8,26 @@ use crate::Tier1Error;
 const REC_HEIGHT: usize = 48;
 const REC_MAX_WIDTH: usize = 1280;
 const REC_MAX_BATCH: usize = 24;
-/// Recognizer batch size on DirectML; smaller remainders run as batches of 4, 2 or 1.
+/// Recognizer batch sizes on DirectML (one session per width bucket and batch size).
 const REC_DML_BATCH: usize = 8;
-/// Width of one recognizer input row. Text lines are packed side by side into rows this wide.
-const REC_ROW_WIDTH: usize = REC_MAX_WIDTH;
-/// Columns between two packed lines (half filled with each line's edge pixels).
-const REC_PACK_GAP: usize = 48;
-/// CTC steps read past each side of a packed line, so edge characters are not cut off.
-const REC_PACK_MARGIN_STEPS: usize = 1;
+const REC_DML_HALF_BATCH: usize = 4;
+/// Recognizer width buckets: each line is padded on the right to the smallest that fits.
+const REC_WIDTH_BUCKETS: [usize; 5] = [160, 320, 640, 960, 1280];
 const DET_MAX_TILE_DIM: f32 = 1280.0;
 const DET_MAX_SIDE: usize = 1280;
+
+/// Longest side of a text-detector input. `SIGHT_OCR_DET_MAX_SIDE` (multiple of 32,
+/// 320..=1280) lowers it for compute/accuracy sweeps; default 1280.
+fn det_max_side() -> usize {
+    static SIDE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *SIDE.get_or_init(|| {
+        std::env::var("SIGHT_OCR_DET_MAX_SIDE")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|&n| (320..=DET_MAX_SIDE).contains(&n) && n % 32 == 0)
+            .unwrap_or(DET_MAX_SIDE)
+    })
+}
 const DET_TILE_OVERLAP: f32 = 160.0;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -69,17 +79,18 @@ impl OnnxOcrEngine {
     }
 
     /// Runs the common DirectML input shapes once (the full-frame text detector tile, and the
-    /// recognizer's packed rows at batch 1, 2, 4 and `REC_DML_BATCH`), so each one's session is
+    /// recognizer's width buckets at each DirectML batch size), so each one's session is
     /// built and compiled before queries need it. Does nothing on CPU or in low-memory mode.
     pub fn warm_up(&self) {
         if crate::ort_backend::low_memory() {
             return;
         }
         if self.rec_session.provider_name() == "directml" {
-            // The main session takes the first shape at full speed: make that the full batch.
-            for n in [REC_DML_BATCH, 4, 2, 1] {
-                let input = vec![0.0_f32; n * 3 * REC_HEIGHT * REC_ROW_WIDTH];
-                let _ = self.rec_session.run_nchw([n, 3, REC_HEIGHT, REC_ROW_WIDTH], &input);
+            for w in REC_WIDTH_BUCKETS {
+                for n in [1, REC_DML_BATCH, REC_DML_HALF_BATCH] {
+                    let input = vec![0.0_f32; n * 3 * REC_HEIGHT * w];
+                    let _ = self.rec_session.run_nchw([n, 3, REC_HEIGHT, w], &input);
+                }
             }
         }
         // The text detector is left out on purpose: its large inputs make each extra session
@@ -88,7 +99,7 @@ impl OnnxOcrEngine {
         if let Some(det) = self.det_session.as_ref().filter(|d| d.provider_name() == "directml") {
             // The main session takes the first shape it sees at full speed: make that the
             // full-frame tile size.
-            let (h, w) = (DET_MAX_SIDE, DET_MAX_SIDE);
+            let (h, w) = (det_max_side(), det_max_side());
             let _ = det.run_nchw([1, 3, h, w], &vec![0.0_f32; 3 * h * w]);
         }
     }
@@ -133,26 +144,30 @@ impl OnnxOcrEngine {
         Ok(deduplicate_text_spans(spans, frame.width, frame.height))
     }
 
-    /// Recognizes text lines in batches. Each line is resized to height `REC_HEIGHT` and the
-    /// lines are packed side by side (widest first, first fit) into rows `REC_ROW_WIDTH` wide,
-    /// `REC_PACK_GAP` columns apart, so the recognizer runs one input shape with little padding
-    /// and few calls. Each line's text is decoded from the CTC steps over its own columns.
-    /// Lines wider than `REC_MAX_WIDTH` at that height are split into overlapping chunks and
-    /// stitched back; +2 px horizontal padding avoids clipping first/last letters.
+    /// Recognizes text lines in batches. Each line is resized to height `REC_HEIGHT`, padded on
+    /// the right (with its edge pixels) to its width bucket, and run alone in its batch row, so
+    /// it is read without any other line in view. Lines wider than `REC_MAX_WIDTH` at that
+    /// height are split into overlapping chunks and stitched back; +2 px horizontal padding
+    /// avoids clipping first/last letters.
+    ///
+    /// On DirectML each input shape runs fastest in a session of its own (see `OrtSession`) and
+    /// each session costs memory, so batches are `REC_DML_BATCH` or `REC_DML_HALF_BATCH` rows
+    /// (a remainder of 6 or 7 is padded to a full batch) or single lines. `SIGHT_LOW_MEMORY=1`
+    /// turns the extra sessions off, so it runs variable batches instead.
     fn recognize_crops_batched(
         &self,
         frame: RawFrameView<'_>,
         boxes: &[BoundingBox],
     ) -> Result<Vec<TextSpan>, Tier1Error> {
-        let (row_w, gap, margin) = (REC_ROW_WIDTH, REC_PACK_GAP, REC_PACK_MARGIN_STEPS);
         let t_pre = std::time::Instant::now();
         let mut chunk_results: std::collections::BTreeMap<usize, Vec<(usize, TextSpan)>> =
             std::collections::BTreeMap::new();
         // Recognizer results to remember, by input key.
         let mut fresh: Vec<(u64, Option<(String, f32)>)> = Vec::new();
-
-        // (orig_idx, chunk_idx, chunk box, content width at height 48, cache key)
-        let mut items: Vec<(usize, usize, BoundingBox, usize, u64)> = Vec::new();
+        // Per width bucket: (orig_idx, chunk_idx, chunk box, content width at height 48, cache key).
+        type RecItem = (usize, usize, BoundingBox, usize, u64);
+        let mut buckets: [Vec<RecItem>; REC_WIDTH_BUCKETS.len()] =
+            Default::default();
         let mut orig_bounds: Vec<Option<BoundingBox>> = vec![None; boxes.len()];
         for (orig_idx, &b) in boxes.iter().enumerate() {
             let Some(clamped) = b.clamp_to_frame(frame.width, frame.height) else {
@@ -182,106 +197,82 @@ impl OnnxOcrEngine {
                     }
                     continue;
                 }
-                items.push((orig_idx, chunk_idx, chunk_box, rec_content_width(chunk_box), key));
+                let cw = rec_content_width(chunk_box);
+                let k = REC_WIDTH_BUCKETS.iter().position(|&w| cw <= w).unwrap_or(REC_WIDTH_BUCKETS.len() - 1);
+                buckets[k].push((orig_idx, chunk_idx, chunk_box, cw, key));
             }
         }
 
-        // First-fit decreasing: widest lines first, each into the first row with room.
-        let mut order: Vec<usize> = (0..items.len()).collect();
-        order.sort_by(|&a, &b| items[b].3.cmp(&items[a].3).then(a.cmp(&b)));
-        let mut rows: Vec<(usize, Vec<(usize, usize)>)> = Vec::new(); // (used, [(item, x_off)])
-        for i in order {
-            let w = items[i].3;
-            let slot = rows.iter().position(|(used, _)| (*used + gap).next_multiple_of(8) + w <= row_w);
-            match slot {
-                Some(r) => {
-                    let x = (rows[r].0 + gap).next_multiple_of(8);
-                    rows[r].1.push((i, x));
-                    rows[r].0 = x + w;
-                }
-                None => rows.push((w, vec![(i, 0)])),
-            }
-        }
-
-        // Batch sizes: full batches of REC_DML_BATCH, the remainder split into powers of two
-        // (or rounded up when that wastes at most one row).
         let dml = self.rec_session.provider_name() == "directml" && !crate::ort_backend::low_memory();
-        let mut batches: Vec<(usize, usize)> = Vec::new(); // (first row, run_n)
-        let mut start = 0;
-        while start < rows.len() {
-            let left = rows.len() - start;
-            let run_n = if !dml {
-                left.min(REC_MAX_BATCH)
-            } else if left >= REC_DML_BATCH {
-                REC_DML_BATCH
-            } else if left.next_power_of_two() - left <= 1 {
-                left.next_power_of_two()
-            } else {
-                1 << (usize::BITS - 1 - left.leading_zeros())
-            };
-            batches.push((start, run_n));
-            start += run_n;
-        }
-        if crate::profile_enabled() {
-            let filled: usize = items.iter().map(|it| it.3).sum();
-            crate::profile(
-                "rec-pre",
-                t_pre,
-                format_args!("items={} rows={} calls={} fill={:.2}", items.len(), rows.len(), batches.len(), filled as f64 / (rows.len().max(1) * row_w) as f64),
-            );
-        }
-
-        let item_elems = 3 * REC_HEIGHT * row_w;
+        let mut calls = 0usize;
         let mut batch_buf: Vec<f32> = Vec::new();
-        for (first, run_n) in batches {
-            let n_rows = run_n.min(rows.len() - first);
-            batch_buf.clear();
-            batch_buf.resize(run_n * item_elems, 0.0);
-            for (r, row) in rows[first..first + n_rows].iter().enumerate() {
-                let dst = &mut batch_buf[r * item_elems..(r + 1) * item_elems];
-                // Each gap between two lines is filled half with the left line's edge pixels
-                // and half with the right line's.
-                for (k, &(i, x)) in row.1.iter().enumerate() {
-                    let fill_from = if k == 0 {
-                        0
-                    } else {
-                        let (pi, px) = row.1[k - 1];
-                        (px + items[pi].3 + x) / 2
-                    };
-                    let fill_to = row.1.get(k + 1).map_or(row_w, |&(_, nx)| (x + items[i].3 + nx) / 2);
-                    render_rec_crop(frame, items[i].2, items[i].3, dst, row_w, x, fill_from..fill_to);
+        for (k, items) in buckets.iter().enumerate() {
+            let bucket_w = REC_WIDTH_BUCKETS[k];
+            let item_elems = 3 * REC_HEIGHT * bucket_w;
+            let mut start = 0;
+            while start < items.len() {
+                let left = items.len() - start;
+                let run_n = if !dml {
+                    left.min(REC_MAX_BATCH)
+                } else if left >= REC_DML_BATCH - 2 {
+                    REC_DML_BATCH
+                } else if left >= REC_DML_HALF_BATCH {
+                    REC_DML_HALF_BATCH
+                } else {
+                    1
+                };
+                let chunk = &items[start..start + run_n.min(left)];
+                start += chunk.len();
+                calls += 1;
+
+                batch_buf.clear();
+                batch_buf.resize(run_n * item_elems, 0.0);
+                for (r, &(_, _, crop, cw, _)) in chunk.iter().enumerate() {
+                    let dst = &mut batch_buf[r * item_elems..(r + 1) * item_elems];
+                    render_rec_crop(frame, crop, cw, dst, bucket_w);
                 }
-            }
-            let t_batch = std::time::Instant::now();
-            let out = self.rec_session.run_nchw([run_n, 3, REC_HEIGHT, row_w], &batch_buf);
-            crate::profile("rec-batch", t_batch, format_args!("n={n_rows} run={run_n} w={row_w}"));
-            let (shape, out) = out?;
-            if shape.len() != 3 || shape[0] != run_n || shape[1] == 0 {
-                return Err(Tier1Error::Inference(format!("unexpected recognizer output shape {shape:?}")));
-            }
-            let (steps, classes) = (shape[1], shape[2]);
-            let px_per_step = row_w as f32 / steps as f32;
-            for (r, row) in rows[first..first + n_rows].iter().enumerate() {
-                let row_out = &out[r * steps * classes..(r + 1) * steps * classes];
-                for &(i, x) in &row.1 {
-                    // Steps whose centre falls inside this line's columns.
-                    let s0 = ((x as f32 / px_per_step) - 0.5).ceil().max(0.0) as usize;
-                    let s1 = ((((x + items[i].3) as f32) / px_per_step) - 0.5).ceil().max(0.0) as usize;
-                    let s0 = s0.saturating_sub(margin);
-                    let s1 = (s1 + margin).min(steps);
-                    if s1 <= s0 {
-                        continue;
+                let t_batch = std::time::Instant::now();
+                let out = self.rec_session.run_nchw([run_n, 3, REC_HEIGHT, bucket_w], &batch_buf);
+                crate::profile(
+                    "rec-batch",
+                    t_batch,
+                    format_args!("n={} run={run_n} w={bucket_w}", chunk.len()),
+                );
+                let mut decode = |shape: &[usize], out: &[f32], row: usize, it: &RecItem| {
+                    if shape.len() != 3 {
+                        return;
                     }
-                    let slice = &row_out[s0 * classes..s1 * classes];
-                    let span = self.span_from_steps(slice, s1 - s0, classes, items[i].2);
-                    fresh.push((items[i].4, span.as_ref().map(|s| (s.text.clone(), s.confidence))));
+                    let (steps, classes) = (shape[1], shape[2]);
+                    let Some(slice) = out.get(row * steps * classes..(row + 1) * steps * classes) else {
+                        return;
+                    };
+                    let span = self.span_from_steps(slice, steps, classes, it.2);
+                    fresh.push((it.4, span.as_ref().map(|s| (s.text.clone(), s.confidence))));
                     if let Some(span) = span {
-                        chunk_results.entry(items[i].0).or_default().push((items[i].1, span));
+                        chunk_results.entry(it.0).or_default().push((it.1, span));
                     }
+                };
+                match out {
+                    Ok((shape, out)) if shape.len() == 3 && shape[0] == run_n => {
+                        for (r, it) in chunk.iter().enumerate() {
+                            decode(&shape, &out, r, it);
+                        }
+                    }
+                    _ if run_n > 1 => {
+                        // Fall back to single lines (e.g. a model with a static batch of 1).
+                        for (r, it) in chunk.iter().enumerate() {
+                            let one = &batch_buf[r * item_elems..(r + 1) * item_elems];
+                            if let Ok((shape, out)) =
+                                self.rec_session.run_nchw([1, 3, REC_HEIGHT, bucket_w], one)
+                            {
+                                decode(&shape, &out, 0, it);
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
-
         if !fresh.is_empty() {
             if let Ok(mut cache) = self.rec_cache.lock() {
                 if cache.len() + fresh.len() > REC_CACHE_MAX {
@@ -289,6 +280,14 @@ impl OnnxOcrEngine {
                 }
                 cache.extend(fresh);
             }
+        }
+        if crate::profile_enabled() {
+            let lines: Vec<String> = buckets
+                .iter()
+                .zip(REC_WIDTH_BUCKETS)
+                .map(|(v, w)| format!("{w}x{}", v.len()))
+                .collect();
+            crate::profile("rec-pre", t_pre, format_args!("{} calls={calls}", lines.join(" ")));
         }
         Ok(assemble_chunk_spans(chunk_results, &orig_bounds))
     }
@@ -321,26 +320,22 @@ fn rec_content_width(crop: BoundingBox) -> usize {
     ((crop.width * scale).round() as usize).clamp(16, REC_MAX_WIDTH)
 }
 
-/// Resizes `crop` to height `REC_HEIGHT` (bilinear, `content_w` columns) into one item of a
-/// recognizer batch (`dst`: three BGR planes of `REC_HEIGHT x row_w`, normalized to [-1, 1]),
-/// starting at column `x_off`, and repeats its left/right edge pixels over the rest of `fill`.
+/// Resizes `crop` to height `REC_HEIGHT` (bilinear, `content_w` columns, glyph aspect ratio
+/// kept) into one item of a recognizer batch (`dst`: three BGR planes of `REC_HEIGHT x row_w`,
+/// PaddleOCR normalization to [-1, 1]), and pads the rest of each row with its right-edge pixel.
 fn render_rec_crop(
     frame: RawFrameView<'_>,
     crop: BoundingBox,
     content_w: usize,
     dst: &mut [f32],
     row_w: usize,
-    x_off: usize,
-    fill: std::ops::Range<usize>,
 ) {
-    let (fill_from, fill_to) = (fill.start, fill.end);
     let plane = REC_HEIGHT * row_w;
     let scale = (REC_HEIGHT as f32) / crop.height.max(1.0);
     let max_fx = (frame.width - 1) as f32;
     let max_fy = (frame.height - 1) as f32;
     let fw = frame.width as usize;
-    let content_w = content_w.min(row_w - x_off);
-    let fill_to = fill_to.min(row_w);
+    let content_w = content_w.min(row_w);
 
     // Horizontal taps are the same for every output row.
     let xs: Vec<(usize, usize, f32)> = (0..content_w)
@@ -352,7 +347,7 @@ fn render_rec_crop(
         })
         .collect();
     let px = frame.rgba;
-    const K: f32 = 2.0 / 255.0;
+    let norm = |v: f32| ((v / 255.0) - 0.5) / 0.5;
     for dy in 0..REC_HEIGHT {
         let sy = (crop.y + ((dy as f32) + 0.5) / scale).clamp(0.0, max_fy);
         let y0 = sy.floor() as usize;
@@ -360,7 +355,7 @@ fn render_rec_crop(
         let wy = sy - y0 as f32;
         let r0 = &px[y0 * fw * 4..(y0 + 1) * fw * 4];
         let r1 = &px[y1 * fw * 4..(y1 + 1) * fw * 4];
-        let base = dy * row_w + x_off;
+        let base = dy * row_w;
         let (mut lb, mut lg, mut lr) = (0.0_f32, 0.0_f32, 0.0_f32);
         for (dx, &(i0, i1, wx)) in xs.iter().enumerate() {
             let w00 = (1.0 - wx) * (1.0 - wy);
@@ -368,25 +363,20 @@ fn render_rec_crop(
             let w01 = (1.0 - wx) * wy;
             let w11 = wx * wy;
             let ch = |c: usize| {
-                r0[i0 + c] as f32 * w00 + r0[i1 + c] as f32 * w10 + r1[i0 + c] as f32 * w01 + r1[i1 + c] as f32 * w11
+                (r0[i0 + c] as f32) * w00
+                    + (r0[i1 + c] as f32) * w10
+                    + (r1[i0 + c] as f32) * w01
+                    + (r1[i1 + c] as f32) * w11
             };
-            lr = ch(0) * K - 1.0;
-            lg = ch(1) * K - 1.0;
-            lb = ch(2) * K - 1.0;
+            lr = norm(ch(0));
+            lg = norm(ch(1));
+            lb = norm(ch(2));
             let idx = base + dx;
             dst[idx] = lb;
             dst[plane + idx] = lg;
             dst[2 * plane + idx] = lr;
         }
-        let first = base;
-        for x in fill_from..x_off {
-            let idx = dy * row_w + x;
-            dst[idx] = dst[first];
-            dst[plane + idx] = dst[plane + first];
-            dst[2 * plane + idx] = dst[2 * plane + first];
-        }
-        for x in (x_off + content_w)..fill_to {
-            let idx = dy * row_w + x;
+        for idx in base + content_w..base + row_w {
             dst[idx] = lb;
             dst[plane + idx] = lg;
             dst[2 * plane + idx] = lr;
@@ -647,14 +637,14 @@ fn detect_dbnet_single_tile(
     let max_dim = roi.width.max(roi.height);
     let scale = if max_dim < 96.0 {
         2.0
-    } else if max_dim > DET_MAX_SIDE as f32 {
-        (DET_MAX_SIDE as f32) / max_dim
+    } else if max_dim > det_max_side() as f32 {
+        (det_max_side() as f32) / max_dim
     } else {
         1.0
     };
 
-    let content_w = ((roi.width * scale).round() as usize).clamp(8, DET_MAX_SIDE);
-    let content_h = ((roi.height * scale).round() as usize).clamp(8, DET_MAX_SIDE);
+    let content_w = ((roi.width * scale).round() as usize).clamp(8, det_max_side());
+    let content_h = ((roi.height * scale).round() as usize).clamp(8, det_max_side());
     let det_w = snap_det_bucket(content_w);
     let det_h = snap_det_bucket(content_h);
 
@@ -964,6 +954,12 @@ pub(crate) fn sort_reading_order<T>(items: &mut [T], bounds_of: impl Fn(&T) -> B
 }
 
 fn snap_det_bucket(v: usize) -> usize {
+    let max_side = det_max_side();
+    if max_side < DET_MAX_SIDE && v <= max_side {
+        // Reduced-resolution sweep: never pad past the configured side.
+        let bucket = if v <= 640 { 640 } else if v <= 960 { 960 } else { 1280 };
+        return bucket.min(max_side);
+    }
     if v <= 640 {
         640
     } else if v <= 960 {

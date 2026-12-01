@@ -41,6 +41,46 @@ pub(crate) fn low_memory() -> bool {
     })
 }
 
+/// `SIGHT_FORCE_CPU=1`: never use DirectML (e.g. for int8 QDQ models).
+fn force_cpu() -> bool {
+    static CPU: OnceLock<bool> = OnceLock::new();
+    *CPU.get_or_init(|| {
+        std::env::var("SIGHT_FORCE_CPU").is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes"))
+    })
+}
+
+/// `SIGHT_DUMP_INPUTS=<dir>`: write every model input as `<model>_<n>_<NxCxHxW>.f32` (raw
+/// little-endian f32) into `<dir>`, for int8 calibration. A path ending in `.txt` instead
+/// appends one shape line per run (for FLOP accounting with tools/compress/flops.py).
+fn dump_input(model_path: &Path, shape: [usize; 4], input: &[f32]) {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let Some(dir) = DIR
+        .get_or_init(|| std::env::var_os("SIGHT_DUMP_INPUTS").map(PathBuf::from))
+        .as_ref()
+    else {
+        return;
+    };
+    let n = COUNT.fetch_add(1, Ordering::Relaxed);
+    let stem = model_path.file_stem().map(|s| s.to_string_lossy()).unwrap_or_default();
+    if dir.extension().is_some_and(|e| e == "txt") {
+        // Shapes only: one "<model> NxCxHxW" line per non-warm-up run.
+        if input.iter().any(|&v| v != 0.0) {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir) {
+                // One write per line so lines from parallel runs don't interleave.
+                let line = format!("{stem} {}x{}x{}x{}\n", shape[0], shape[1], shape[2], shape[3]);
+                let _ = f.write_all(line.as_bytes());
+            }
+        }
+        return;
+    }
+    let name = format!("{stem}_{n:06}_{}x{}x{}x{}.f32", shape[0], shape[1], shape[2], shape[3]);
+    let bytes: Vec<u8> = input.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(dir.join(name), bytes);
+}
+
 fn build_cpu_session(env: &Environment, path: &Path) -> Result<Session, Tier1Error> {
     let mut builder = Session::builder(env)
         .map_err(|e| Tier1Error::ModelLoad(format!("ORT session builder error: {e}")))?
@@ -136,7 +176,7 @@ impl OrtSession {
         );
 
         #[cfg(windows)]
-        if prefer_gpu {
+        if prefer_gpu && !force_cpu() {
             match try_build_directml_session(env, path) {
                 Ok((session, level)) => {
                     return Ok(Self {
@@ -221,6 +261,7 @@ impl OrtSession {
                 shape
             )));
         }
+        dump_input(&self.model_path, shape, input);
         cost::record(self.kind, shape);
 
         let mut guard = self

@@ -6,10 +6,39 @@ use crate::ort_backend::OrtSession;
 use crate::Tier1Error;
 
 pub const YOLO_INPUT_SIZE: usize = 640;
+
+/// Detector input side. `SIGHT_YOLO_SIZE` (multiple of 32, 160..=1280) overrides the default
+/// 640 for compute/accuracy sweeps; the ONNX graph must accept that size.
+pub(crate) fn yolo_input_size() -> usize {
+    static SIZE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *SIZE.get_or_init(|| {
+        std::env::var("SIGHT_YOLO_SIZE")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|&n| (160..=1280).contains(&n) && n % 32 == 0)
+            .unwrap_or(YOLO_INPUT_SIZE)
+    })
+}
 pub(crate) const SAHI_TRIGGER_DIM: f32 = 960.0;
 pub(crate) const SAHI_TILE_W: f32 = 800.0;
 pub(crate) const SAHI_TILE_H: f32 = 640.0;
 pub(crate) const SAHI_OVERLAP: f32 = 0.20;
+
+/// SAHI tile size. `SIGHT_YOLO_TILES=off` keeps only the full-ROI pass; `SIGHT_YOLO_TILES=WxH`
+/// (e.g. `1280x960`) changes the tile size. Default 800x640.
+fn sahi_tile_size() -> Option<(f32, f32)> {
+    static TILES: std::sync::OnceLock<Option<(f32, f32)>> = std::sync::OnceLock::new();
+    *TILES.get_or_init(|| match std::env::var("SIGHT_YOLO_TILES") {
+        Ok(v) if matches!(v.trim(), "off" | "0" | "none") => None,
+        Ok(v) => v
+            .trim()
+            .split_once('x')
+            .and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)))
+            .filter(|&(w, h)| w >= 160.0 && h >= 160.0)
+            .or(Some((SAHI_TILE_W, SAHI_TILE_H))),
+        Err(_) => Some((SAHI_TILE_W, SAHI_TILE_H)),
+    })
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct RawDetection {
@@ -48,10 +77,10 @@ impl OnnxUiDetector {
 
     /// Runs the detector once so its DirectML kernels are compiled before the first query.
     pub fn warm_up(&self) {
-        let input = vec![0.0_f32; 3 * YOLO_INPUT_SIZE * YOLO_INPUT_SIZE];
+        let input = vec![0.0_f32; 3 * yolo_input_size() * yolo_input_size()];
         let _ = self
             .session
-            .run_nchw([1, 3, YOLO_INPUT_SIZE, YOLO_INPUT_SIZE], &input);
+            .run_nchw([1, 3, yolo_input_size(), yolo_input_size()], &input);
     }
 
     pub fn detect_roi(
@@ -67,13 +96,14 @@ impl OnnxUiDetector {
         let mut tiles = vec![clamped];
         // SAHI high-res tiling for ultrawide / high-DPI ROIs (e.g. 2560x1080 -> 4x2 overlapping tiles)
         // so 16x16 favicons, bookmark items, sidebar icons, and taskbar buttons stay near native resolution.
-        let sahi = clamped.width > SAHI_TRIGGER_DIM || clamped.height > SAHI_TRIGGER_DIM;
-        if sahi {
-            tiles.extend(generate_sahi_tiles(clamped, SAHI_TILE_W, SAHI_TILE_H, SAHI_OVERLAP));
+        let sahi = sahi_tile_size()
+            .filter(|_| clamped.width > SAHI_TRIGGER_DIM || clamped.height > SAHI_TRIGGER_DIM);
+        if let Some((tile_w, tile_h)) = sahi {
+            tiles.extend(generate_sahi_tiles(clamped, tile_w, tile_h, SAHI_OVERLAP));
         }
 
         let combined = self.detect_tiles(frame, &tiles)?;
-        if sahi {
+        if sahi.is_some() {
             return Ok(merge_sahi_detections(combined, self.iou_threshold));
         }
         Ok(combined)
@@ -172,7 +202,7 @@ impl OnnxUiDetector {
         let t_run = std::time::Instant::now();
         let (shape, data) = self
             .session
-            .run_nchw([1, 3, YOLO_INPUT_SIZE, YOLO_INPUT_SIZE], input_data)?;
+            .run_nchw([1, 3, yolo_input_size(), yolo_input_size()], input_data)?;
         crate::profile("det-run", t_run, "");
         if data.is_empty() {
             return Ok(Vec::new());
@@ -343,14 +373,14 @@ pub(crate) fn letterbox_into(
     roi: BoundingBox,
     tensor: &mut Vec<f32>,
 ) -> LetterboxTransform {
-    let dst = YOLO_INPUT_SIZE as f32;
+    let dst = yolo_input_size() as f32;
     let scale = (dst / roi.width).min(dst / roi.height);
     let resized_w = (roi.width * scale).round().clamp(1.0, dst);
     let resized_h = (roi.height * scale).round().clamp(1.0, dst);
     let pad_x = (dst - resized_w) * 0.5;
     let pad_y = (dst - resized_h) * 0.5;
 
-    let plane = YOLO_INPUT_SIZE * YOLO_INPUT_SIZE;
+    let plane = yolo_input_size() * yolo_input_size();
     let fill = 114.0_f32 / 255.0_f32;
     tensor.clear();
     tensor.resize(3 * plane, fill);
@@ -385,7 +415,7 @@ pub(crate) fn letterbox_into(
 
         let row0 = &frame.rgba[y0 as usize * row_bytes..][..row_bytes];
         let row1 = &frame.rgba[y1 as usize * row_bytes..][..row_bytes];
-        let base = dy * YOLO_INPUT_SIZE;
+        let base = dy * yolo_input_size();
         let r_row = &mut r_plane[base + x_start..base + x_end];
         let g_row = &mut g_plane[base + x_start..base + x_end];
         let b_row = &mut b_plane[base + x_start..base + x_end];
@@ -428,14 +458,14 @@ fn letterbox_preprocess_reference(
     frame: RawFrameView<'_>,
     roi: BoundingBox,
 ) -> (Vec<f32>, LetterboxTransform) {
-    let dst = YOLO_INPUT_SIZE as f32;
+    let dst = yolo_input_size() as f32;
     let scale = (dst / roi.width).min(dst / roi.height);
     let resized_w = (roi.width * scale).round().clamp(1.0, dst);
     let resized_h = (roi.height * scale).round().clamp(1.0, dst);
     let pad_x = (dst - resized_w) * 0.5;
     let pad_y = (dst - resized_h) * 0.5;
 
-    let plane = YOLO_INPUT_SIZE * YOLO_INPUT_SIZE;
+    let plane = yolo_input_size() * yolo_input_size();
     let fill = 114.0_f32 / 255.0_f32;
     let mut tensor = vec![fill; 3 * plane];
 
@@ -485,7 +515,7 @@ fn letterbox_preprocess_reference(
                 + (c11[2] as f32) * w11)
                 / 255.0;
 
-            let idx = dy * YOLO_INPUT_SIZE + dx;
+            let idx = dy * yolo_input_size() + dx;
             tensor[idx] = r;
             tensor[plane + idx] = g;
             tensor[2 * plane + idx] = b;
