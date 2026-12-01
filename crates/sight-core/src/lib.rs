@@ -78,5 +78,5 @@ pub use journal::{
 pub use textlines::{find_text_lines, find_text_lines_with, TextLineConfig, TextLineStats};
 pub use memory::{MemoryEntry, MemoryMatch, VisualMemory, VisualPatch};
 pub use tier0::{
-    fuzzy_match_score, ClassicalProposer, Proposal, TileDiffConfig, TileDiffGate, TileDiffReport,
+    fuzzy_match_score, query_names_labeled_control, ClassicalProposer, Proposal, TileDiffConfig, TileDiffGate, TileDiffReport,
 };

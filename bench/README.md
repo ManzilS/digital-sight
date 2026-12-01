@@ -49,13 +49,17 @@ A query is a **hit** when the top candidate's safe point (or box center) falls i
 
 | Metric (cold) | all 57 | easy (19) | medium (26) | hard (12) |
 |---|---|---|---|---|
-| found_ok | 75.4% | 89.5% | 73.1% | 58.3% |
+| found_ok | 77.2% | 89.5% | 73.1% | 66.7% |
 | WRONG_found | 3.5% | 0% | 7.7% | 0% |
-| abstain | 21.1% | 10.5% | 19.2% | 41.7% |
-| top1 | 82.5% | 94.7% | 84.6% | 58.3% |
-| p50 cold | 0.38 s | | | |
-| p95 cold | 0.90 s | | | |
-| p50 warm | 42 ms | | | |
+| abstain | 19.3% | 10.5% | 19.2% | 33.3% |
+| top1 | 86.0% | 94.7% | 88.5% | 66.7% |
+| p50 cold | 0.41 s | | | |
+| p95 cold | 1.03 s | | | |
+| p50 warm | 45 ms | | | |
+
+This is after the first edge-case iteration (icon glyph extraction, see `edge/NOTES.md`). Before it, found_ok was 75.4%.
+
+Edge-case set: `bench/labels_edge.json` holds 96 cases on 9 synthetic pages built to break the engine. `bench/edge/NOTES.md` tracks its failure patterns and each fix.
 
 The two wrong answers are `web-hackernews-new` and `web-archive-org-sign-up`, both explained below.
 
