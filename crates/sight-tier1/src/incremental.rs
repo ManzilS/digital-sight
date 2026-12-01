@@ -28,8 +28,8 @@ pub(crate) const DIFF_THRESHOLD: u8 = 8;
 const REGION_PAD: f32 = 16.0;
 /// Cached boxes larger than this share of the frame never grow a region.
 const MAX_GROW_BOX_FRACTION: f32 = 0.10;
-/// Share of a cached control's area that must have changed for it to be re-detected whole.
-const MIN_DIRTY_SHARE_TO_GROW: f32 = 0.10;
+/// After a scroll, share of a cached control that must have changed for it to be re-detected whole.
+pub(crate) const MIN_SCROLLED_CONTROL_SHARE: f32 = 0.10;
 /// The text detector upscales crops whose longer side is under 96 px; keep regions above it.
 const MIN_REGION_SIDE: f32 = 128.0;
 
@@ -164,13 +164,14 @@ fn at_least(b: &BoundingBox, min_w: f32, min_h: f32, w: u32, h: u32) -> Bounding
 
 /// The regions to re-read: dirty boxes padded and grown over every cached text line they
 /// touch (so no word is cut), and over every cached control that is at least
-/// `MIN_DIRTY_SHARE_TO_GROW` changed. A control only grazed by the change (a list row whose
+/// `min_control_share` (given after a scroll) of changed area. A control only grazed by the change (a list row whose
 /// end the scrollbar thumb crosses) keeps its cached detection instead of pulling its whole
 /// extent into the re-read.
 pub(crate) fn plan_regions(
     dirty: &[BoundingBox],
     cached_lines: &[BoundingBox],
     cached_controls: &[BoundingBox],
+    min_control_share: Option<f32>,
     frame_w: u32,
     frame_h: u32,
 ) -> Vec<BoundingBox> {
@@ -181,7 +182,7 @@ pub(crate) fn plan_regions(
     };
     let growable: Vec<&BoundingBox> = cached_lines
         .iter()
-        .chain(cached_controls.iter().filter(|b| dirty_share(b) >= MIN_DIRTY_SHARE_TO_GROW))
+        .chain(cached_controls.iter().filter(|b| min_control_share.is_none_or(|m| dirty_share(b) >= m)))
         .filter(|b| b.area() <= cap)
         .collect();
     let mut regions: Vec<BoundingBox> = dirty
@@ -597,7 +598,7 @@ mod tests {
         let line = bb(20.0, 50.0, 400.0, 20.0);
         let panel = bb(0.0, 0.0, 1000.0, 700.0);
         let far = bb(600.0, 500.0, 50.0, 20.0);
-        let regions = plan_regions(&dirty, &[line, far], &[panel], 1440, 900);
+        let regions = plan_regions(&dirty, &[line, far], &[panel], None, 1440, 900);
         assert_eq!(regions.len(), 1);
         let r = regions[0];
         assert!(r.x <= line.x && r.right() >= line.right(), "{r:?}");

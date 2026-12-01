@@ -404,7 +404,7 @@ impl Tier1Engine {
         let cached_lines: Vec<BoundingBox> = prev.spans.iter().map(|s| s.bounds).collect();
         let cached_controls: Vec<BoundingBox> = prev.detections.iter().map(|d| d.bounds).collect();
         let regions =
-            crate::incremental::plan_regions(&dirty, &cached_lines, &cached_controls, w, h);
+            crate::incremental::plan_regions(&dirty, &cached_lines, &cached_controls, scroll_dy.map(|_| crate::incremental::MIN_SCROLLED_CONTROL_SHARE), w, h);
         let processed_fraction = crate::incremental::total_area(&regions) / frame_area;
         if processed_fraction > limit {
             return full(changed_fraction);
