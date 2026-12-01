@@ -40,6 +40,10 @@ pub struct TextLineConfig {
     pub max_blob_h: u16,
     /// Maximum horizontal gap inside a line, in 1/16 of the line height.
     pub gap_num: u16,
+    /// ...but at most `gap_abs + gap_big_num / 16 * h`: word spaces of large text grow
+    /// slower than its height, while rows of icons sit half an icon apart.
+    pub gap_abs: u16,
+    pub gap_big_num: u16,
     /// Line height limits (px).
     pub min_line_h: u16,
     pub max_line_h: u16,
@@ -65,6 +69,8 @@ impl Default for TextLineConfig {
             min_blob_h: 3,
             max_blob_h: 160,
             gap_num: 12,
+            gap_abs: 6,
+            gap_big_num: 5,
             min_line_h: 7,
             max_line_h: 160,
             min_density: 40,
@@ -135,6 +141,8 @@ struct Line {
     ref_h: u16,
     members: u16,
     pixels: u32,
+    /// Creation index, for tracking which blobs end up in which line.
+    id: u32,
 }
 
 impl Line {
@@ -409,12 +417,20 @@ fn extract_blobs(
     blobs
 }
 
+/// Largest horizontal gap (px) inside a line of height `h`.
+#[inline]
+fn max_gap(h: u32, cfg: &TextLineConfig) -> u32 {
+    (h * cfg.gap_num as u32 / 16).min(cfg.gap_abs as u32 + h * cfg.gap_big_num as u32 / 16)
+}
+
 /// Step 4: left-to-right grouping of blobs into lines.
 fn group_lines(mut blobs: Vec<Blob>, cfg: &TextLineConfig) -> Vec<Line> {
     // Left to right; at equal x, taller first so stems claim a line before their dots.
     blobs.sort_unstable_by(|a, b| a.x0.cmp(&b.x0).then(b.h().cmp(&a.h())));
     let mut open: Vec<Line> = Vec::new();
     let mut closed: Vec<Line> = Vec::new();
+    let mut owner: Vec<u32> = Vec::with_capacity(blobs.len());
+    let mut next_id = 0u32;
 
     for b in &blobs {
         let bh = b.h();
@@ -422,7 +438,7 @@ fn group_lines(mut blobs: Vec<Blob>, cfg: &TextLineConfig) -> Vec<Line> {
         let mut i = 0;
         while i < open.len() {
             let l = &open[i];
-            let reach = l.x1 as u32 + 1 + (l.ref_h as u32 * cfg.gap_num as u32) / 16;
+            let reach = l.x1 as u32 + 1 + max_gap(l.ref_h as u32, cfg);
             if reach < b.x0 as u32 {
                 closed.push(open.swap_remove(i));
             } else {
@@ -468,7 +484,7 @@ fn group_lines(mut blobs: Vec<Blob>, cfg: &TextLineConfig) -> Vec<Line> {
                 continue;
             }
             let gap = (b.x0 as i32 - l.x1 as i32 - 1).max(0) as u32;
-            if gap * 16 > lh.max(if small { 0 } else { bh }) * cfg.gap_num as u32 {
+            if gap > max_gap(lh.max(bh), cfg) {
                 continue;
             }
             // Prefer the most overlapped line, then the nearest.
@@ -490,25 +506,116 @@ fn group_lines(mut blobs: Vec<Blob>, cfg: &TextLineConfig) -> Vec<Line> {
                     l.members = l.members.saturating_add(1);
                 }
                 l.pixels += b.pixels;
+                owner.push(l.id);
             }
-            None => open.push(Line {
-                x0: b.x0,
-                y0: b.y0,
-                x1: b.x1,
-                y1: b.y1,
-                ref_h: bh as u16,
-                members: 1,
-                pixels: b.pixels,
-            }),
+            None => {
+                open.push(Line {
+                    x0: b.x0,
+                    y0: b.y0,
+                    x1: b.x1,
+                    y1: b.y1,
+                    ref_h: bh as u16,
+                    members: 1,
+                    pixels: b.pixels,
+                    id: next_id,
+                });
+                owner.push(next_id);
+                next_id += 1;
+            }
         }
     }
     closed.extend(open);
-    merge_lines(closed, cfg)
+    let mut parent: Vec<u32> = (0..next_id).collect();
+    merge_lines(&mut closed, &mut parent, cfg);
+    rebuild_lines(&blobs, &owner, &mut parent)
+}
+
+/// Recomputes each line from its member blobs, trimming an icon at either end: a squarish
+/// blob at least as tall as the text, set off from it by a wide gap.
+fn rebuild_lines(blobs: &[Blob], owner: &[u32], parent: &mut [u32]) -> Vec<Line> {
+    fn root(p: &mut [u32], mut i: u32) -> u32 {
+        while p[i as usize] != i {
+            p[i as usize] = p[p[i as usize] as usize];
+            i = p[i as usize];
+        }
+        i
+    }
+    // Blob indices grouped by line, left to right within a line (blobs are sorted by x0).
+    let mut order: Vec<(u32, u32)> = (0..blobs.len() as u32)
+        .map(|i| (root(parent, owner[i as usize]), i))
+        .collect();
+    order.sort_unstable();
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start < order.len() {
+        let mut end = start + 1;
+        while end < order.len() && order[end].0 == order[start].0 {
+            end += 1;
+        }
+        let group: Vec<&Blob> = order[start..end].iter().map(|&(_, i)| &blobs[i as usize]).collect();
+        let full_h = group.iter().map(|b| b.h()).max().unwrap_or(1);
+        let is_main = |b: &Blob| b.h() * 5 >= full_h * 2;
+        let mains: Vec<&Blob> = group.iter().copied().filter(|b| is_main(b)).collect();
+        let (mut lo_x, mut hi_x) = (0u16, u16::MAX);
+        if mains.len() >= 3 {
+            let icon = |icon: &Blob, rest: &[&Blob], gap: u32| {
+                let text_h = rest.iter().map(|b| b.h()).max().unwrap_or(1);
+                let (w, h) = (icon.w(), icon.h());
+                w * 16 >= h * 11 && w * 16 <= h * 24 && h * 16 >= text_h * 14 && gap * 16 > text_h * 7
+            };
+            let first = mains[0];
+            let rest_x0 = mains[1..].iter().map(|b| b.x0).min().unwrap_or(first.x1);
+            let gap = (rest_x0 as i32 - first.x1 as i32 - 1).max(0) as u32;
+            if icon(first, &mains[1..], gap) {
+                lo_x = first.x1 + 1;
+            }
+            let last = mains.iter().copied().max_by_key(|b| b.x1).unwrap_or(first);
+            let others: Vec<&Blob> = mains.iter().copied().filter(|b| !core::ptr::eq(*b, last)).collect();
+            let rest_x1 = others.iter().map(|b| b.x1).max().unwrap_or(last.x0);
+            let gap = (last.x0 as i32 - rest_x1 as i32 - 1).max(0) as u32;
+            if !core::ptr::eq(last, first) && icon(last, &others, gap) {
+                hi_x = last.x0.saturating_sub(1);
+            }
+        }
+        let mut l: Option<Line> = None;
+        for b in group.iter().filter(|b| b.x0 >= lo_x && b.x1 <= hi_x) {
+            let main = is_main(b);
+            match &mut l {
+                None => {
+                    l = Some(Line {
+                        x0: b.x0,
+                        y0: b.y0,
+                        x1: b.x1,
+                        y1: b.y1,
+                        ref_h: b.h() as u16,
+                        members: main as u16,
+                        pixels: b.pixels,
+                        id: order[start].0,
+                    })
+                }
+                Some(l) => {
+                    l.x0 = l.x0.min(b.x0);
+                    l.y0 = l.y0.min(b.y0);
+                    l.x1 = l.x1.max(b.x1);
+                    l.y1 = l.y1.max(b.y1);
+                    l.ref_h = l.ref_h.max(b.h() as u16);
+                    l.members += main as u16;
+                    l.pixels += b.pixels;
+                }
+            }
+        }
+        if let Some(mut l) = l {
+            l.members = l.members.max(1);
+            out.push(l);
+        }
+        start = end;
+    }
+    out
 }
 
 /// Joins line fragments that sit on the same band and touch (an "i" dot that started a
 /// line of its own, a word split by a blob that went elsewhere).
-fn merge_lines(mut lines: Vec<Line>, cfg: &TextLineConfig) -> Vec<Line> {
+fn merge_lines(lines: &mut Vec<Line>, parent: &mut [u32], cfg: &TextLineConfig) {
     lines.sort_unstable_by_key(|l| (l.x0, l.y0));
     let mut changed = true;
     while changed {
@@ -518,7 +625,7 @@ fn merge_lines(mut lines: Vec<Line>, cfg: &TextLineConfig) -> Vec<Line> {
             let mut j = i + 1;
             while j < lines.len() {
                 let (a, b) = (lines[i], lines[j]);
-                if b.x0 as u32 > a.x1 as u32 + 1 + (a.ref_h.max(b.ref_h) as u32 * cfg.gap_num as u32) / 16 {
+                if b.x0 as u32 > a.x1 as u32 + 1 + max_gap(a.ref_h.max(b.ref_h) as u32, cfg) {
                     break;
                 }
                 let top = a.y0.max(b.y0) as i32;
@@ -538,7 +645,7 @@ fn merge_lines(mut lines: Vec<Line>, cfg: &TextLineConfig) -> Vec<Line> {
                 let thin = |l: &Line| l.members == 1 && l.w() * 4 < l.h();
                 let max_ratio_16 = if thin(&a) || thin(&b) { 26 } else { 40 };
                 let same_band = overlap * 10 >= mn * 7 && mx * 16 <= mn * max_ratio_16;
-                if (same_band || contained) && gap * 16 <= lh * cfg.gap_num as u32 {
+                if (same_band || contained) && gap <= max_gap(lh, cfg) {
                     let l = &mut lines[i];
                     l.x0 = l.x0.min(b.x0);
                     l.y0 = l.y0.min(b.y0);
@@ -547,6 +654,7 @@ fn merge_lines(mut lines: Vec<Line>, cfg: &TextLineConfig) -> Vec<Line> {
                     l.ref_h = l.ref_h.max(b.ref_h);
                     l.members = l.members.saturating_add(b.members);
                     l.pixels += b.pixels;
+                    parent[b.id as usize] = l.id;
                     lines.remove(j);
                     changed = true;
                 } else {
@@ -556,7 +664,6 @@ fn merge_lines(mut lines: Vec<Line>, cfg: &TextLineConfig) -> Vec<Line> {
             i += 1;
         }
     }
-    lines
 }
 
 /// Step 5: drop lines that are not text.
