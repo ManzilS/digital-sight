@@ -264,16 +264,16 @@ pub(crate) fn detect_scroll(prev: &RawFrame, cur: &RawFrame, dirty: &[BoundingBo
     let mut textured = 0usize;
     for y in y0..y1 {
         let Some(h) = hash_row(cur, y) else { continue };
-        textured += 1;
-        if let Some(ys) = prev_rows.get(&h) {
-            if ys.len() <= 4 {
+        // Rows that repeat (borders, separators) or didn't move say nothing about the offset.
+        match prev_rows.get(&h) {
+            Some(ys) if ys.len() > 4 || ys.contains(&y) => {}
+            Some(ys) => {
+                textured += 1;
                 for &py in ys {
-                    let dy = py as i32 - y as i32;
-                    if dy != 0 {
-                        *votes.entry(dy).or_default() += 1;
-                    }
+                    *votes.entry(py as i32 - y as i32).or_default() += 1;
                 }
             }
+            None => textured += 1,
         }
     }
     let (dy, n) = votes.into_iter().max_by_key(|&(dy, n)| (n, -dy.abs()))?;

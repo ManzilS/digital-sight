@@ -571,6 +571,26 @@ impl Tier1Engine {
     }
 }
 
+/// Diagnostic: how the change between two frames looks to incremental analysis (changed
+/// share, dirty boxes, detected scroll and the changed share left after compensating it).
+#[doc(hidden)]
+pub fn explain_change(prev: &RawFrame, cur: &RawFrame) -> String {
+    let Some((dirty, f)) = crate::incremental::changed_regions(prev, cur) else {
+        return String::from("size differs");
+    };
+    let mut out = format!("changed={:.1}% dirty={dirty:?}", f * 100.0);
+    match crate::incremental::detect_scroll(prev, cur, &dirty) {
+        Some(mut s) => {
+            let moved = crate::incremental::scrolled_frame(prev, cur, &mut s);
+            let left = crate::incremental::changed_regions(&moved, cur).map_or(1.0, |(_, f)| f);
+            let n = s.moved_rows.iter().filter(|&&m| m).count();
+            out += &format!(" scroll dy={} band={:?} moved_rows={n} left={:.1}%", s.dy, s.band, left * 100.0);
+        }
+        None => out += " no scroll",
+    }
+    out
+}
+
 fn mosaic_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| !std::env::var("SIGHT_MOSAIC").is_ok_and(|v| v == "0"))
