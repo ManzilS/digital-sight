@@ -30,12 +30,28 @@ pub struct VisualPatch {
 
 impl VisualPatch {
     pub fn extract(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<Self> {
-        let clamped = bounds.clamp_to_frame(frame.width, frame.height)?;
+        let mut patch = Self {
+            luma_norm: vec![0.0_f32; PATCH_LEN],
+            mean_rgb: [0.0; 3],
+            std_rgb: [0.0; 3],
+            aspect_ratio: 0.0,
+            has_variance: false,
+        };
+        patch.extract_into(frame, bounds).then_some(patch)
+    }
+
+    /// [`Self::extract`] into an existing patch, reusing its buffer. Returns false (leaving the
+    /// patch in an unspecified state) where `extract` returns `None`.
+    fn extract_into(&mut self, frame: RawFrameView<'_>, bounds: BoundingBox) -> bool {
+        let Some(clamped) = bounds.clamp_to_frame(frame.width, frame.height) else {
+            return false;
+        };
         if clamped.width < 2.0 || clamped.height < 2.0 {
-            return None;
+            return false;
         }
 
-        let mut luma = vec![0.0_f32; PATCH_LEN];
+        self.luma_norm.resize(PATCH_LEN, 0.0);
+        let luma = &mut self.luma_norm[..PATCH_LEN];
         let mut r_sum = 0.0_f32;
         let mut g_sum = 0.0_f32;
         let mut b_sum = 0.0_f32;
@@ -46,25 +62,34 @@ impl VisualPatch {
 
         let max_x = (frame.width - 1) as f32;
         let max_y = (frame.height - 1) as f32;
+        let stride = frame.width as usize * 4;
 
-        for py in 0..PATCH_SIZE {
+        // Horizontal sample positions are the same on every row: byte offsets of the left and
+        // right neighbours, and the blend weight.
+        let mut cols = [(0_usize, 0_usize, 0.0_f32); PATCH_SIZE];
+        for (px, col) in cols.iter_mut().enumerate() {
+            let u = ((px as f32) + 0.5) / (PATCH_SIZE as f32);
+            let sx = (clamped.x + u * clamped.width).clamp(0.0, max_x);
+            let x0 = floorf(sx) as u32;
+            let x1 = (x0 + 1).min(frame.width - 1);
+            let wx = sx - (x0 as f32);
+            *col = (x0 as usize * 4, x1 as usize * 4, wx);
+        }
+
+        for (py, luma_row) in luma.as_chunks_mut::<PATCH_SIZE>().0.iter_mut().enumerate() {
             let v = ((py as f32) + 0.5) / (PATCH_SIZE as f32);
             let sy = (clamped.y + v * clamped.height).clamp(0.0, max_y);
             let y0 = floorf(sy) as u32;
             let y1 = (y0 + 1).min(frame.height - 1);
             let wy = sy - (y0 as f32);
+            let row0 = &frame.rgba[y0 as usize * stride..(y0 as usize + 1) * stride];
+            let row1 = &frame.rgba[y1 as usize * stride..(y1 as usize + 1) * stride];
 
-            for px in 0..PATCH_SIZE {
-                let u = ((px as f32) + 0.5) / (PATCH_SIZE as f32);
-                let sx = (clamped.x + u * clamped.width).clamp(0.0, max_x);
-                let x0 = floorf(sx) as u32;
-                let x1 = (x0 + 1).min(frame.width - 1);
-                let wx = sx - (x0 as f32);
-
-                let c00 = frame.rgba_at(x0, y0);
-                let c10 = frame.rgba_at(x1, y0);
-                let c01 = frame.rgba_at(x0, y1);
-                let c11 = frame.rgba_at(x1, y1);
+            for (&(o0, o1, wx), out) in cols.iter().zip(luma_row.iter_mut()) {
+                let c00 = &row0[o0..o0 + 3];
+                let c10 = &row0[o1..o1 + 3];
+                let c01 = &row1[o0..o0 + 3];
+                let c11 = &row1[o1..o1 + 3];
 
                 let w00 = (1.0 - wx) * (1.0 - wy);
                 let w10 = wx * (1.0 - wy);
@@ -85,7 +110,7 @@ impl VisualPatch {
                     + (c11[2] as f32) * w11;
 
                 let y_val = 0.299 * r + 0.587 * g + 0.114 * b;
-                luma[py * PATCH_SIZE + px] = y_val;
+                *out = y_val;
                 luma_sum += y_val;
 
                 let rn = r / 255.0;
@@ -103,7 +128,7 @@ impl VisualPatch {
         let n = PATCH_LEN as f32;
         let mean_luma = luma_sum / n;
         let mut norm_sq = 0.0_f32;
-        for val in &mut luma {
+        for val in luma.iter_mut() {
             *val -= mean_luma;
             norm_sq += (*val) * (*val);
         }
@@ -113,7 +138,7 @@ impl VisualPatch {
         let has_variance = norm > 1e-3;
         if has_variance {
             let inv = 1.0 / norm;
-            for val in &mut luma {
+            for val in luma.iter_mut() {
                 *val *= inv;
             }
         } else {
@@ -127,13 +152,11 @@ impl VisualPatch {
         let sg = sqrtf((g_sq / n - mg * mg).max(0.0));
         let sb = sqrtf((b_sq / n - mb * mb).max(0.0));
 
-        Some(Self {
-            luma_norm: luma,
-            mean_rgb: [mr, mg, mb],
-            std_rgb: [sr, sg, sb],
-            aspect_ratio: clamped.width / clamped.height,
-            has_variance: has_variance && luma_std >= 0.5,
-        })
+        self.mean_rgb = [mr, mg, mb];
+        self.std_rgb = [sr, sg, sb];
+        self.aspect_ratio = clamped.width / clamped.height;
+        self.has_variance = has_variance && luma_std >= 0.5;
+        true
     }
 
     /// True when the patch has enough luma texture to be matched by shape, not colour alone.
@@ -625,13 +648,15 @@ fn search_region(
         .max(1.0);
     let (prev_cx, prev_cy) = entry.last_bounds.center();
 
+    // Reused for every patch sampled below.
+    let mut scratch = entry.patch.clone();
     let mut coarse: Vec<(f32, f32, f32)> = Vec::new();
     let mut y = y_min;
     while y <= y_max {
         let mut x = x_min;
         while x <= x_max {
             if let Ok(bounds) = BoundingBox::new(x, y, w, h) {
-                if let Some(score) = quick_score(frame, &entry.patch, bounds) {
+                if let Some(score) = quick_score(frame, &entry.patch, bounds, &mut scratch) {
                     if score >= 0.35 {
                         coarse.push((score, x, y));
                     }
@@ -647,7 +672,7 @@ fn search_region(
         let px = entry.last_bounds.x.clamp(x_min, x_max);
         let py = entry.last_bounds.y.clamp(y_min, y_max);
         if let Ok(bounds) = BoundingBox::new(px, py, w, h) {
-            if let Some(score) = quick_score(frame, &entry.patch, bounds) {
+            if let Some(score) = quick_score(frame, &entry.patch, bounds, &mut scratch) {
                 coarse.push((score, px, py));
             }
         }
@@ -687,9 +712,10 @@ fn search_region(
             let mut fx = fx0;
             while fx <= fx1 {
                 if let Ok(bounds) = BoundingBox::new(fx, fy, w, h) {
-                    if let Some(patch) = VisualPatch::extract(frame, bounds) {
-                        let ncc = entry.patch.ncc(&patch);
-                        let color = entry.patch.color_similarity(&patch);
+                    if scratch.extract_into(frame, bounds) {
+                        let patch = &scratch;
+                        let ncc = entry.patch.ncc(patch);
+                        let color = entry.patch.color_similarity(patch);
                         let combined = combine_patch_scores(entry.patch.has_variance, ncc, color);
                         let (cx, cy) = bounds.center();
                         let dist = sqrtf((cx - prev_cx) * (cx - prev_cx) + (cy - prev_cy) * (cy - prev_cy));
@@ -726,7 +752,12 @@ fn search_region(
     refined
 }
 
-fn quick_score(frame: RawFrameView<'_>, target: &VisualPatch, bounds: BoundingBox) -> Option<f32> {
+fn quick_score(
+    frame: RawFrameView<'_>,
+    target: &VisualPatch,
+    bounds: BoundingBox,
+    scratch: &mut VisualPatch,
+) -> Option<f32> {
     // Fast 8x8 sub-sampled color & luma pre-filter before full 32x32 refinement.
     let clamped = bounds.clamp_to_frame(frame.width, frame.height)?;
     let mut r_sum = 0.0_f32;
@@ -760,9 +791,12 @@ fn quick_score(frame: RawFrameView<'_>, target: &VisualPatch, bounds: BoundingBo
         return Some(color_sim * 0.4);
     }
 
-    let patch = VisualPatch::extract(frame, clamped)?;
-    let ncc = target.ncc(&patch);
-    let exact_color = target.color_similarity(&patch);
+    if !scratch.extract_into(frame, clamped) {
+        return None;
+    }
+    let patch = &*scratch;
+    let ncc = target.ncc(patch);
+    let exact_color = target.color_similarity(patch);
     if target.has_variance {
         Some((0.50 * ncc.max(0.0) + 0.50 * exact_color).clamp(0.0, 1.0))
     } else {

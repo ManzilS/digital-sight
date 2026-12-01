@@ -38,6 +38,23 @@ pub fn decode_encoded_frame(bytes: &[u8], timestamp_ms: u64) -> Result<RawFrame,
     let exif_orientation = parse_jpeg_exif_orientation(bytes);
     let dynamic = image::load_from_memory(bytes)
         .map_err(|err| CaptureError::DecodeFailed(format!("failed to decode image: {err}")))?;
+
+    // Large RGB photos (camera frames): resize straight from the decoded buffer, reading it in
+    // EXIF orientation, instead of rotating, widening to RGBA and resizing the full-size image.
+    // Same arithmetic as `imageops::resize(.., Triangle)`, so the pixels are identical.
+    if let DynamicImage::ImageRgb8(rgb) = &dynamic {
+        let (sw, sh) = rgb.dimensions();
+        let orient = Orientation::from_exif(exif_orientation);
+        let (oriented_w, oriented_h) = if orient.transposed { (sh, sw) } else { (sw, sh) };
+        validate_dimensions(oriented_w, oriented_h)?;
+        let (target_w, target_h) =
+            compute_downscaled_dimensions(oriented_w, oriented_h, MAX_WORKING_DIMENSION);
+        if (target_w, target_h) != (oriented_w, oriented_h) {
+            let rgba = resize_oriented_rgb_triangle(rgb.as_raw(), sw, sh, orient, target_w, target_h);
+            return RawFrame::new(target_w, target_h, rgba, timestamp_ms).map_err(CaptureError::from);
+        }
+    }
+
     let oriented = apply_exif_orientation(dynamic, exif_orientation);
 
     let rgba = oriented.to_rgba8();
@@ -201,6 +218,175 @@ fn apply_exif_orientation(img: DynamicImage, orientation: u8) -> DynamicImage {
     }
 }
 
+/// How an EXIF orientation maps the displayed (oriented) image onto the stored one.
+#[derive(Debug, Clone, Copy)]
+struct Orientation {
+    /// Displayed x runs along stored y (and displayed y along stored x).
+    transposed: bool,
+    /// Stored x runs backwards.
+    flip_x: bool,
+    /// Stored y runs backwards.
+    flip_y: bool,
+}
+
+impl Orientation {
+    /// Matches `apply_exif_orientation`.
+    fn from_exif(orientation: u8) -> Self {
+        let (transposed, flip_x, flip_y) = match orientation {
+            2 => (false, true, false),
+            3 => (false, true, true),
+            4 => (false, false, true),
+            5 => (true, false, false),
+            6 => (true, false, true),
+            7 => (true, true, true),
+            8 => (true, true, false),
+            _ => (false, false, false),
+        };
+        Self { transposed, flip_x, flip_y }
+    }
+}
+
+/// Triangle-filter taps for one axis, computed exactly as `image::imageops::resize` does:
+/// for each output index, the first input index and the normalised weights.
+fn triangle_taps(src_len: u32, dst_len: u32) -> Vec<(usize, Vec<f32>)> {
+    let ratio = src_len as f32 / dst_len as f32;
+    let sratio = if ratio < 1.0 { 1.0 } else { ratio };
+    let src_support = sratio; // Triangle support is 1.0
+    (0..dst_len)
+        .map(|out| {
+            let input = (out as f32 + 0.5) * ratio;
+            let left = ((input - src_support).floor() as i64).clamp(0, i64::from(src_len) - 1);
+            let right = ((input + src_support).ceil() as i64).clamp(left + 1, i64::from(src_len));
+            let input = input - 0.5;
+            let mut ws = Vec::with_capacity((right - left) as usize);
+            let mut sum = 0.0_f32;
+            for i in left..right {
+                let x = (i as f32 - input) / sratio;
+                let w = if x.abs() < 1.0 { 1.0 - x.abs() } else { 0.0 };
+                ws.push(w);
+                sum += w;
+            }
+            for w in &mut ws {
+                *w /= sum;
+            }
+            (left as usize, ws)
+        })
+        .collect()
+}
+
+/// Splits `out` into chunks of whole rows (`row_len` values each, `rows` in all) and runs
+/// `f(first_row, chunk)` on each chunk, on several threads.
+fn for_row_chunks<T: Send>(
+    out: &mut [T],
+    row_len: usize,
+    rows: usize,
+    f: impl Fn(usize, &mut [T]) + Sync,
+) {
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .clamp(1, 8)
+        .min(rows.max(1));
+    if threads <= 1 || row_len == 0 {
+        f(0, out);
+        return;
+    }
+    let rows_per = rows.div_ceil(threads);
+    std::thread::scope(|scope| {
+        for (i, chunk) in out.chunks_mut(rows_per * row_len).enumerate() {
+            let f = &f;
+            scope.spawn(move || f(i * rows_per, chunk));
+        }
+    });
+}
+
+/// Resizes a packed RGB8 image, read in `orient`, to `tw`x`th` RGBA8 with the Triangle filter.
+/// Bit-identical to `imageops::resize(&oriented.to_rgba8(), tw, th, FilterType::Triangle)`:
+/// same taps, same per-sample summation order, same rounding.
+fn resize_oriented_rgb_triangle(
+    src: &[u8],
+    sw: u32,
+    sh: u32,
+    orient: Orientation,
+    tw: u32,
+    th: u32,
+) -> Vec<u8> {
+    let (sw_us, sh_us) = (sw as usize, sh as usize);
+    // Displayed (oriented) size.
+    let (rw, rh) = if orient.transposed { (sh, sw) } else { (sw, sh) };
+    let rw_us = rw as usize;
+    let sx_of = |x: usize| if orient.flip_x { sw_us - 1 - x } else { x };
+    let sy_of = |y: usize| if orient.flip_y { sh_us - 1 - y } else { y };
+    let row = |sy: usize| &src[sy * sw_us * 3..(sy + 1) * sw_us * 3];
+
+    // Pass 1 (vertical in displayed space): rw x th, RGB f32. Alpha is a constant 255 and is
+    // restored at the end (its resampled value always rounds back to 255).
+    let vtaps = triangle_taps(rh, th);
+    let mut tmp = vec![0.0_f32; rw_us * th as usize * 3];
+    for_row_chunks(&mut tmp, rw_us * 3, th as usize, |first, chunk| {
+        let rows_here = chunk.len() / (rw_us * 3);
+        if orient.transposed {
+            // Displayed column rx is stored row sy; displayed y runs along stored x.
+            for rx in 0..rw_us {
+                let srow = row(sy_of(rx));
+                for k in 0..rows_here {
+                    let (left, ws) = &vtaps[first + k];
+                    let (mut r, mut g, mut b) = (0.0_f32, 0.0_f32, 0.0_f32);
+                    for (i, &w) in ws.iter().enumerate() {
+                        let o = sx_of(left + i) * 3;
+                        r += f32::from(srow[o]) * w;
+                        g += f32::from(srow[o + 1]) * w;
+                        b += f32::from(srow[o + 2]) * w;
+                    }
+                    let d = (k * rw_us + rx) * 3;
+                    chunk[d] = r;
+                    chunk[d + 1] = g;
+                    chunk[d + 2] = b;
+                }
+            }
+        } else {
+            for k in 0..rows_here {
+                let (left, ws) = &vtaps[first + k];
+                let acc = &mut chunk[k * rw_us * 3..(k + 1) * rw_us * 3];
+                for (i, &w) in ws.iter().enumerate() {
+                    let srow = row(sy_of(left + i));
+                    for rx in 0..rw_us {
+                        let o = sx_of(rx) * 3;
+                        let d = rx * 3;
+                        acc[d] += f32::from(srow[o]) * w;
+                        acc[d + 1] += f32::from(srow[o + 1]) * w;
+                        acc[d + 2] += f32::from(srow[o + 2]) * w;
+                    }
+                }
+            }
+        }
+    });
+
+    // Pass 2 (horizontal): th rows of rw -> tw, rounded to u8.
+    let htaps = triangle_taps(rw, tw);
+    let tw_us = tw as usize;
+    let mut out = vec![255_u8; tw_us * th as usize * 4];
+    let tmp = &tmp;
+    for_row_chunks(&mut out, tw_us * 4, th as usize, |first, chunk| {
+        for (k, orow) in chunk.chunks_exact_mut(tw_us * 4).enumerate() {
+            let trow = &tmp[(first + k) * rw_us * 3..(first + k + 1) * rw_us * 3];
+            for (ox, (left, ws)) in htaps.iter().enumerate() {
+                let (mut r, mut g, mut b) = (0.0_f32, 0.0_f32, 0.0_f32);
+                for (i, &w) in ws.iter().enumerate() {
+                    let o = (left + i) * 3;
+                    r += trow[o] * w;
+                    g += trow[o + 1] * w;
+                    b += trow[o + 2] * w;
+                }
+                let d = ox * 4;
+                orow[d] = r.clamp(0.0, 255.0).round() as u8;
+                orow[d + 1] = g.clamp(0.0, 255.0).round() as u8;
+                orow[d + 2] = b.clamp(0.0, 255.0).round() as u8;
+            }
+        }
+    });
+    out
+}
+
 fn compute_downscaled_dimensions(width: u32, height: u32, max_dim: u32) -> (u32, u32) {
     if width <= max_dim && height <= max_dim {
         return (width, height);
@@ -349,6 +535,36 @@ mod tests {
 
         let decoded_be = decode_encoded_frame(&exif_be, 778).expect("decode exif_be");
         assert_eq!((decoded_be.width, decoded_be.height), (20, 40));
+    }
+
+    #[test]
+    fn oriented_rgb_resize_matches_imageops_for_every_orientation() {
+        let (sw, sh) = (53_u32, 37_u32);
+        let mut seed = 0x1234_5678_u32;
+        let data: Vec<u8> = (0..sw * sh * 3)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 24) as u8
+            })
+            .collect();
+        let rgb = image::RgbImage::from_raw(sw, sh, data.clone()).expect("rgb image");
+        for orientation in 1..=8_u8 {
+            let oriented = apply_exif_orientation(DynamicImage::ImageRgb8(rgb.clone()), orientation)
+                .to_rgba8();
+            let (ow, oh) = oriented.dimensions();
+            for (tw, th) in [(ow / 3, oh / 3), (ow / 2 + 1, oh / 4 + 2), (ow - 1, oh - 1)] {
+                let expected = imageops::resize(&oriented, tw, th, FilterType::Triangle).into_raw();
+                let got = resize_oriented_rgb_triangle(
+                    &data,
+                    sw,
+                    sh,
+                    Orientation::from_exif(orientation),
+                    tw,
+                    th,
+                );
+                assert!(got == expected, "orientation {orientation} -> {tw}x{th} differs");
+            }
+        }
     }
 
     #[test]
