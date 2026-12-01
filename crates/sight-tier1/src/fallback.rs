@@ -377,7 +377,16 @@ pub(crate) fn analyze_structural_and_fuse(
 
         // Layer 1 pure-Rust polarity-invariant common icon recognition for unlabeled icons/small buttons.
         let max_icon_dim = ((frame.width.max(frame.height) as f32) * 0.12).clamp(120.0, 320.0);
-        if label.is_none()
+        // OCR often reads an icon's own glyph as a letter or two ("X" for a close icon, "I"
+        // for a hamburger, "C" for refresh). Such text, inside the box and with no caption
+        // outside it, doesn't name the icon, so the classifier gets a say; the text stays if
+        // no icon matches.
+        let glyph_read_as_text = !attached.is_empty()
+            && attached.iter().all(|(b, _, _)| span_inside_control(b, &bounds))
+            && label
+                .as_deref()
+                .is_some_and(|l| compact_alnum(l).chars().count() <= 2);
+        if (label.is_none() || glyph_read_as_text)
             && matches!(role, ElementRole::Icon | ElementRole::Button)
             && bounds.width.max(bounds.height) <= max_icon_dim
             && bounds.width.min(bounds.height) >= 10.0
@@ -387,6 +396,10 @@ pub(crate) fn analyze_structural_and_fuse(
             {
                 label = Some(icon_match.label.to_string());
                 label_conf = icon_match.confidence;
+                if glyph_read_as_text {
+                    // The "text" was the glyph itself, not a caption.
+                    text_part = None;
+                }
             }
         }
 

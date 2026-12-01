@@ -1,0 +1,57 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Buttons</title>
+<style>
+  body { margin:0; font:15px/1.4 "Segoe UI", system-ui, sans-serif; background:#f5f6f8; color:#1d2430; }
+  .wrap { padding:32px 48px; display:grid; grid-template-columns: repeat(3, 1fr); gap:36px 48px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:#7a8494; margin:0 0 12px; font-weight:600; }
+  button { font:inherit; cursor:pointer; }
+  .primary { background:#2563eb; color:#fff; border:0; border-radius:8px; padding:10px 18px; }
+  .ghost { background:transparent; color:#9aa3b0; border:1px solid #e3e6ea; border-radius:8px; padding:10px 18px; }
+  .tiny { font-size:10px; padding:2px 5px; border-radius:3px; background:#2563eb; color:#fff; border:0; }
+  .huge { font-size:34px; padding:28px 64px; border-radius:18px; background:#16a34a; color:#fff; border:0; font-weight:700; }
+  .icon { width:36px; height:36px; display:inline-grid; place-items:center; border-radius:8px; border:1px solid #d8dce2; background:#fff; margin-right:6px; }
+  .icon svg { width:18px; height:18px; stroke:#334155; fill:none; stroke-width:2; }
+  .disabled { background:#cbd5e1; color:#f1f5f9; border:0; border-radius:8px; padding:10px 18px; cursor:not-allowed; }
+  .caps { background:#111827; color:#fff; border:0; padding:10px 18px; letter-spacing:.12em; font-weight:700; font-size:12px; border-radius:4px; }
+  .pill { background:#fde68a; color:#78350f; border:0; padding:6px 14px; border-radius:999px; }
+  .link { background:none; border:0; color:#2563eb; text-decoration:underline; padding:0; }
+  .row > * { margin-right:10px; vertical-align:middle; }
+</style></head>
+<body><div class="wrap">
+  <section><h2>Sizes</h2>
+    <div class="row">
+      <button class="tiny" data-bench="OK" data-diff="hard" data-tags="tiny,button">OK</button>
+      <button class="primary" data-bench="Continue" data-diff="easy" data-tags="button">Continue</button>
+    </div>
+    <div style="margin-top:18px"><button class="huge" data-bench="Start free trial" data-diff="medium" data-tags="huge,button">Start free trial</button></div>
+  </section>
+  <section><h2>Icon only</h2>
+    <div class="row">
+      <button class="icon" aria-label="Settings" data-bench="Settings" data-diff="hard" data-tags="icon-only,gear"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+      <button class="icon" aria-label="Delete" data-bench="Delete" data-diff="hard" data-tags="icon-only,trash"><svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg></button>
+      <button class="icon" aria-label="Search" data-bench="Search" data-diff="hard" data-tags="icon-only,magnifier"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></button>
+      <button class="icon" aria-label="Menu" data-bench="Menu" data-diff="hard" data-tags="icon-only,hamburger"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    </div>
+  </section>
+  <section><h2>States</h2>
+    <div class="row">
+      <button class="disabled" disabled data-bench="Submit" data-diff="medium" data-tags="disabled,low-contrast">Submit</button>
+      <button class="ghost" data-bench="Cancel" data-diff="hard" data-tags="ghost,low-contrast">Cancel</button>
+    </div>
+  </section>
+  <section><h2>Styles</h2>
+    <div class="row">
+      <button class="caps" data-bench="Save changes" data-diff="medium" data-tags="all-caps,letter-spacing">SAVE CHANGES</button>
+      <button class="pill" data-bench="Beta" data-diff="medium" data-tags="pill,small">Beta</button>
+    </div>
+  </section>
+  <section><h2>Emoji</h2>
+    <div class="row">
+      <button class="primary" data-bench="Launch" data-diff="medium" data-tags="emoji">🚀 Launch</button>
+      <button class="icon" aria-label="Like" data-bench="Like" data-diff="hard" data-tags="emoji-only,icon-only" style="font-size:18px">❤️</button>
+    </div>
+  </section>
+  <section><h2>Links</h2>
+    <p>Already have an account? <button class="link" data-bench="Sign in" data-diff="medium" data-tags="inline-link">Sign in</button> or <button class="link" data-bench="create one" data-diff="hard" data-tags="inline-link,lowercase">create one</button>.</p>
+  </section>
+</div></body></html>

@@ -307,12 +307,27 @@ impl SightEngine {
     }
 
     /// Starts Tier 1 warm-up (GPU kernel compilation for each input shape) on its own
-    /// thread. Queries still work meanwhile; they just may pay part of that cost.
+    /// thread. Queries still work meanwhile; they just may pay part of that cost. Besides the
+    /// fixed shapes it warms each monitor's resolution, since screen capture sessions send
+    /// frames of that size (the first one would otherwise build its text-detector session,
+    /// about 0.4 s on DirectML).
     pub fn warm_up_in_background(&self) -> std::thread::JoinHandle<()> {
         let tier1 = Arc::clone(&self.tier1);
         std::thread::Builder::new()
             .name("tier1-warm-up".to_string())
-            .spawn(move || tier1.warm_up())
+            .spawn(move || {
+                tier1.warm_up();
+                let mut sizes: Vec<(u32, u32)> = list_available_sources()
+                    .into_iter()
+                    .filter(|s| s.kind == SourceKind::Screen)
+                    .filter_map(|s| Some((s.width?, s.height?)))
+                    .collect();
+                sizes.sort_unstable();
+                sizes.dedup();
+                for (w, h) in sizes {
+                    tier1.warm_up_frame_size(w, h);
+                }
+            })
             .expect("spawn warm-up thread")
     }
 
@@ -763,20 +778,23 @@ impl SightEngine {
             }
         }
 
+        // Pass empty ROI slice (`&[]`) so Tier 1 runs full-frame perception (including SAHI tiling
+        // on 2560x1080+ ultrawide screens) without dropping icons outside top-16 Sobel boxes.
+        // Tier 1 doesn't depend on the tile diff, so it starts first and the diff runs meanwhile.
+        let tier1 = Arc::clone(&self.tier1);
+        let frame_for_t1 = frame.clone();
+        let t1_job = tokio::task::spawn_blocking(move || {
+            tier1.analyze_rois(&frame_for_t1, &[], None)
+        });
+
         let diff_report = {
             let mut state = session.state.lock().await;
             cpu_bound(|| state.tile_gate.evaluate_pending(frame.as_view(), frame_hash))
         };
 
-        // Pass empty ROI slice (`&[]`) so Tier 1 runs full-frame perception (including SAHI tiling
-        // on 2560x1080+ ultrawide screens) without dropping icons outside top-16 Sobel boxes.
-        let tier1 = Arc::clone(&self.tier1);
-        let frame_for_t1 = frame.clone();
-        let mut elements = tokio::task::spawn_blocking(move || {
-            tier1.analyze_rois(&frame_for_t1, &[], None)
-        })
-        .await
-        .map_err(|err| EngineError::Internal(format!("tier1 observe task failed: {err}")))??;
+        let mut elements = t1_job
+            .await
+            .map_err(|err| EngineError::Internal(format!("tier1 observe task failed: {err}")))??;
 
         let mut state = session.state.lock().await;
         state.last_tier1_observed_frame_hash = frame_hash;
@@ -888,6 +906,24 @@ impl SightEngine {
         let frame_hash = hash_frame(&frame);
         let full_frame_box =
             BoundingBox::new(0.0, 0.0, frame.width as f32, frame.height as f32)?;
+
+        // A session that has seen nothing yet (no scene, no remembered patches) has nothing for
+        // Tier 0 to match, so it ends up running full-frame Tier 1. Start that now, while Tier 0
+        // runs, instead of after it. The result is used only when Tier 0 does escalate to a
+        // full-frame Tier 1 run with this same request; otherwise it is dropped.
+        let speculative_t1 = {
+            let state = session.state.lock().await;
+            let cold = state.store.latest().is_none() && state.memory.is_empty();
+            drop(state);
+            (cold && req.max_tier >= 1).then(|| {
+                let tier1 = Arc::clone(&self.tier1);
+                let frame_for_t1 = Arc::clone(&frame);
+                let req_for_t1 = req.clone();
+                tokio::task::spawn_blocking(move || {
+                    tier1.analyze_rois(&frame_for_t1, &[], Some(&req_for_t1))
+                })
+            })
+        };
 
         // 2. Run Tier 0: TileDiffGate + Duplicate-Control Ambiguity Check + VisualMemory (32x32 NCC)
         //    + ClassicalProposer + DecisionRouter.
@@ -1271,6 +1307,7 @@ impl SightEngine {
             })?
         };
 
+        profile_stage("t0", started);
         if let Some(ambiguous_resp) = cached_ambiguous_response {
             return Ok(ambiguous_resp);
         }
@@ -1435,15 +1472,25 @@ impl SightEngine {
                 _ => Vec::new(),
             };
 
-            let tier1 = Arc::clone(&self.tier1);
-            let frame_for_t1 = frame.clone();
-            let rois_for_t1 = rois.clone();
-            let req_for_t1 = req.clone();
-            let mut detected = tokio::task::spawn_blocking(move || {
-                tier1.analyze_rois(&frame_for_t1, &rois_for_t1, Some(&req_for_t1))
-            })
-            .await
-            .map_err(|err| EngineError::Internal(format!("tier1 query task failed: {err}")))??;
+            let t1_job = match speculative_t1 {
+                Some(job) if rois.is_empty() => {
+                    route_trace.push(String::from("T1:started_with_t0"));
+                    job
+                }
+                _ => {
+                    let tier1 = Arc::clone(&self.tier1);
+                    let frame_for_t1 = frame.clone();
+                    let rois_for_t1 = rois.clone();
+                    let req_for_t1 = req.clone();
+                    tokio::task::spawn_blocking(move || {
+                        tier1.analyze_rois(&frame_for_t1, &rois_for_t1, Some(&req_for_t1))
+                    })
+                }
+            };
+            let mut detected = t1_job
+                .await
+                .map_err(|err| EngineError::Internal(format!("tier1 query task failed: {err}")))??;
+            profile_stage("t1-done", started);
 
             // If targeted sub-ROIs missed the requested target, retry once across the full frame.
             if !rois.is_empty() && rank_elements_for_query(&detected, &req, None).is_empty() {
@@ -1739,6 +1786,7 @@ impl SightEngine {
         let latency_us = started.elapsed().as_micros() as u64;
         state.last_tier_used = Some(TierLevel::T1Onnx);
         state.last_latency_us = Some(latency_us);
+        profile_stage("t1-query", started);
 
         Ok(QueryApiResponse {
             result: QueryResult {
@@ -1891,6 +1939,14 @@ fn perceived_all_changes(
             .all(|d| rois.iter().any(|r| is_mostly_contained(d, r)))
 }
 
+/// `SIGHT_PROFILE=1`: prints when each query stage finished, in ms since the query started.
+fn profile_stage(stage: &str, started: Instant) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("SIGHT_PROFILE").is_some()) {
+        eprintln!("[q]  {stage:<10} {:>8.1} ms", started.elapsed().as_secs_f64() * 1000.0);
+    }
+}
+
 /// Runs CPU-heavy work (patch search, proposals, tile diffs) without stalling the async
 /// reactor. On the multi-threaded runtime the worker hands its other tasks to another thread.
 fn cpu_bound<R>(f: impl FnOnce() -> R) -> R {
@@ -2002,6 +2058,7 @@ fn rank_elements_for_query(
     frame: Option<sight_core::RawFrameView<'_>>,
 ) -> Vec<(f32, UiElement, f32)> {
     let mut ranked: Vec<(f32, UiElement, f32)> = Vec::new();
+    let names_control = sight_core::query_names_labeled_control(&req.target);
 
     for el in elements {
         if let Some(hint) = req.role_hint {
@@ -2022,13 +2079,25 @@ fn rank_elements_for_query(
         };
 
         // Keep elements with meaningful semantic/label match OR role match.
-        let combined = if ocr_score > 0.0 {
+        let mut combined = if ocr_score > 0.0 {
             (0.68 * ocr_score + 0.32 * el.confidence + role_adj).clamp(0.0, 1.0)
         } else if req.role_hint == Some(el.role) {
             (0.55 * el.confidence).clamp(0.0, 1.0)
         } else {
             0.0
         };
+
+        // "Dark mode toggle" matches the text "Dark mode", but the toggle is what to click.
+        // When the match isn't that kind of control, trust it less, so the engine abstains
+        // rather than pointing at the label. (Moving to the control beside the label needs a
+        // better label box than the detector gives; see bench/edge/NOTES.md.)
+        let is_control = matches!(
+            el.role,
+            ElementRole::Toggle | ElementRole::Checkbox | ElementRole::Slider | ElementRole::TextBox | ElementRole::Dropdown | ElementRole::Radio
+        );
+        if !is_control && ocr_score > 0.0 && names_control {
+            combined *= 0.75;
+        }
 
         if combined >= 0.35 {
             ranked.push((combined, localized_for_query(el, &req.target, frame), ocr_score));

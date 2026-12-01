@@ -1,0 +1,1765 @@
+{
+  "version": 1,
+  "images": {
+    "edge_buttons.png": [
+      1440,
+      900
+    ],
+    "edge_buttons_hidpi.png": [
+      2560,
+      1600
+    ],
+    "edge_dark_toolbar.png": [
+      1440,
+      900
+    ],
+    "edge_forms.png": [
+      1440,
+      900
+    ],
+    "edge_text.png": [
+      1440,
+      900
+    ],
+    "edge_modal.png": [
+      1440,
+      900
+    ],
+    "edge_i18n.png": [
+      1440,
+      900
+    ],
+    "edge_windows.png": [
+      1440,
+      900
+    ],
+    "edge_mobile.png": [
+      1170,
+      2532
+    ]
+  },
+  "cases": [
+    {
+      "id": "edge-buttons-ok",
+      "image": "edge_buttons.png",
+      "target": "OK",
+      "role_hint": null,
+      "box": [
+        48,
+        74,
+        23,
+        18
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "tiny",
+        "button"
+      ]
+    },
+    {
+      "id": "edge-buttons-continue",
+      "image": "edge_buttons.png",
+      "target": "Continue",
+      "role_hint": null,
+      "box": [
+        85,
+        62,
+        96,
+        41
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "edge",
+        "button"
+      ]
+    },
+    {
+      "id": "edge-buttons-start-free-trial",
+      "image": "edge_buttons.png",
+      "target": "Start free trial",
+      "role_hint": null,
+      "box": [
+        48,
+        121,
+        352,
+        104
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "huge",
+        "button"
+      ]
+    },
+    {
+      "id": "edge-buttons-settings",
+      "image": "edge_buttons.png",
+      "target": "Settings",
+      "role_hint": null,
+      "box": [
+        512,
+        62,
+        36,
+        36
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "icon-only",
+        "gear"
+      ]
+    },
+    {
+      "id": "edge-buttons-delete",
+      "image": "edge_buttons.png",
+      "target": "Delete",
+      "role_hint": null,
+      "box": [
+        562,
+        62,
+        36,
+        36
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "icon-only",
+        "trash"
+      ]
+    },
+    {
+      "id": "edge-buttons-search",
+      "image": "edge_buttons.png",
+      "target": "Search",
+      "role_hint": null,
+      "box": [
+        612,
+        62,
+        36,
+        36
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "icon-only",
+        "magnifier"
+      ]
+    },
+    {
+      "id": "edge-buttons-menu",
+      "image": "edge_buttons.png",
+      "target": "Menu",
+      "role_hint": null,
+      "box": [
+        662,
+        62,
+        36,
+        36
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "icon-only",
+        "hamburger"
+      ]
+    },
+    {
+      "id": "edge-buttons-submit",
+      "image": "edge_buttons.png",
+      "target": "Submit",
+      "role_hint": null,
+      "box": [
+        976,
+        63,
+        83,
+        41
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "disabled",
+        "low-contrast"
+      ]
+    },
+    {
+      "id": "edge-buttons-cancel",
+      "image": "edge_buttons.png",
+      "target": "Cancel",
+      "role_hint": null,
+      "box": [
+        1073,
+        62,
+        82,
+        43
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "ghost",
+        "low-contrast"
+      ]
+    },
+    {
+      "id": "edge-buttons-save-changes",
+      "image": "edge_buttons.png",
+      "target": "Save changes",
+      "role_hint": null,
+      "box": [
+        48,
+        291,
+        142,
+        37
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "all-caps",
+        "letter-spacing"
+      ]
+    },
+    {
+      "id": "edge-buttons-beta",
+      "image": "edge_buttons.png",
+      "target": "Beta",
+      "role_hint": null,
+      "box": [
+        204,
+        293,
+        57,
+        33
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "pill",
+        "small"
+      ]
+    },
+    {
+      "id": "edge-buttons-launch",
+      "image": "edge_buttons.png",
+      "target": "Launch",
+      "role_hint": null,
+      "box": [
+        512,
+        291,
+        108,
+        41
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "emoji"
+      ]
+    },
+    {
+      "id": "edge-buttons-like",
+      "image": "edge_buttons.png",
+      "target": "Like",
+      "role_hint": null,
+      "box": [
+        634,
+        293,
+        36,
+        36
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "emoji-only",
+        "icon-only"
+      ]
+    },
+    {
+      "id": "edge-buttons-sign-in",
+      "image": "edge_buttons.png",
+      "target": "Sign in",
+      "role_hint": null,
+      "box": [
+        1149,
+        294,
+        45,
+        21
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "inline-link"
+      ]
+    },
+    {
+      "id": "edge-buttons-create-one",
+      "image": "edge_buttons.png",
+      "target": "create one",
+      "role_hint": null,
+      "box": [
+        1216,
+        294,
+        70,
+        21
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "inline-link",
+        "lowercase"
+      ]
+    },
+    {
+      "id": "edge-buttons-hidpi-ok",
+      "image": "edge_buttons_hidpi.png",
+      "target": "OK",
+      "role_hint": null,
+      "box": [
+        96,
+        147,
+        47,
+        36
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "tiny",
+        "button"
+      ]
+    },
+    {
+      "id": "edge-buttons-hidpi-continue",
+      "image": "edge_buttons_hidpi.png",
+      "target": "Continue",
+      "role_hint": null,
+      "box": [
+        171,
+        124,
+        192,
+        82
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "edge",
+        "button"
+      ]
+    },
+    {
+      "id": "edge-buttons-hidpi-start-free-trial",
+      "image": "edge_buttons_hidpi.png",
+      "target": "Start free trial",
+      "role_hint": null,
+      "box": [
+        96,
+        242,
+        704,
+        207
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "huge",
+        "button"
+      ]
+    },
+    {
+      "id": "edge-buttons-hidpi-settings",
+      "image": "edge_buttons_hidpi.png",
+      "target": "Settings",
+      "role_hint": null,
+      "box": [
+        917,
+        124,
+        72,
+        72
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "icon-only",
+        "gear"
+      ]
+    },
+    {
+      "id": "edge-buttons-hidpi-delete",
+      "image": "edge_buttons_hidpi.png",
+      "target": "Delete",
+      "role_hint": null,
+      "box": [
+        1018,
+        124,
+        72,
+        72
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "icon-only",
+        "trash"
+      ]
+    },
+    {
+      "id": "edge-buttons-hidpi-search",
+      "image": "edge_buttons_hidpi.png",
+      "target": "Search",
+      "role_hint": null,
+      "box": [
+        1118,
+        124,
+        72,
+        72
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "icon-only",
+        "magnifier"
+      ]
+    },
+    {
+      "id": "edge-buttons-hidpi-menu",
+      "image": "edge_buttons_hidpi.png",
+      "target": "Menu",
+      "role_hint": null,
+      "box": [
+        1218,
+        124,
+        72,
+        72
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "icon-only",
+        "hamburger"
+      ]
+    },
+    {
+      "id": "edge-buttons-hidpi-submit",
+      "image": "edge_buttons_hidpi.png",
+      "target": "Submit",
+      "role_hint": null,
+      "box": [
+        1739,
+        126,
+        166,
+        82
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "disabled",
+        "low-contrast"
+      ]
+    },
+    {
+      "id": "edge-buttons-hidpi-cancel",
+      "image": "edge_buttons_hidpi.png",
+      "target": "Cancel",
+      "role_hint": null,
+      "box": [
+        1933,
+        124,
+        164,
+        86
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "ghost",
+        "low-contrast"
+      ]
+    },
+    {
+      "id": "edge-buttons-hidpi-save-changes",
+      "image": "edge_buttons_hidpi.png",
+      "target": "Save changes",
+      "role_hint": null,
+      "box": [
+        96,
+        582,
+        283,
+        74
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "all-caps",
+        "letter-spacing"
+      ]
+    },
+    {
+      "id": "edge-buttons-hidpi-beta",
+      "image": "edge_buttons_hidpi.png",
+      "target": "Beta",
+      "role_hint": null,
+      "box": [
+        408,
+        586,
+        114,
+        66
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "pill",
+        "small"
+      ]
+    },
+    {
+      "id": "edge-buttons-hidpi-launch",
+      "image": "edge_buttons_hidpi.png",
+      "target": "Launch",
+      "role_hint": null,
+      "box": [
+        917,
+        582,
+        216,
+        82
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "emoji"
+      ]
+    },
+    {
+      "id": "edge-buttons-hidpi-like",
+      "image": "edge_buttons_hidpi.png",
+      "target": "Like",
+      "role_hint": null,
+      "box": [
+        1161,
+        587,
+        72,
+        72
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "emoji-only",
+        "icon-only"
+      ]
+    },
+    {
+      "id": "edge-buttons-hidpi-sign-in",
+      "image": "edge_buttons_hidpi.png",
+      "target": "Sign in",
+      "role_hint": null,
+      "box": [
+        2084,
+        588,
+        90,
+        42
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "inline-link"
+      ]
+    },
+    {
+      "id": "edge-buttons-hidpi-create-one",
+      "image": "edge_buttons_hidpi.png",
+      "target": "create one",
+      "role_hint": null,
+      "box": [
+        2219,
+        588,
+        140,
+        42
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "inline-link",
+        "lowercase"
+      ]
+    },
+    {
+      "id": "edge-dark-toolbar-file",
+      "image": "edge_dark_toolbar.png",
+      "target": "File",
+      "role_hint": null,
+      "box": [
+        8,
+        4,
+        35,
+        24
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "menu",
+        "dark"
+      ]
+    },
+    {
+      "id": "edge-dark-toolbar-edit",
+      "image": "edge_dark_toolbar.png",
+      "target": "Edit",
+      "role_hint": null,
+      "box": [
+        45,
+        4,
+        38,
+        24
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "menu",
+        "dark",
+        "duplicate-word"
+      ]
+    },
+    {
+      "id": "edge-dark-toolbar-help",
+      "image": "edge_dark_toolbar.png",
+      "target": "Help",
+      "role_hint": null,
+      "box": [
+        448,
+        4,
+        43,
+        24
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "menu",
+        "dark"
+      ]
+    },
+    {
+      "id": "edge-dark-toolbar-save",
+      "image": "edge_dark_toolbar.png",
+      "target": "Save",
+      "role_hint": null,
+      "box": [
+        8,
+        39,
+        62,
+        26
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "dark",
+        "dense",
+        "distractor:Save All"
+      ]
+    },
+    {
+      "id": "edge-dark-toolbar-save-all",
+      "image": "edge_dark_toolbar.png",
+      "target": "Save All",
+      "role_hint": null,
+      "box": [
+        72,
+        39,
+        80,
+        26
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "dark",
+        "dense",
+        "distractor:Save"
+      ]
+    },
+    {
+      "id": "edge-dark-toolbar-paste",
+      "image": "edge_dark_toolbar.png",
+      "target": "Paste",
+      "role_hint": null,
+      "box": [
+        423,
+        39,
+        65,
+        26
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "dark",
+        "dense"
+      ]
+    },
+    {
+      "id": "edge-dark-toolbar-run",
+      "image": "edge_dark_toolbar.png",
+      "target": "Run",
+      "role_hint": null,
+      "box": [
+        501,
+        39,
+        58,
+        26
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "dark",
+        "dense",
+        "distractor:Run menu"
+      ]
+    },
+    {
+      "id": "edge-dark-toolbar-engine-rs",
+      "image": "edge_dark_toolbar.png",
+      "target": "engine.rs",
+      "role_hint": null,
+      "box": [
+        0,
+        139,
+        219,
+        28
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "dark",
+        "tree",
+        "file-name"
+      ]
+    },
+    {
+      "id": "edge-dark-toolbar-commit",
+      "image": "edge_dark_toolbar.png",
+      "target": "Commit",
+      "role_hint": null,
+      "box": [
+        257,
+        169,
+        74,
+        30
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "edge",
+        "dark",
+        "button"
+      ]
+    },
+    {
+      "id": "edge-dark-toolbar-commit-and-push",
+      "image": "edge_dark_toolbar.png",
+      "target": "Commit and Push",
+      "role_hint": null,
+      "box": [
+        342,
+        168,
+        132,
+        32
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "dark",
+        "button",
+        "distractor:Commit"
+      ]
+    },
+    {
+      "id": "edge-dark-toolbar-edit-configuration",
+      "image": "edge_dark_toolbar.png",
+      "target": "Edit configuration",
+      "role_hint": null,
+      "box": [
+        257,
+        274,
+        52,
+        32
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "dark",
+        "button",
+        "distractor:Edit menu"
+      ]
+    },
+    {
+      "id": "edge-dark-toolbar-rust",
+      "image": "edge_dark_toolbar.png",
+      "target": "Rust",
+      "role_hint": null,
+      "box": [
+        89,
+        880,
+        23,
+        17
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "dark",
+        "status-bar",
+        "small"
+      ]
+    },
+    {
+      "id": "edge-forms-first-name",
+      "image": "edge_forms.png",
+      "target": "First name",
+      "role_hint": null,
+      "box": [
+        56,
+        110,
+        346,
+        43
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "text-field",
+        "label-above"
+      ]
+    },
+    {
+      "id": "edge-forms-email-address",
+      "image": "edge_forms.png",
+      "target": "Email address",
+      "role_hint": null,
+      "box": [
+        56,
+        175,
+        346,
+        43
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "text-field",
+        "placeholder"
+      ]
+    },
+    {
+      "id": "edge-forms-password",
+      "image": "edge_forms.png",
+      "target": "Password",
+      "role_hint": null,
+      "box": [
+        56,
+        240,
+        346,
+        43
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "text-field",
+        "placeholder"
+      ]
+    },
+    {
+      "id": "edge-forms-remember-me-checkbox",
+      "image": "edge_forms.png",
+      "target": "Remember me checkbox",
+      "role_hint": null,
+      "box": [
+        60,
+        308,
+        18,
+        18
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "checkbox",
+        "small"
+      ]
+    },
+    {
+      "id": "edge-forms-i-agree-to-the-terms",
+      "image": "edge_forms.png",
+      "target": "I agree to the Terms",
+      "role_hint": null,
+      "box": [
+        89,
+        347,
+        132,
+        21
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "checkbox-label"
+      ]
+    },
+    {
+      "id": "edge-forms-create-account",
+      "image": "edge_forms.png",
+      "target": "Create account",
+      "role_hint": null,
+      "box": [
+        56,
+        385,
+        143,
+        43
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "edge",
+        "button"
+      ]
+    },
+    {
+      "id": "edge-forms-dark-mode-toggle",
+      "image": "edge_forms.png",
+      "target": "Dark mode toggle",
+      "role_hint": null,
+      "box": [
+        1016,
+        86,
+        44,
+        24
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "toggle",
+        "label-left"
+      ]
+    },
+    {
+      "id": "edge-forms-notifications-toggle",
+      "image": "edge_forms.png",
+      "target": "Notifications toggle",
+      "role_hint": null,
+      "box": [
+        1016,
+        126,
+        44,
+        24
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "toggle",
+        "off",
+        "label-left"
+      ]
+    },
+    {
+      "id": "edge-forms-volume-slider",
+      "image": "edge_forms.png",
+      "target": "Volume slider",
+      "role_hint": null,
+      "box": [
+        742,
+        196,
+        300,
+        16
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "slider"
+      ]
+    },
+    {
+      "id": "edge-forms-monthly",
+      "image": "edge_forms.png",
+      "target": "Monthly",
+      "role_hint": null,
+      "box": [
+        767,
+        239,
+        55,
+        21
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "radio-label"
+      ]
+    },
+    {
+      "id": "edge-forms-yearly",
+      "image": "edge_forms.png",
+      "target": "Yearly",
+      "role_hint": null,
+      "box": [
+        871,
+        239,
+        39,
+        21
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "radio-label"
+      ]
+    },
+    {
+      "id": "edge-forms-country",
+      "image": "edge_forms.png",
+      "target": "Country",
+      "role_hint": null,
+      "box": [
+        740,
+        309,
+        320,
+        44
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "dropdown",
+        "label-above"
+      ]
+    },
+    {
+      "id": "edge-text-get-started",
+      "image": "edge_text.png",
+      "target": "Get started",
+      "role_hint": null,
+      "box": [
+        274,
+        103,
+        193,
+        54
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "gradient",
+        "outlined"
+      ]
+    },
+    {
+      "id": "edge-text-shop-now",
+      "image": "edge_text.png",
+      "target": "Shop now",
+      "role_hint": null,
+      "box": [
+        1025,
+        96,
+        91,
+        27
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "busy-background"
+      ]
+    },
+    {
+      "id": "edge-text-quarterly-report",
+      "image": "edge_text.png",
+      "target": "Quarterly report",
+      "role_hint": null,
+      "box": [
+        50,
+        264,
+        242,
+        39
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "truncated"
+      ]
+    },
+    {
+      "id": "edge-text-read-more",
+      "image": "edge_text.png",
+      "target": "Read more",
+      "role_hint": null,
+      "box": [
+        50,
+        320,
+        74,
+        17
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "italic",
+        "serif"
+      ]
+    },
+    {
+      "id": "edge-text-skip",
+      "image": "edge_text.png",
+      "target": "Skip",
+      "role_hint": null,
+      "box": [
+        50,
+        354,
+        640,
+        21
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "low-contrast"
+      ]
+    },
+    {
+      "id": "edge-text-terms",
+      "image": "edge_text.png",
+      "target": "Terms",
+      "role_hint": null,
+      "box": [
+        50,
+        390,
+        23,
+        12
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "tiny-text"
+      ]
+    },
+    {
+      "id": "edge-text-cargo-build",
+      "image": "edge_text.png",
+      "target": "cargo build",
+      "role_hint": null,
+      "box": [
+        750,
+        278,
+        201,
+        33
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "monospace",
+        "dark"
+      ]
+    },
+    {
+      "id": "edge-text-the-daily-paper",
+      "image": "edge_text.png",
+      "target": "The Daily Paper",
+      "role_hint": null,
+      "box": [
+        750,
+        355,
+        640,
+        35
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "large-serif",
+        "italic"
+      ]
+    },
+    {
+      "id": "edge-text-thank-you",
+      "image": "edge_text.png",
+      "target": "Thank you",
+      "role_hint": null,
+      "box": [
+        750,
+        420,
+        640,
+        38
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "script-font"
+      ]
+    },
+    {
+      "id": "edge-text-feedback",
+      "image": "edge_text.png",
+      "target": "Feedback",
+      "role_hint": null,
+      "box": [
+        1411,
+        329,
+        29,
+        84
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "rotated"
+      ]
+    },
+    {
+      "id": "edge-modal-close-dialog",
+      "image": "edge_modal.png",
+      "target": "Close dialog",
+      "role_hint": null,
+      "box": [
+        920,
+        344,
+        30,
+        30
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "modal",
+        "icon-only",
+        "x"
+      ]
+    },
+    {
+      "id": "edge-modal-cancel",
+      "image": "edge_modal.png",
+      "target": "Cancel",
+      "role_hint": null,
+      "box": [
+        753,
+        433,
+        78,
+        39
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "modal",
+        "button"
+      ]
+    },
+    {
+      "id": "edge-modal-delete-file",
+      "image": "edge_modal.png",
+      "target": "Delete file",
+      "role_hint": null,
+      "box": [
+        841,
+        433,
+        99,
+        39
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "modal",
+        "distractor:Delete buttons behind scrim"
+      ]
+    },
+    {
+      "id": "edge-modal-undo",
+      "image": "edge_modal.png",
+      "target": "Undo",
+      "role_hint": null,
+      "box": [
+        1364,
+        843,
+        36,
+        21
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "toast",
+        "link",
+        "dark"
+      ]
+    },
+    {
+      "id": "edge-i18n-u8bbe7f6e",
+      "image": "edge_i18n.png",
+      "target": "设置",
+      "role_hint": null,
+      "box": [
+        77,
+        90,
+        68,
+        40
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "chinese",
+        "cjk"
+      ]
+    },
+    {
+      "id": "edge-i18n-u30ed30b030a4",
+      "image": "edge_i18n.png",
+      "target": "ログイン",
+      "role_hint": null,
+      "box": [
+        531,
+        90,
+        100,
+        40
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "japanese",
+        "cjk"
+      ]
+    },
+    {
+      "id": "edge-i18n-uc800c7a5",
+      "image": "edge_i18n.png",
+      "target": "저장",
+      "role_hint": null,
+      "box": [
+        985,
+        89,
+        68,
+        40
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "korean",
+        "cjk"
+      ]
+    },
+    {
+      "id": "edge-i18n-u62862d62b",
+      "image": "edge_i18n.png",
+      "target": "بحث",
+      "role_hint": null,
+      "box": [
+        390,
+        241,
+        65,
+        40
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "arabic",
+        "rtl"
+      ]
+    },
+    {
+      "id": "edge-i18n-u41243e439442",
+      "image": "edge_i18n.png",
+      "target": "Войти",
+      "role_hint": null,
+      "box": [
+        531,
+        241,
+        80,
+        40
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "cyrillic"
+      ]
+    },
+    {
+      "id": "edge-i18n-param-tres",
+      "image": "edge_i18n.png",
+      "target": "Paramètres",
+      "role_hint": null,
+      "box": [
+        985,
+        241,
+        115,
+        40
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "accents"
+      ]
+    },
+    {
+      "id": "edge-i18n-cr-er-un-compte",
+      "image": "edge_i18n.png",
+      "target": "Créer un compte",
+      "role_hint": null,
+      "box": [
+        1104,
+        240,
+        156,
+        42
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "accents"
+      ]
+    },
+    {
+      "id": "edge-i18n-einstellungen-bernehmen",
+      "image": "edge_i18n.png",
+      "target": "Einstellungen übernehmen",
+      "role_hint": null,
+      "box": [
+        77,
+        390,
+        225,
+        40
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "umlaut",
+        "long-word"
+      ]
+    },
+    {
+      "id": "edge-i18n-olvidaste-tu-contrase-a",
+      "image": "edge_i18n.png",
+      "target": "¿Olvidaste tu contraseña?",
+      "role_hint": null,
+      "box": [
+        531,
+        390,
+        218,
+        42
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "accents",
+        "punctuation"
+      ]
+    },
+    {
+      "id": "edge-i18n-download-pdf",
+      "image": "edge_i18n.png",
+      "target": "Download PDF",
+      "role_hint": null,
+      "box": [
+        985,
+        390,
+        140,
+        40
+      ],
+      "difficulty": "easy",
+      "tags": [
+        "edge",
+        "baseline"
+      ]
+    },
+    {
+      "id": "edge-windows-close-calculator",
+      "image": "edge_windows.png",
+      "target": "Close Calculator",
+      "role_hint": null,
+      "box": [
+        1155,
+        91,
+        46,
+        32
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "window-close",
+        "dark",
+        "two-windows"
+      ]
+    },
+    {
+      "id": "edge-windows-8",
+      "image": "edge_windows.png",
+      "target": "8",
+      "role_hint": null,
+      "box": [
+        965,
+        268,
+        75,
+        46
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "keypad",
+        "digit",
+        "distractor:digits"
+      ]
+    },
+    {
+      "id": "edge-windows-equals",
+      "image": "edge_windows.png",
+      "target": "Equals",
+      "role_hint": null,
+      "box": [
+        1120,
+        415,
+        75,
+        46
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "keypad",
+        "symbol-only"
+      ]
+    },
+    {
+      "id": "edge-windows-untitled-notepad",
+      "image": "edge_windows.png",
+      "target": "Untitled - Notepad",
+      "role_hint": null,
+      "box": [
+        121,
+        68,
+        682,
+        18
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "window-title"
+      ]
+    },
+    {
+      "id": "edge-windows-minimize-notepad",
+      "image": "edge_windows.png",
+      "target": "Minimize Notepad",
+      "role_hint": null,
+      "box": [
+        803,
+        61,
+        46,
+        32
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "window-minimize",
+        "two-windows"
+      ]
+    },
+    {
+      "id": "edge-windows-maximize-notepad",
+      "image": "edge_windows.png",
+      "target": "Maximize Notepad",
+      "role_hint": null,
+      "box": [
+        849,
+        61,
+        46,
+        32
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "window-maximize",
+        "two-windows"
+      ]
+    },
+    {
+      "id": "edge-windows-close-notepad",
+      "image": "edge_windows.png",
+      "target": "Close Notepad",
+      "role_hint": null,
+      "box": [
+        895,
+        61,
+        46,
+        32
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "window-close",
+        "two-windows"
+      ]
+    },
+    {
+      "id": "edge-windows-file",
+      "image": "edge_windows.png",
+      "target": "File",
+      "role_hint": null,
+      "box": [
+        127,
+        96,
+        35,
+        22
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "menu"
+      ]
+    },
+    {
+      "id": "edge-windows-format",
+      "image": "edge_windows.png",
+      "target": "Format",
+      "role_hint": null,
+      "box": [
+        204,
+        96,
+        57,
+        22
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "menu"
+      ]
+    },
+    {
+      "id": "edge-mobile-open-menu",
+      "image": "edge_mobile.png",
+      "target": "Open menu",
+      "role_hint": null,
+      "box": [
+        36,
+        102,
+        120,
+        120
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "mobile",
+        "hamburger",
+        "icon-only"
+      ]
+    },
+    {
+      "id": "edge-mobile-notifications",
+      "image": "edge_mobile.png",
+      "target": "Notifications",
+      "role_hint": null,
+      "box": [
+        1014,
+        102,
+        120,
+        120
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "mobile",
+        "bell",
+        "icon-only"
+      ]
+    },
+    {
+      "id": "edge-mobile-trending",
+      "image": "edge_mobile.png",
+      "target": "Trending",
+      "role_hint": null,
+      "box": [
+        36,
+        279,
+        223,
+        89
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "mobile",
+        "chip"
+      ]
+    },
+    {
+      "id": "edge-mobile-podcasts",
+      "image": "edge_mobile.png",
+      "target": "Podcasts",
+      "role_hint": null,
+      "box": [
+        692,
+        279,
+        222,
+        89
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "mobile",
+        "chip"
+      ]
+    },
+    {
+      "id": "edge-mobile-reply",
+      "image": "edge_mobile.png",
+      "target": "Reply",
+      "role_hint": null,
+      "box": [
+        75,
+        576,
+        106,
+        53
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "mobile",
+        "small",
+        "distractor:per-post"
+      ]
+    },
+    {
+      "id": "edge-mobile-new-post",
+      "image": "edge_mobile.png",
+      "target": "New post",
+      "role_hint": null,
+      "box": [
+        948,
+        2124,
+        168,
+        168
+      ],
+      "difficulty": "hard",
+      "tags": [
+        "edge",
+        "mobile",
+        "fab",
+        "plus",
+        "icon-only"
+      ]
+    },
+    {
+      "id": "edge-mobile-home-tab",
+      "image": "edge_mobile.png",
+      "target": "Home tab",
+      "role_hint": null,
+      "box": [
+        0,
+        2280,
+        292,
+        186
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "mobile",
+        "tab-bar"
+      ]
+    },
+    {
+      "id": "edge-mobile-search-tab",
+      "image": "edge_mobile.png",
+      "target": "Search tab",
+      "role_hint": null,
+      "box": [
+        292,
+        2280,
+        292,
+        186
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "mobile",
+        "tab-bar"
+      ]
+    },
+    {
+      "id": "edge-mobile-profile-tab",
+      "image": "edge_mobile.png",
+      "target": "Profile tab",
+      "role_hint": null,
+      "box": [
+        878,
+        2280,
+        292,
+        186
+      ],
+      "difficulty": "medium",
+      "tags": [
+        "edge",
+        "mobile",
+        "tab-bar"
+      ]
+    }
+  ]
+}

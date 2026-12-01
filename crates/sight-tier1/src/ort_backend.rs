@@ -9,6 +9,7 @@ use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::TensorRef;
 
+use crate::cost::{self, ModelKind};
 use crate::Tier1Error;
 
 fn ort_env() -> Result<&'static Environment, Tier1Error> {
@@ -152,6 +153,8 @@ type ShapeKey = [usize; 4];
 
 pub(crate) struct OrtSession {
     model_path: PathBuf,
+    /// Which pipeline model this is, for work accounting (`cost::record`).
+    kind: ModelKind,
     /// The main session, its provider, and the first input shape it ran.
     inner: Mutex<(Session, &'static str, Option<ShapeKey>)>,
     prefer_f16_input: AtomicBool,
@@ -168,6 +171,9 @@ pub(crate) struct OrtSession {
 impl OrtSession {
     pub fn load(path: &Path, prefer_gpu: bool) -> Result<Self, Tier1Error> {
         let env = ort_env()?;
+        let kind = ModelKind::from_file_name(
+            &path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        );
 
         #[cfg(windows)]
         if prefer_gpu && !force_cpu() {
@@ -175,6 +181,7 @@ impl OrtSession {
                 Ok((session, level)) => {
                     return Ok(Self {
                         model_path: path.to_path_buf(),
+                        kind,
                         inner: Mutex::new((session, "directml", None)),
                         prefer_f16_input: AtomicBool::new(false),
                         shaped: Mutex::new(HashMap::new()),
@@ -198,6 +205,7 @@ impl OrtSession {
         let session = build_cpu_session(env, path)?;
         Ok(Self {
             model_path: path.to_path_buf(),
+            kind,
             inner: Mutex::new((session, "cpu", None)),
             prefer_f16_input: AtomicBool::new(false),
             #[cfg(windows)]
@@ -254,6 +262,7 @@ impl OrtSession {
             )));
         }
         dump_input(&self.model_path, shape, input);
+        cost::record(self.kind, shape);
 
         let mut guard = self
             .inner
