@@ -401,13 +401,10 @@ impl Tier1Engine {
             return Ok((elements, scene, stats));
         }
 
-        let cached_boxes: Vec<BoundingBox> = prev
-            .detections
-            .iter()
-            .map(|d| d.bounds)
-            .chain(prev.spans.iter().map(|s| s.bounds))
-            .collect();
-        let regions = crate::incremental::plan_regions(&dirty, &cached_boxes, w, h);
+        let cached_lines: Vec<BoundingBox> = prev.spans.iter().map(|s| s.bounds).collect();
+        let cached_controls: Vec<BoundingBox> = prev.detections.iter().map(|d| d.bounds).collect();
+        let regions =
+            crate::incremental::plan_regions(&dirty, &cached_lines, &cached_controls, w, h);
         let processed_fraction = crate::incremental::total_area(&regions) / frame_area;
         if processed_fraction > limit {
             return full(changed_fraction);
