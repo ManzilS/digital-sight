@@ -147,11 +147,30 @@ pub(crate) fn run_cost(kind: ModelKind, shape: [usize; 4]) -> (f64, f64) {
             n * (OCR_DET_FLOPS_PER_PX * h * w + OCR_DET_FLOPS_CONST),
             n * OCR_DET_PEAK_ACT_PER_PX * h * w,
         ),
-        ModelKind::OcrRec => (
-            n * (OCR_REC_FLOPS_C0 + OCR_REC_FLOPS_C1 * w + OCR_REC_FLOPS_C2 * w * w),
-            n * OCR_REC_PEAK_ACT_PER_COL * w,
-        ),
+        ModelKind::OcrRec => {
+            let [c0, c1, c2, act] = rec_cost_coeffs();
+            (n * (c0 + c1 * w + c2 * w * w), n * act * w)
+        }
     }
+}
+
+/// Recognizer cost coefficients `[C0, C1, C2, peak act per column]`: the PP-OCR rec fit, or
+/// `SIGHT_REC_COST="c0,c1,c2,act"` for a different recognizer (tools/rec_train/model_cost
+/// prints these for its model).
+fn rec_cost_coeffs() -> [f64; 4] {
+    static C: std::sync::OnceLock<[f64; 4]> = std::sync::OnceLock::new();
+    *C.get_or_init(|| {
+        let default = [OCR_REC_FLOPS_C0, OCR_REC_FLOPS_C1, OCR_REC_FLOPS_C2, OCR_REC_PEAK_ACT_PER_COL];
+        let Ok(v) = std::env::var("SIGHT_REC_COST") else {
+            return default;
+        };
+        let parts: Vec<f64> = v.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+        match parts.as_slice() {
+            [a, b, c, d] => [*a, *b, *c, *d],
+            [a, b, c] => [*a, *b, *c, default[3]],
+            _ => default,
+        }
+    })
 }
 
 /// Count one model invocation.
