@@ -1962,10 +1962,11 @@ fn scene_trace(stats: &SceneStats) -> String {
         SceneMode::Unchanged => "unchanged",
     };
     format!(
-        "T1:scene mode={mode} changed={:.1}% reread={:.1}% regions={} gflops={:.1}",
+        "T1:scene mode={mode} changed={:.1}% reread={:.1}% regions={} scroll={} gflops={:.1}",
         stats.changed_fraction * 100.0,
         stats.processed_fraction * 100.0,
         stats.regions.len(),
+        stats.scroll_dy.map_or_else(|| String::from("-"), |d| d.to_string()),
         stats.work.total_flops as f64 / 1e9
     )
 }

@@ -70,6 +70,16 @@ pub struct SceneStats {
     /// what fully convolutional, dynamic-shape exports would cost. Equals `work` for full
     /// runs and is 0 for unchanged frames.
     pub exact_size_flops: f64,
+    /// Row offset of a scroll the previous outputs were moved by, if one was found.
+    pub scroll_dy: Option<i32>,
+}
+
+/// Scroll compensation is tried when at least this share of tiles changed.
+const SCROLL_MIN_CHANGED: f32 = 0.05;
+
+fn scroll_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("SIGHT_SCROLL").is_ok_and(|v| v == "0"))
 }
 
 /// Text lines answered from the recognition cache so far (cumulative, process-wide).
@@ -290,10 +300,51 @@ impl Tier1Engine {
         let (w, h) = (frame.width, frame.height);
         let frame_area = w as f32 * h as f32;
 
-        let diff = prev.and_then(|p| {
+        let mut diff = prev.and_then(|p| {
             crate::incremental::changed_regions(p.frame(), frame).map(|(d, f)| (p, d, f))
         });
         let limit = incremental_limit();
+
+        // A scrolled list or page: move the previous outputs with the content, so only the
+        // rows scrolled into view (and whatever else changed) are re-read.
+        let mut scrolled: Option<Tier1Scene> = None;
+        let mut scroll_dy = None;
+        if let (Some((p, d, f)), Some(_)) = (&diff, limit) {
+            if *f >= SCROLL_MIN_CHANGED && scroll_enabled() {
+                if let Some(mut s) = crate::incremental::detect_scroll(p.frame(), frame, d) {
+                    let moved = crate::incremental::scrolled_frame(p.frame(), frame, &mut s);
+                    if let Some((d2, f2)) = crate::incremental::changed_regions(&moved, frame) {
+                        if f2 < *f * 0.7 {
+                            let detections = p
+                                .detections
+                                .iter()
+                                .filter_map(|det| {
+                                    let mut det = det.clone();
+                                    det.bounds = crate::incremental::scroll_box(&det.bounds, &s)?;
+                                    Some(det)
+                                })
+                                .collect();
+                            let spans = p
+                                .spans
+                                .iter()
+                                .filter_map(|sp| {
+                                    let mut sp = sp.clone();
+                                    sp.bounds = crate::incremental::scroll_box(&sp.bounds, &s)?;
+                                    Some(sp)
+                                })
+                                .collect();
+                            scrolled = Some(Tier1Scene { frame: Arc::new(moved), detections, spans });
+                            scroll_dy = Some(s.dy);
+                            diff = diff.map(|(p, _, _)| (p, d2, f2));
+                        }
+                    }
+                }
+            }
+        }
+        let diff = match (&scrolled, diff) {
+            (Some(sc), Some((_, d, f))) => Some((sc, d, f)),
+            (_, other) => other,
+        };
 
         let full = |changed_fraction: f32| -> Result<_, Tier1Error> {
             let search = crate::fallback::search_regions(view, &[]);
@@ -316,6 +367,7 @@ impl Tier1Engine {
                 work: cost::snapshot().since(&before),
                 rec_cache_hits: rec_cache_hits() - hits_before,
                 exact_size_flops: 0.0,
+                scroll_dy: None,
             };
             let mut stats = stats;
             stats.exact_size_flops = stats.work.total_flops as f64;
@@ -344,6 +396,7 @@ impl Tier1Engine {
                 work: cost::snapshot().since(&before),
                 rec_cache_hits: rec_cache_hits() - hits_before,
                 exact_size_flops: 0.0,
+                scroll_dy: None,
             };
             return Ok((elements, scene, stats));
         }
@@ -429,6 +482,7 @@ impl Tier1Engine {
             work: cost::snapshot().since(&before),
             rec_cache_hits: rec_cache_hits() - hits_before,
             exact_size_flops: 0.0,
+            scroll_dy,
         };
         let mut stats = stats;
         stats.exact_size_flops = crate::incremental::exact_size_flops(

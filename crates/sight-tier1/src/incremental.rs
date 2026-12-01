@@ -212,6 +212,116 @@ pub(crate) fn detector_windows(region: &BoundingBox, frame_w: u32, frame_h: u32)
     crate::detector::generate_sahi_tiles(grown, ww, wh, crate::detector::SAHI_OVERLAP)
 }
 
+/// A vertical scroll of one band of the frame: rows `band.y..band.bottom()` (over the band's
+/// columns) of the new frame show the previous frame's rows moved up by `dy` (down if < 0).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Scroll {
+    pub band: BoundingBox,
+    pub dy: i32,
+    /// Rows (frame y) whose band columns were taken from row `y + dy` of the previous
+    /// frame because they match the new frame exactly; set by [`scrolled_frame`].
+    pub moved_rows: Vec<bool>,
+}
+
+/// Finds a scroll explaining most of the change: the band is the changed area's bounding
+/// box, and `dy` is the row offset most of its (non-blank) rows agree on, from exact row
+/// hashes over the band's columns.
+pub(crate) fn detect_scroll(prev: &RawFrame, cur: &RawFrame, dirty: &[BoundingBox]) -> Option<Scroll> {
+    let first = dirty.first()?;
+    let u = dirty.iter().skip(1).fold(*first, |a, b| a.union(b));
+    if u.height < 64.0 || u.width < 64.0 {
+        return None;
+    }
+    let (x0, x1) = (u.x as usize, (u.right() as usize).min(cur.width as usize));
+    let (y0, y1) = (u.y as usize, (u.bottom() as usize).min(cur.height as usize));
+    let row = cur.width as usize * 4;
+    let hash_row = |f: &RawFrame, y: usize| -> Option<u64> {
+        let seg = &f.rgba[y * row + x0 * 4..y * row + x1 * 4];
+        // Rows of one color match any offset: they carry no vote.
+        if seg.chunks_exact(4).all(|p| p == &seg[..4]) {
+            return None;
+        }
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for c in seg.chunks_exact(8) {
+            h = (h ^ u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
+                .wrapping_mul(0x100_0000_01b3)
+                .rotate_left(7);
+        }
+        for &b in seg.chunks_exact(8).remainder() {
+            h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
+        }
+        Some(h)
+    };
+    let mut prev_rows: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
+    for y in y0..y1 {
+        if let Some(h) = hash_row(prev, y) {
+            prev_rows.entry(h).or_default().push(y);
+        }
+    }
+    let mut votes: std::collections::HashMap<i32, usize> = std::collections::HashMap::new();
+    let mut textured = 0usize;
+    for y in y0..y1 {
+        let Some(h) = hash_row(cur, y) else { continue };
+        textured += 1;
+        if let Some(ys) = prev_rows.get(&h) {
+            if ys.len() <= 4 {
+                for &py in ys {
+                    let dy = py as i32 - y as i32;
+                    if dy != 0 {
+                        *votes.entry(dy).or_default() += 1;
+                    }
+                }
+            }
+        }
+    }
+    let (dy, n) = votes.into_iter().max_by_key(|&(dy, n)| (n, -dy.abs()))?;
+    (n >= 16 && n * 2 >= textured).then(|| Scroll { band: u, dy, moved_rows: Vec::new() })
+}
+
+/// The previous frame with the band moved by the scroll, row by row where the moved row
+/// equals the new frame's row exactly (other rows keep their old pixels, so the diff still
+/// reports whatever really changed). Records the moved rows in `s`.
+pub(crate) fn scrolled_frame(prev: &RawFrame, cur: &RawFrame, s: &mut Scroll) -> RawFrame {
+    let mut out = prev.clone();
+    let row = prev.width as usize * 4;
+    let (x0, x1) = (s.band.x as usize, s.band.right() as usize);
+    let (y0, y1) = (s.band.y as i32, s.band.bottom() as i32);
+    s.moved_rows = vec![false; prev.height as usize];
+    for y in y0..y1 {
+        let src = y + s.dy;
+        if src < y0 || src >= y1 {
+            continue;
+        }
+        let (d, r) = (y as usize * row, src as usize * row);
+        let moved = &prev.rgba[r + x0 * 4..r + x1 * 4];
+        if moved == &cur.rgba[d + x0 * 4..d + x1 * 4] {
+            out.rgba[d + x0 * 4..d + x1 * 4].copy_from_slice(moved);
+            s.moved_rows[y as usize] = true;
+        }
+    }
+    out
+}
+
+/// Moves a cached box with the scroll: a box inside the band moves by `-dy` when every row
+/// it lands on was moved, is dropped when it would leave the band, and otherwise stays.
+pub(crate) fn scroll_box(b: &BoundingBox, s: &Scroll) -> Option<BoundingBox> {
+    let band = &s.band;
+    let inside = b.x >= band.x && b.right() <= band.right() && b.y >= band.y && b.bottom() <= band.bottom();
+    if !inside {
+        return Some(*b);
+    }
+    let y = b.y - s.dy as f32;
+    if y < band.y || y + b.height > band.bottom() {
+        return None;
+    }
+    let (r0, r1) = (y.floor().max(0.0) as usize, ((y + b.height).ceil() as usize).min(s.moved_rows.len()));
+    if r0 < r1 && s.moved_rows[r0..r1].iter().all(|&m| m) {
+        BoundingBox::new(b.x, y, b.width, b.height).ok()
+    } else {
+        Some(*b)
+    }
+}
+
 /// Context kept around each region when it is copied into a detector mosaic.
 const MOSAIC_CONTEXT: f32 = 24.0;
 /// Columns / rows of background between two crops in a mosaic.
@@ -454,6 +564,37 @@ mod tests {
         assert!(r.x <= line.x && r.right() >= line.right(), "{r:?}");
         assert!(r.area() < 1440.0 * 900.0 * 0.1, "{r:?}");
         assert!(!overlaps(&r, &far));
+    }
+
+    #[test]
+    fn scroll_is_found_and_leaves_only_the_new_rows_dirty() {
+        // A striped list in x 100..500, y 100..600 that scrolls up by 30 px.
+        let mut a = RawFrame::solid(640, 700, [250, 250, 250, 255], 0);
+        let paint = |f: &mut RawFrame, off: u32| {
+            for y in 100..600u32 {
+                for x in 100..500u32 {
+                    let i = ((y * 640 + x) * 4) as usize;
+                    let v = (((y + off) * 7 + x / 13) % 251) as u8;
+                    f.rgba[i..i + 3].copy_from_slice(&[v, v / 2, 255 - v]);
+                }
+            }
+        };
+        paint(&mut a, 0);
+        let mut b = a.clone();
+        paint(&mut b, 30);
+        let (dirty, frac) = changed_regions(&a, &b).unwrap();
+        assert!(frac > 0.3);
+        let s = detect_scroll(&a, &b, &dirty).expect("scroll");
+        assert_eq!(s.dy, 30);
+        let mut s = s;
+        let moved = scrolled_frame(&a, &b, &mut s);
+        let (dirty2, frac2) = changed_regions(&moved, &b).unwrap();
+        assert!(frac2 < frac * 0.2, "{frac2} vs {frac}");
+        assert!(dirty2.iter().all(|d| d.y >= 560.0), "{dirty2:?}");
+        // A text line inside the band moves with it; one leaving the band is dropped.
+        assert_eq!(scroll_box(&bb(120.0, 300.0, 80.0, 20.0), &s), Some(bb(120.0, 270.0, 80.0, 20.0)));
+        assert_eq!(scroll_box(&bb(120.0, 100.0, 80.0, 20.0), &s), None);
+        assert_eq!(scroll_box(&bb(10.0, 10.0, 80.0, 20.0), &s), Some(bb(10.0, 10.0, 80.0, 20.0)));
     }
 
     #[test]
