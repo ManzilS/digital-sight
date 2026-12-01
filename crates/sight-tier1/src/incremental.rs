@@ -328,6 +328,10 @@ pub(crate) fn scroll_box(b: &BoundingBox, s: &Scroll) -> Option<BoundingBox> {
 const MOSAIC_CONTEXT: f32 = 24.0;
 /// Columns / rows of background between two crops in a mosaic.
 const MOSAIC_GAP: u32 = 8;
+/// Overlap between the pieces a region too large for a mosaic is cut into.
+const MOSAIC_SPLIT_OVERLAP: f32 = 160.0;
+/// A region needing more pieces than this goes through detector windows of the frame.
+const MOSAIC_MAX_PIECES: usize = 4;
 /// Mosaic background: the detector's own letterbox padding gray.
 const MOSAIC_FILL: [u8; 4] = [114, 114, 114, 255];
 
@@ -384,10 +388,26 @@ pub(crate) fn plan_mosaics(
         let Ok(c) = BoundingBox::new(x0, y0, x1 - x0, y1 - y0) else {
             continue;
         };
-        if c.width as u32 > cw || c.height as u32 > ch {
-            too_big.push(*r);
-        } else {
+        if c.width as u32 <= cw && c.height as u32 <= ch {
             crops.push(c);
+            continue;
+        }
+        // A wide row (or tall column) is cut into overlapping pieces that each fit; the
+        // overlap keeps every control up to MOSAIC_SPLIT_OVERLAP wide whole in one piece.
+        let pieces = crate::detector::generate_sahi_tiles(
+            c,
+            (cw as f32).min(c.width),
+            (ch as f32).min(c.height),
+            MOSAIC_SPLIT_OVERLAP / (cw.min(ch) as f32),
+        );
+        if pieces.len() <= MOSAIC_MAX_PIECES {
+            crops.extend(pieces.iter().filter_map(|p| {
+                let (x0, y0) = (p.x.max(0.0), p.y.max(0.0));
+                let (x1, y1) = (p.right().min(fw as f32), p.bottom().min(fh as f32));
+                BoundingBox::new(x0, y0, x1 - x0, y1 - y0).ok()
+            }));
+        } else {
+            too_big.push(*r);
         }
     }
     crops.sort_by(|a, b| b.height.total_cmp(&a.height));
@@ -599,6 +619,27 @@ mod tests {
         assert_eq!(scroll_box(&bb(120.0, 300.0, 80.0, 20.0), &s), Some(bb(120.0, 270.0, 80.0, 20.0)));
         assert_eq!(scroll_box(&bb(120.0, 100.0, 80.0, 20.0), &s), None);
         assert_eq!(scroll_box(&bb(10.0, 10.0, 80.0, 20.0), &s), Some(bb(10.0, 10.0, 80.0, 20.0)));
+    }
+
+    #[test]
+    fn mosaics_pack_small_and_split_wide_regions_into_one_run() {
+        let frame = RawFrame::solid(1440, 900, [255, 255, 255, 255], 0);
+        let regions = [bb(240.0, 300.0, 1184.0, 90.0), bb(40.0, 40.0, 120.0, 40.0), bb(1200.0, 820.0, 200.0, 50.0)];
+        let (mosaics, too_big) = plan_mosaics(&frame, &regions);
+        assert!(too_big.is_empty());
+        assert_eq!(mosaics.len(), 1, "{:?}", mosaics.iter().map(|m| m.placed.clone()).collect::<Vec<_>>());
+        let m = &mosaics[0];
+        assert_eq!((m.canvas.width, m.canvas.height), (800, 640));
+        // A detection inside the second-placed crop maps back to the frame.
+        let (src, (ox, oy)) = m.placed[1];
+        let det = RawDetection {
+            bounds: bb(ox as f32 + 10.0, oy as f32 + 10.0, 30.0, 20.0),
+            role: sight_core::ElementRole::Button,
+            confidence: 0.9,
+            single_class_model: true,
+        };
+        let back = m.map_back(vec![det]);
+        assert_eq!(back[0].bounds, bb(src.x + 10.0, src.y + 10.0, 30.0, 20.0));
     }
 
     #[test]

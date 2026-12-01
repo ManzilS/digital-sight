@@ -439,12 +439,18 @@ impl Tier1Engine {
             let det = match &self.detector {
                 Some(d) => (|| {
                     let mut all = d.detect_windows(view, &windows)?;
+                    let mut packed = Vec::new();
                     for m in &mosaics {
                         let cv = m.canvas.as_view();
                         let whole = BoundingBox::new(0.0, 0.0, cv.width as f32, cv.height as f32)
                             .map_err(|e| Tier1Error::InvalidFrame(e.to_string()))?;
-                        all.extend(m.map_back(d.detect_windows(cv, &[whole])?));
+                        packed.extend(m.map_back(d.detect_windows(cv, &[whole])?));
                     }
+                    // Overlapping pieces of a split region see the same control twice.
+                    all.extend(crate::detector::merge_sahi_detections(
+                        packed,
+                        Tier1Config::default().iou_threshold,
+                    ));
                     Ok(all)
                 })(),
                 None => Ok(Vec::new()),
