@@ -551,22 +551,27 @@ impl ClassicalProposer {
             return;
         }
 
+        // Luma as f32; R, G, B as bytes (their Sobel sums and squares are small integers, so
+        // integer maths gives exactly what f32 maths would).
         let mut luma = vec![0.0_f32; gw * gh];
-        let mut r_ch = vec![0.0_f32; gw * gh];
-        let mut g_ch = vec![0.0_f32; gw * gh];
-        let mut b_ch = vec![0.0_f32; gw * gh];
+        let mut r_ch = vec![0_u8; gw * gh];
+        let mut g_ch = vec![0_u8; gw * gh];
+        let mut b_ch = vec![0_u8; gw * gh];
+        let stride = frame.width as usize * 4;
+        let step_bytes = step as usize * 4;
         for gy in 0..gh {
-            let py = ry0 + (gy as u32) * step;
-            for gx in 0..gw {
-                let px = rx0 + (gx as u32) * step;
-                let [r, g, b, _] = frame.rgba_at(px, py);
+            let py = (ry0 + (gy as u32) * step) as usize;
+            let row = &frame.rgba[py * stride + rx0 as usize * 4..(py + 1) * stride];
+            let base = gy * gw;
+            for (gx, px) in row.chunks(step_bytes).take(gw).enumerate() {
+                let (r, g, b) = (px[0], px[1], px[2]);
                 let rf = r as f32;
                 let gf = g as f32;
                 let bf = b as f32;
-                let idx = gy * gw + gx;
-                r_ch[idx] = rf;
-                g_ch[idx] = gf;
-                b_ch[idx] = bf;
+                let idx = base + gx;
+                r_ch[idx] = r;
+                g_ch[idx] = g;
+                b_ch[idx] = b;
                 luma[idx] = 0.299 * rf + 0.587 * gf + 0.114 * bf;
             }
         }
@@ -583,31 +588,33 @@ impl ClassicalProposer {
         }
 
         // Compute max-channel (luma, R, G, B) Sobel gradient magnitude so dark-mode colored icons
-        // (e.g. dark red on dark grey with matched luma) still produce strong edges.
-        let sobel_at = |ch: &[f32], gx: usize, gy: usize| -> f32 {
-            let tl = ch[(gy - 1) * gw + (gx - 1)];
-            let tc = ch[(gy - 1) * gw + gx];
-            let tr = ch[(gy - 1) * gw + (gx + 1)];
-            let ml = ch[gy * gw + (gx - 1)];
-            let mr = ch[gy * gw + (gx + 1)];
-            let bl = ch[(gy + 1) * gw + (gx - 1)];
-            let bc = ch[(gy + 1) * gw + gx];
-            let br = ch[(gy + 1) * gw + (gx + 1)];
-            let gx_val = -tl + tr - 2.0 * ml + 2.0 * mr - bl + br;
-            let gy_val = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
-            sqrtf(gx_val * gx_val + gy_val * gy_val) * 0.25
-        };
-
+        // (e.g. dark red on dark grey with matched luma) still produce strong edges. The squared
+        // magnitudes are compared first: sqrt is monotonic, so the max is the same.
         let mut edge_mask = vec![false; gw * gh];
         for gy in 1..(gh - 1) {
+            let rows = |ch_start: usize| (ch_start - gw, ch_start, ch_start + gw);
+            let (t, m, b) = rows(gy * gw);
+            let (lt, lm, lb) = (&luma[t..t + gw], &luma[m..m + gw], &luma[b..b + gw]);
+            let planes = [&r_ch, &g_ch, &b_ch].map(|ch| (&ch[t..t + gw], &ch[m..m + gw], &ch[b..b + gw]));
+            let edge_row = &mut edge_mask[m..m + gw];
             for gx in 1..(gw - 1) {
-                let mag = sobel_at(&luma, gx, gy)
-                    .max(sobel_at(&r_ch, gx, gy))
-                    .max(sobel_at(&g_ch, gx, gy))
-                    .max(sobel_at(&b_ch, gx, gy));
-                if mag >= self.gradient_threshold {
-                    edge_mask[gy * gw + gx] = true;
+                let mut rgb_sq = 0_i32;
+                for &(ct, cm, cb) in &planes {
+                    let [tl, tc, tr] = [ct[gx - 1], ct[gx], ct[gx + 1]].map(i32::from);
+                    let [ml, mr] = [cm[gx - 1], cm[gx + 1]].map(i32::from);
+                    let [bl, bc, br] = [cb[gx - 1], cb[gx], cb[gx + 1]].map(i32::from);
+                    let gx_val = -tl + tr - 2 * ml + 2 * mr - bl + br;
+                    let gy_val = -tl - 2 * tc - tr + bl + 2 * bc + br;
+                    rgb_sq = rgb_sq.max(gx_val * gx_val + gy_val * gy_val);
                 }
+                let (tl, tc, tr) = (lt[gx - 1], lt[gx], lt[gx + 1]);
+                let (ml, mr) = (lm[gx - 1], lm[gx + 1]);
+                let (bl, bc, br) = (lb[gx - 1], lb[gx], lb[gx + 1]);
+                let gx_val = -tl + tr - 2.0 * ml + 2.0 * mr - bl + br;
+                let gy_val = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
+                let luma_sq = gx_val * gx_val + gy_val * gy_val;
+                let mag = sqrtf(luma_sq.max(rgb_sq as f32)) * 0.25;
+                edge_row[gx] = mag >= self.gradient_threshold;
             }
         }
 
@@ -625,102 +632,163 @@ impl ClassicalProposer {
             }
         }
 
-        // Connected components on the dilated edge mask produce candidate bounding boxes.
-        let mut visited = vec![false; gw * gh];
-        let mut queue = VecDeque::new();
+        // Connected components (8-connected) on the dilated edge mask produce candidate bounding
+        // boxes, in the raster order of each component's first pixel.
         let frame_area = (frame.width as f32) * (frame.height as f32);
+        for comp in dilated_components(&dilated, &edge_mask, gw, gh) {
+            let Component {
+                min_x,
+                max_x,
+                min_y,
+                max_y,
+                edge_pixels,
+            } = comp;
 
-        for sy in 0..gh {
-            for sx in 0..gw {
-                let sidx = sy * gw + sx;
-                if !dilated[sidx] || visited[sidx] {
-                    continue;
-                }
-                visited[sidx] = true;
-                queue.push_back((sx, sy));
+            // Shrink 1 dilation pixel back toward the true Sobel boundary.
+            let bx0 = (min_x + 1).min(max_x);
+            let by0 = (min_y + 1).min(max_y);
+            let bx1 = max_x.saturating_sub(1).max(bx0);
+            let by1 = max_y.saturating_sub(1).max(by0);
 
-                let mut min_x = sx;
-                let mut max_x = sx;
-                let mut min_y = sy;
-                let mut max_y = sy;
-                let mut edge_pixels = 0u32;
+            let px_x = (rx0 + (bx0 as u32) * step) as f32;
+            let px_y = (ry0 + (by0 as u32) * step) as f32;
+            let px_w = (((bx1 - bx0 + 1) as u32) * step) as f32;
+            let px_h = (((by1 - by0 + 1) as u32) * step) as f32;
 
-                while let Some((cx, cy)) = queue.pop_front() {
-                    if edge_mask[cy * gw + cx] {
-                        edge_pixels += 1;
-                    }
-                    min_x = min_x.min(cx);
-                    max_x = max_x.max(cx);
-                    min_y = min_y.min(cy);
-                    max_y = max_y.max(cy);
-
-                    let x_lo = cx.saturating_sub(1);
-                    let x_hi = (cx + 1).min(gw - 1);
-                    let y_lo = cy.saturating_sub(1);
-                    let y_hi = (cy + 1).min(gh - 1);
-                    for ny in y_lo..=y_hi {
-                        for nx in x_lo..=x_hi {
-                            let nidx = ny * gw + nx;
-                            if dilated[nidx] && !visited[nidx] {
-                                visited[nidx] = true;
-                                queue.push_back((nx, ny));
-                            }
-                        }
-                    }
-                }
-
-                // Shrink 1 dilation pixel back toward the true Sobel boundary.
-                let bx0 = (min_x + 1).min(max_x);
-                let by0 = (min_y + 1).min(max_y);
-                let bx1 = max_x.saturating_sub(1).max(bx0);
-                let by1 = max_y.saturating_sub(1).max(by0);
-
-                let px_x = (rx0 + (bx0 as u32) * step) as f32;
-                let px_y = (ry0 + (by0 as u32) * step) as f32;
-                let px_w = (((bx1 - bx0 + 1) as u32) * step) as f32;
-                let px_h = (((by1 - by0 + 1) as u32) * step) as f32;
-
-                if px_w < self.min_box_size || px_h < self.min_box_size {
-                    continue;
-                }
-                if px_w * px_h > frame_area * 0.85 {
-                    continue;
-                }
-
-                let Ok(bounds) = BoundingBox::new(px_x, px_y, px_w, px_h) else {
-                    continue;
-                };
-
-                let gw_box = (bx1 - bx0 + 1) as f32;
-                let gh_box = (by1 - by0 + 1) as f32;
-                let perimeter = 2.0 * (gw_box + gh_box);
-                let edge_density = ((edge_pixels as f32) / perimeter.max(1.0)).clamp(0.0, 1.0);
-
-                // Integral-image contrast between box interior and surrounding ring.
-                let inner_mean = rect_mean(&integral, iw, bx0, by0, bx1 + 1, by1 + 1);
-                let pad = 2usize;
-                let ox0 = bx0.saturating_sub(pad);
-                let oy0 = by0.saturating_sub(pad);
-                let ox1 = (bx1 + 1 + pad).min(gw);
-                let oy1 = (by1 + 1 + pad).min(gh);
-                let outer_mean = rect_mean(&integral, iw, ox0, oy0, ox1, oy1);
-                let contrast = (fabsf(inner_mean - outer_mean) / 128.0).clamp(0.0, 1.0);
-
-                let mean_rgb = sample_mean_rgb(frame, bounds);
-                let aspect_ratio = px_w / px_h;
-                let estimated_role = classify_box_role(px_w, px_h, aspect_ratio, edge_density);
-
-                out.push(Proposal {
-                    bounds,
-                    edge_density,
-                    contrast,
-                    mean_rgb,
-                    aspect_ratio,
-                    estimated_role,
-                });
+            if px_w < self.min_box_size || px_h < self.min_box_size {
+                continue;
             }
+            if px_w * px_h > frame_area * 0.85 {
+                continue;
+            }
+
+            let Ok(bounds) = BoundingBox::new(px_x, px_y, px_w, px_h) else {
+                continue;
+            };
+
+            let gw_box = (bx1 - bx0 + 1) as f32;
+            let gh_box = (by1 - by0 + 1) as f32;
+            let perimeter = 2.0 * (gw_box + gh_box);
+            let edge_density = ((edge_pixels as f32) / perimeter.max(1.0)).clamp(0.0, 1.0);
+
+            // Integral-image contrast between box interior and surrounding ring.
+            let inner_mean = rect_mean(&integral, iw, bx0, by0, bx1 + 1, by1 + 1);
+            let pad = 2usize;
+            let ox0 = bx0.saturating_sub(pad);
+            let oy0 = by0.saturating_sub(pad);
+            let ox1 = (bx1 + 1 + pad).min(gw);
+            let oy1 = (by1 + 1 + pad).min(gh);
+            let outer_mean = rect_mean(&integral, iw, ox0, oy0, ox1, oy1);
+            let contrast = (fabsf(inner_mean - outer_mean) / 128.0).clamp(0.0, 1.0);
+
+            let mean_rgb = sample_mean_rgb(frame, bounds);
+            let aspect_ratio = px_w / px_h;
+            let estimated_role = classify_box_role(px_w, px_h, aspect_ratio, edge_density);
+
+            out.push(Proposal {
+                bounds,
+                edge_density,
+                contrast,
+                mean_rgb,
+                aspect_ratio,
+                estimated_role,
+            });
         }
     }
+}
+
+/// One connected component of a mask: its bounding box (inclusive) and how many edge pixels
+/// it holds.
+#[derive(Debug, Clone, Copy)]
+struct Component {
+    min_x: usize,
+    max_x: usize,
+    min_y: usize,
+    max_y: usize,
+    edge_pixels: u32,
+}
+
+/// 8-connected components of `mask` (`w` x `h`), in the raster order of each component's first
+/// pixel, with the count of `edge` pixels inside each.
+fn dilated_components(mask: &[bool], edge: &[bool], w: usize, h: usize) -> Vec<Component> {
+    fn find(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+
+    // Runs of set pixels, in raster order: (y, first x, last x, edge pixels).
+    let mut runs: Vec<(usize, usize, usize, u32)> = Vec::new();
+    let mut parent: Vec<usize> = Vec::new();
+    let (mut prev_start, mut prev_end) = (0usize, 0usize);
+    for y in 0..h {
+        let row = &mask[y * w..(y + 1) * w];
+        let erow = &edge[y * w..(y + 1) * w];
+        let cur_start = runs.len();
+        let mut p = prev_start;
+        let mut x = 0usize;
+        while x < w {
+            if !row[x] {
+                x += 1;
+                continue;
+            }
+            let x0 = x;
+            let mut edges = 0u32;
+            while x < w && row[x] {
+                edges += u32::from(erow[x]);
+                x += 1;
+            }
+            let x1 = x - 1;
+            let id = runs.len();
+            runs.push((y, x0, x1, edges));
+            parent.push(id);
+            // Previous-row runs touching [x0 - 1, x1 + 1] are 8-connected to this one.
+            while p < prev_end && runs[p].2 + 1 < x0 {
+                p += 1;
+            }
+            let mut q = p;
+            while q < prev_end && runs[q].1 <= x1 + 1 {
+                // Union, keeping the smaller (earlier) run as the root.
+                let a = find(&mut parent, id);
+                let b = find(&mut parent, q);
+                if a != b {
+                    let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+                    parent[hi] = lo;
+                }
+                q += 1;
+            }
+        }
+        prev_start = cur_start;
+        prev_end = runs.len();
+    }
+
+    // Each set's root is its first run in raster order, so roots in index order give the
+    // components in the order of their first pixel.
+    let mut slot = vec![usize::MAX; runs.len()];
+    let mut comps: Vec<Component> = Vec::new();
+    for i in 0..runs.len() {
+        let root = find(&mut parent, i);
+        let (y, x0, x1, edges) = runs[i];
+        if root == i {
+            slot[i] = comps.len();
+            comps.push(Component {
+                min_x: x0,
+                max_x: x1,
+                min_y: y,
+                max_y: y,
+                edge_pixels: edges,
+            });
+        } else {
+            let c = &mut comps[slot[root]];
+            c.min_x = c.min_x.min(x0);
+            c.max_x = c.max_x.max(x1);
+            c.max_y = c.max_y.max(y);
+            c.edge_pixels += edges;
+        }
+    }
+    comps
 }
 
 #[inline]
