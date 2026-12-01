@@ -90,9 +90,9 @@ impl Default for TextLineConfig {
             min_density: 40,
             max_density: 256,
             single_min_aspect: 8,
-            out_h_num: 11,
-            out_h_add: 5,
-            pad_x: 1,
+            out_h_num: 10,
+            out_h_add: 9,
+            pad_x: 2,
         }
     }
 }
@@ -239,7 +239,7 @@ pub fn find_text_lines_with(
         let h = l.h() as i32;
         let out_h = (h * cfg.out_h_num as i32 / 16 + cfg.out_h_add as i32).max(4);
         // Centre on the line, rounding the extra pixel downwards (DBNet reaches lower).
-        let top = l.y0 as i32 + (h - out_h) / 2;
+        let top = l.y0 as i32 + (h - out_h + 1) / 2;
         let pad_x = cfg.pad_x as i32;
         let x0 = (rx0 as i32 + l.x0 as i32 - pad_x).max(rx0 as i32);
         let y0 = (ry0 as i32 + top).max(ry0 as i32);
