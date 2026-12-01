@@ -377,6 +377,15 @@ impl VisualMemory {
         if key.is_empty() {
             return false;
         }
+        // Remember a text element under a query only when its label IS the query: a box
+        // labelled "Keep me signed in" or a merged OCR line "Save All Undo Redo" that answered
+        // "Sign in" / "Save All" by fuzzy match would otherwise be replayed as a confident hit
+        // on every later frame.
+        if let Some(l) = label.as_deref() {
+            if !label_agrees(query, l) {
+                return false;
+            }
+        }
         let Some(patch) = VisualPatch::extract(frame, bounds) else {
             return false;
         };
@@ -459,6 +468,20 @@ impl VisualMemory {
         top_k: usize,
         role_hint: Option<ElementRole>,
     ) -> Vec<MemoryMatch> {
+        self.locate_with_hints(query, frame, top_k, role_hint, &[])
+    }
+
+    /// [`Self::locate_with_role`] that also probes `hints`, boxes where elements are known to
+    /// be in this frame (scene elements, proposals): a remembered row that scrolled far away is
+    /// found there with a few dozen patches instead of a full-frame scan.
+    pub fn locate_with_hints(
+        &mut self,
+        query: &str,
+        frame: RawFrameView<'_>,
+        top_k: usize,
+        role_hint: Option<ElementRole>,
+        hints: &[BoundingBox],
+    ) -> Vec<MemoryMatch> {
         if top_k == 0 {
             return Vec::new();
         }
@@ -483,7 +506,7 @@ impl VisualMemory {
             }) else {
                 continue;
             };
-            let mut kept = locate_entry(frame, &entry_snapshot, top_k);
+            let mut kept = locate_entry(frame, &entry_snapshot, top_k, hints);
             if kept.is_empty() {
                 // The element may be drawn at another size (DPI or zoom change, a camera moved
                 // closer or further). Retry the full-frame search at two other scales.
@@ -496,7 +519,7 @@ impl VisualMemory {
                         continue;
                     };
                     scaled.last_bounds = b;
-                    kept = locate_entry(frame, &scaled, top_k);
+                    kept = locate_entry(frame, &scaled, top_k, hints);
                     if !kept.is_empty() {
                         break;
                     }
@@ -545,263 +568,395 @@ impl VisualMemory {
     }
 }
 
-/// Searches one memory entry: near its last position first, then the whole frame.
-fn locate_entry(
+/// Side of the coarse grid: candidate positions are first scored on a 16x16 grid of
+/// nearest-neighbour integer luma samples (256 reads, integer sums) before any full 32x32
+/// bilinear patch is built. Only the best few coarse peaks pay for full patches.
+const COARSE: usize = 16;
+const COARSE_LEN: usize = COARSE * COARSE;
+/// Most coarse positions one full-frame scan may sample; its stride grows to fit, so the scan
+/// costs at most ~1.5M integer reads whatever the frame size.
+const MAX_GLOBAL_POSITIONS: f32 = 6000.0;
+/// Most coarse peaks refined with full patches per search phase.
+const MAX_REFINE_PEAKS: usize = 10;
+/// A textured remembered patch must correlate at least this well with the current frame to be
+/// answered from memory. Other strings of text in the same font and colour correlate about
+/// 0.70-0.78 and still score >= 0.78 combined (colour is shared), so they were returned as
+/// confident hits; a ticked checkbox or hovered button beside its label stays above 0.83.
+pub const MIN_MATCH_NCC: f32 = 0.80;
+
+/// The remembered patch reduced to the coarse grid: zero-mean luma, fixed point (x1024).
+struct CoarseTarget {
+    luma: [i32; COARSE_LEN],
+    mean_rgb: [f32; 3],
+    has_variance: bool,
+}
+
+impl CoarseTarget {
+    fn new(patch: &VisualPatch) -> Self {
+        let mut f = [0.0_f32; COARSE_LEN];
+        if patch.luma_norm.len() == PATCH_LEN {
+            for (i, v) in patch.luma_norm.iter().enumerate() {
+                let (x, y) = (i % PATCH_SIZE, i / PATCH_SIZE);
+                f[(y / 2) * COARSE + x / 2] += *v;
+            }
+        }
+        let mean = f.iter().sum::<f32>() / COARSE_LEN as f32;
+        let mut sq = 0.0_f32;
+        for v in f.iter_mut() {
+            *v -= mean;
+            sq += *v * *v;
+        }
+        let norm = sqrtf(sq);
+        let mut luma = [0_i32; COARSE_LEN];
+        if norm > 1e-6 {
+            for (o, v) in luma.iter_mut().zip(f.iter()) {
+                *o = (*v / norm * 1024.0) as i32;
+            }
+        }
+        Self {
+            luma,
+            mean_rgb: patch.mean_rgb,
+            has_variance: patch.has_variance && norm > 1e-6,
+        }
+    }
+}
+
+/// Sample offsets (pixels from the box origin) of the coarse grid for a `w` x `h` box.
+fn coarse_offsets(w: f32, h: f32) -> ([u32; COARSE], [u32; COARSE]) {
+    let mut cols = [0_u32; COARSE];
+    let mut rows = [0_u32; COARSE];
+    for i in 0..COARSE {
+        let t = ((2 * i + 1) as f32) / ((2 * COARSE) as f32);
+        cols[i] = (t * w) as u32;
+        rows[i] = (t * h) as u32;
+    }
+    (cols, rows)
+}
+
+/// Coarse score of the box at integer (x, y): 0.5 * coarse NCC + 0.5 * mean-colour similarity,
+/// on the same scale as the full score. Integer reads and sums except the final ratio.
+fn coarse_score(
     frame: RawFrameView<'_>,
-    entry_snapshot: &MemoryEntry,
-    top_k: usize,
-) -> Vec<MemoryMatch> {
-        let w = entry_snapshot.last_bounds.width;
-        let h = entry_snapshot.last_bounds.height;
-        if w > (frame.width as f32) || h > (frame.height as f32) {
-            return Vec::new();
+    target: &CoarseTarget,
+    offs: &([u32; COARSE], [u32; COARSE]),
+    x: u32,
+    y: u32,
+) -> f32 {
+    let max_x = frame.width - 1;
+    let max_y = frame.height - 1;
+    let stride = frame.width as usize * 4;
+    let (mut rs, mut gs, mut bs) = (0_u32, 0_u32, 0_u32);
+    let mut lsum = 0_i64;
+    let mut lsq = 0_i64;
+    let mut dot = 0_i64;
+    for (gy, &oy) in offs.1.iter().enumerate() {
+        let sy = (y + oy).min(max_y) as usize;
+        let row = &frame.rgba[sy * stride..(sy + 1) * stride];
+        let trow = &target.luma[gy * COARSE..(gy + 1) * COARSE];
+        for (&ox, &t) in offs.0.iter().zip(trow.iter()) {
+            let sx = (x + ox).min(max_x) as usize * 4;
+            let (r, g, b) = (row[sx] as u32, row[sx + 1] as u32, row[sx + 2] as u32);
+            rs += r;
+            gs += g;
+            bs += b;
+            let l = ((77 * r + 150 * g + 29 * b) >> 8) as i64;
+            lsum += l;
+            lsq += l * l;
+            dot += l * t as i64;
         }
+    }
+    let denom = (COARSE_LEN as f32) * 255.0;
+    let dr = rs as f32 / denom - target.mean_rgb[0];
+    let dg = gs as f32 / denom - target.mean_rgb[1];
+    let db = bs as f32 / denom - target.mean_rgb[2];
+    let color = (1.0 - sqrtf(dr * dr + dg * dg + db * db) / sqrtf(3.0)).clamp(0.0, 1.0);
+    if color < 0.60 {
+        return color * 0.4;
+    }
+    if !target.has_variance {
+        return 0.85 * color;
+    }
+    // The target is zero-mean, so dot(target, l - mean(l)) == dot(target, l).
+    let var = (lsq * COARSE_LEN as i64 - lsum * lsum) as f32 / COARSE_LEN as f32;
+    let ncc = if var > 1.0 {
+        (dot as f32 / 1024.0 / sqrtf(var)).clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    (0.50 * ncc.max(0.0) + 0.50 * color).clamp(0.0, 1.0)
+}
 
-        let mut candidates = Vec::new();
+/// Full 32x32 score of the entry-sized box at (x, y).
+fn full_match(
+    frame: RawFrameView<'_>,
+    entry: &MemoryEntry,
+    scratch: &mut VisualPatch,
+    (x, y): (f32, f32),
+    from_local: bool,
+) -> Option<MemoryMatch> {
+    let w = entry.last_bounds.width;
+    let h = entry.last_bounds.height;
+    let bounds = BoundingBox::new(x, y, w, h).ok()?;
+    if !scratch.extract_into(frame, bounds) {
+        return None;
+    }
+    let ncc = entry.patch.ncc(scratch);
+    let color = entry.patch.color_similarity(scratch);
+    let combined = combine_patch_scores(entry.patch.has_variance, ncc, color);
+    let diag = sqrtf(
+        (frame.width as f32) * (frame.width as f32) + (frame.height as f32) * (frame.height as f32),
+    )
+    .max(1.0);
+    let (pcx, pcy) = entry.last_bounds.center();
+    let (cx, cy) = bounds.center();
+    let dist = sqrtf((cx - pcx) * (cx - pcx) + (cy - pcy) * (cy - pcy));
+    Some(MemoryMatch {
+        bounds,
+        ncc_score: ncc.max(0.0),
+        color_similarity: color,
+        combined_score: combined,
+        spatial_distance_norm: (dist / diag).clamp(0.0, 1.0),
+        role: entry.role,
+        label: entry.label.clone(),
+        from_local_search: from_local,
+    })
+}
 
-        // Phase 1: Fast local search window around last known position (+/- 48 px).
-        let local_radius = 48.0_f32;
-        let lx0 = (entry_snapshot.last_bounds.x - local_radius).max(0.0);
-        let ly0 = (entry_snapshot.last_bounds.y - local_radius).max(0.0);
-        let lx1 = (entry_snapshot.last_bounds.x + local_radius).min((frame.width as f32) - w);
-        let ly1 = (entry_snapshot.last_bounds.y + local_radius).min((frame.height as f32) - h);
-
-        if lx1 >= lx0 && ly1 >= ly0 {
-            let local_best = search_region(
-                frame,
-                entry_snapshot,
-                lx0,
-                ly0,
-                lx1,
-                ly1,
-                4.0,
-                true,
-                top_k.max(2),
-            );
-            candidates.extend(local_best);
-        }
-
-        let best_local_score = candidates
-            .first()
-            .map(|m| m.combined_score)
-            .unwrap_or(0.0);
-
-        // Phase 2: Full-frame strided NCC fallback when icon/window moved OR to check for twin icons.
-        // Fast path: a strong local hit near the last known position skips the full-frame scan.
-        let needs_global = best_local_score < 0.88;
-        if needs_global {
-            let stride = ((w.min(h) * 0.25).clamp(4.0, 16.0)) as u32 as f32;
-            let global_hits = search_region(
-                frame,
-                entry_snapshot,
-                0.0,
-                0.0,
-                (frame.width as f32) - w,
-                (frame.height as f32) - h,
-                stride,
-                false,
-                top_k.max(4),
-            );
-            candidates.extend(global_hits);
-        }
-
-        candidates.sort_by(|a, b| b.combined_score.total_cmp(&a.combined_score));
-
-        // Spatial NMS (IoU > 0.45) to keep distinct peak locations (e.g., twin icons).
-        let mut kept: Vec<MemoryMatch> = Vec::new();
-        for cand in candidates {
-            if cand.combined_score < 0.35 {
+/// Picks up to `max` coarse peaks at least half a box apart, best first.
+fn coarse_peaks(mut coarse: Vec<(f32, u32, u32)>, w: f32, h: f32, max: usize) -> Vec<(u32, u32)> {
+    coarse.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let (hw, hh) = ((w * 0.5).max(1.0) as i64, (h * 0.5).max(1.0) as i64);
+    let mut peaks: Vec<(u32, u32)> = Vec::new();
+    for &(_, x, y) in &coarse {
+        let near = |&(px, py): &(u32, u32)| {
+            (px as i64 - x as i64).abs() < hw && (py as i64 - y as i64).abs() < hh
+        };
+        if !peaks.iter().any(near) {
+            peaks.push((x, y));
+            if peaks.len() >= max {
                 break;
             }
-            if !kept.iter().any(|k| k.bounds.iou(&cand.bounds) > 0.45) {
-                kept.push(cand);
-                if kept.len() >= top_k {
-                    break;
+        }
+    }
+    peaks
+}
+
+/// Hill-climbs a coarse peak with full patches at halving steps (step/2, ..., 1): 8 full
+/// patches per level instead of a dense (step+1)^2 neighbourhood.
+fn refine_peak(
+    frame: RawFrameView<'_>,
+    entry: &MemoryEntry,
+    scratch: &mut VisualPatch,
+    (px, py): (u32, u32),
+    step: u32,
+    from_local: bool,
+) -> Option<MemoryMatch> {
+    let w = entry.last_bounds.width;
+    let h = entry.last_bounds.height;
+    let max_x = ((frame.width as f32) - w).max(0.0) as i64;
+    let max_y = ((frame.height as f32) - h).max(0.0) as i64;
+    let mut best = full_match(frame, entry, scratch, (px as f32, py as f32), from_local)?;
+    let (mut bx, mut by) = (px as i64, py as i64);
+    let mut s = (step / 2).max(1) as i64;
+    loop {
+        let (cx, cy) = (bx, by);
+        for dy in [-s, 0, s] {
+            for dx in [-s, 0, s] {
+                if dx == 0 && dy == 0 {
+                    continue;
+                }
+                let (nx, ny) = (cx + dx, cy + dy);
+                if nx < 0 || ny < 0 || nx > max_x || ny > max_y {
+                    continue;
+                }
+                if let Some(m) =
+                    full_match(frame, entry, scratch, (nx as f32, ny as f32), from_local)
+                {
+                    if m.combined_score > best.combined_score {
+                        best = m;
+                        bx = nx;
+                        by = ny;
+                    }
                 }
             }
         }
-
-        // Drop weak secondary ghosts: keep only matches that are strong and close to the top score.
-        if let Some(top_score) = kept.first().map(|m| m.combined_score) {
-            kept.retain(|m| m.combined_score >= 0.78 && m.combined_score >= top_score - 0.12);
+        if s == 1 {
+            break;
         }
-
-    kept
+        s /= 2;
+    }
+    Some(best)
 }
 
+/// Coarse scan of the box origins in `[x0, x1] x [y0, y1]` at `step`, then refinement of the
+/// best separated peaks.
 #[allow(clippy::too_many_arguments)]
 fn search_region(
     frame: RawFrameView<'_>,
     entry: &MemoryEntry,
-    x_min: f32,
-    y_min: f32,
-    x_max: f32,
-    y_max: f32,
-    stride: f32,
+    target: &CoarseTarget,
+    offs: &([u32; COARSE], [u32; COARSE]),
+    scratch: &mut VisualPatch,
+    (x0, y0, x1, y1): (u32, u32, u32, u32),
+    step: u32,
     from_local: bool,
-    top_k: usize,
+    max_peaks: usize,
 ) -> Vec<MemoryMatch> {
-    let w = entry.last_bounds.width;
-    let h = entry.last_bounds.height;
-    let step = stride.max(1.0);
-    let diag = sqrtf((frame.width as f32) * (frame.width as f32) + (frame.height as f32) * (frame.height as f32))
-        .max(1.0);
-    let (prev_cx, prev_cy) = entry.last_bounds.center();
-
-    // Reused for every patch sampled below.
-    let mut scratch = entry.patch.clone();
-    let mut coarse: Vec<(f32, f32, f32)> = Vec::new();
-    let mut y = y_min;
-    while y <= y_max {
-        let mut x = x_min;
-        while x <= x_max {
-            if let Ok(bounds) = BoundingBox::new(x, y, w, h) {
-                if let Some(score) = quick_score(frame, &entry.patch, bounds, &mut scratch) {
-                    if score >= 0.35 {
-                        coarse.push((score, x, y));
-                    }
-                }
+    let step = step.max(1);
+    let mut coarse: Vec<(f32, u32, u32)> = Vec::new();
+    let mut y = y0;
+    while y <= y1 {
+        let mut x = x0;
+        while x <= x1 {
+            let s = coarse_score(frame, target, offs, x, y);
+            if s >= 0.35 {
+                coarse.push((s, x, y));
             }
             x += step;
         }
         y += step;
     }
-
-    // Ensure the exact prior coordinate is always probed during local search.
-    if from_local {
-        let px = entry.last_bounds.x.clamp(x_min, x_max);
-        let py = entry.last_bounds.y.clamp(y_min, y_max);
-        if let Ok(bounds) = BoundingBox::new(px, py, w, h) {
-            if let Some(score) = quick_score(frame, &entry.patch, bounds, &mut scratch) {
-                coarse.push((score, px, py));
-            }
-        }
-    }
-
-    coarse.sort_by(|a, b| b.0.total_cmp(&a.0));
-
-    // Keep spatially separated coarse peaks before fine refinement.
-    let mut peaks: Vec<(f32, f32)> = Vec::new();
-    for &(_, cx, cy) in &coarse {
-        if let Ok(cand_box) = BoundingBox::new(cx, cy, w, h) {
-            if !peaks.iter().any(|&(px, py)| {
-                BoundingBox::new(px, py, w, h)
-                    .map(|b| b.iou(&cand_box) > 0.35)
-                    .unwrap_or(false)
-            }) {
-                peaks.push((cx, cy));
-                if peaks.len() >= top_k.max(8) {
-                    break;
-                }
-            }
-        }
-    }
-
-    // Fine 1-pixel refinement around each coarse peak (covers full half-stride midpoint + 1px margin).
-    let fine_radius = ceilf(step * 0.5 + 1.0);
-    let mut refined = Vec::new();
-    for (px, py) in peaks {
-        let mut best_match: Option<MemoryMatch> = None;
-        let fy0 = (py - fine_radius).max(0.0);
-        let fy1 = (py + fine_radius).min((frame.height as f32) - h);
-        let fx0 = (px - fine_radius).max(0.0);
-        let fx1 = (px + fine_radius).min((frame.width as f32) - w);
-
-        let mut fy = fy0;
-        while fy <= fy1 {
-            let mut fx = fx0;
-            while fx <= fx1 {
-                if let Ok(bounds) = BoundingBox::new(fx, fy, w, h) {
-                    if scratch.extract_into(frame, bounds) {
-                        let patch = &scratch;
-                        let ncc = entry.patch.ncc(patch);
-                        let color = entry.patch.color_similarity(patch);
-                        let combined = combine_patch_scores(entry.patch.has_variance, ncc, color);
-                        let (cx, cy) = bounds.center();
-                        let dist = sqrtf((cx - prev_cx) * (cx - prev_cx) + (cy - prev_cy) * (cy - prev_cy));
-                        let dist_norm = (dist / diag).clamp(0.0, 1.0);
-
-                        let is_better = best_match
-                            .as_ref()
-                            .map(|b| combined > b.combined_score)
-                            .unwrap_or(true);
-                        if is_better {
-                            best_match = Some(MemoryMatch {
-                                bounds,
-                                ncc_score: ncc.max(0.0),
-                                color_similarity: color,
-                                combined_score: combined,
-                                spatial_distance_norm: dist_norm,
-                                role: entry.role,
-                                label: entry.label.clone(),
-                                from_local_search: from_local,
-                            });
-                        }
-                    }
-                }
-                fx += 1.0;
-            }
-            fy += 1.0;
-        }
-        if let Some(m) = best_match {
-            refined.push(m);
-        }
-    }
-
-    refined.sort_by(|a, b| b.combined_score.total_cmp(&a.combined_score));
-    refined
+    let w = entry.last_bounds.width;
+    let h = entry.last_bounds.height;
+    coarse_peaks(coarse, w, h, max_peaks)
+        .into_iter()
+        .filter_map(|p| refine_peak(frame, entry, scratch, p, step, from_local))
+        .collect()
 }
 
-fn quick_score(
+/// Searches one memory entry: at its last position, at the caller's candidate boxes
+/// (`hints`: current scene elements and proposals), then, only when none of those is a strong
+/// hit, a bounded coarse scan of the whole frame.
+fn locate_entry(
     frame: RawFrameView<'_>,
-    target: &VisualPatch,
-    bounds: BoundingBox,
-    scratch: &mut VisualPatch,
-) -> Option<f32> {
-    // Fast 8x8 sub-sampled color & luma pre-filter before full 32x32 refinement.
-    let clamped = bounds.clamp_to_frame(frame.width, frame.height)?;
-    let mut r_sum = 0.0_f32;
-    let mut g_sum = 0.0_f32;
-    let mut b_sum = 0.0_f32;
-    let mut count = 0u32;
+    entry_snapshot: &MemoryEntry,
+    top_k: usize,
+    hints: &[BoundingBox],
+) -> Vec<MemoryMatch> {
+    let w = entry_snapshot.last_bounds.width;
+    let h = entry_snapshot.last_bounds.height;
+    if w > (frame.width as f32) || h > (frame.height as f32) || w < 2.0 || h < 2.0 {
+        return Vec::new();
+    }
+    let max_x = ((frame.width as f32) - w) as u32;
+    let max_y = ((frame.height as f32) - h) as u32;
+    let target = CoarseTarget::new(&entry_snapshot.patch);
+    let offs = coarse_offsets(w, h);
+    let mut scratch = entry_snapshot.patch.clone();
+    let mut candidates: Vec<MemoryMatch> = Vec::new();
+    let strong = |c: &[MemoryMatch]| {
+        c.iter()
+            .any(|m| m.combined_score >= 0.95 && m.ncc_score >= 0.95)
+    };
 
-    for gy in 0..8u32 {
-        let sy = (clamped.y + ((gy as f32 + 0.5) / 8.0) * clamped.height)
-            .clamp(0.0, (frame.height - 1) as f32) as u32;
-        for gx in 0..8u32 {
-            let sx = (clamped.x + ((gx as f32 + 0.5) / 8.0) * clamped.width)
-                .clamp(0.0, (frame.width - 1) as f32) as u32;
-            let [r, g, b, _] = frame.rgba_at(sx, sy);
-            r_sum += r as f32;
-            g_sum += g as f32;
-            b_sum += b as f32;
-            count += 1;
+    // Phase 1: the last known position, exactly, then a +/- 48 px window around it.
+    let lx = (entry_snapshot.last_bounds.x.max(0.0) as u32).min(max_x);
+    let ly = (entry_snapshot.last_bounds.y.max(0.0) as u32).min(max_y);
+    if let Some(m) = full_match(frame, entry_snapshot, &mut scratch, (lx as f32, ly as f32), true) {
+        candidates.push(m);
+    }
+    if !strong(&candidates) {
+        let r = 48_u32;
+        let window = (
+            lx.saturating_sub(r),
+            ly.saturating_sub(r),
+            (lx + r).min(max_x),
+            (ly + r).min(max_y),
+        );
+        candidates.extend(search_region(
+            frame,
+            entry_snapshot,
+            &target,
+            &offs,
+            &mut scratch,
+            window,
+            4,
+            true,
+            4,
+        ));
+    }
+
+    // Phase 2: where the current scene says boxes are. A scrolled or re-filtered list moves
+    // its rows far beyond the local window, but they land on detected element/proposal boxes.
+    if !strong(&candidates) && !hints.is_empty() {
+        let mut coarse: Vec<(f32, u32, u32)> = Vec::new();
+        for hb in hints {
+            if hb.width < w * 0.6 || hb.height < h * 0.6 || hb.width > w * 4.0 || hb.height > h * 3.0
+            {
+                continue;
+            }
+            let anchors = [
+                (hb.x, hb.y),
+                (hb.x, hb.y + (hb.height - h) * 0.5),
+                (hb.x + (hb.width - w) * 0.5, hb.y + (hb.height - h) * 0.5),
+            ];
+            for (ax, ay) in anchors {
+                let (ax, ay) = (ax.max(0.0) as u32, ay.max(0.0) as u32);
+                if ax > max_x || ay > max_y {
+                    continue;
+                }
+                let s = coarse_score(frame, &target, &offs, ax, ay);
+                if s >= 0.5 {
+                    coarse.push((s, ax, ay));
+                }
+            }
+        }
+        for p in coarse_peaks(coarse, w, h, MAX_REFINE_PEAKS) {
+            if let Some(m) = refine_peak(frame, entry_snapshot, &mut scratch, p, 8, false) {
+                candidates.push(m);
+            }
         }
     }
 
-    let denom = (count.max(1) as f32) * 255.0;
-    let mr = r_sum / denom;
-    let mg = g_sum / denom;
-    let mb = b_sum / denom;
-    let dr = mr - target.mean_rgb[0];
-    let dg = mg - target.mean_rgb[1];
-    let db = mb - target.mean_rgb[2];
-    let color_sim = (1.0 - sqrtf(dr * dr + dg * dg + db * db) / sqrtf(3.0)).clamp(0.0, 1.0);
-    if color_sim < 0.60 {
-        return Some(color_sim * 0.4);
+    // Phase 3: bounded full-frame scan (moved icon, or twins to rule out ambiguity).
+    let textured = entry_snapshot.patch.has_variance;
+    let best = candidates
+        .iter()
+        .filter(|m| !textured || m.ncc_score >= MIN_MATCH_NCC)
+        .map(|m| m.combined_score)
+        .fold(0.0_f32, f32::max);
+    if best < 0.88 {
+        let positions = ((max_x + 1) as f32) * ((max_y + 1) as f32);
+        let base = (w.min(h) * 0.25).clamp(4.0, 16.0);
+        let stride = ceilf(base.max(sqrtf(positions / MAX_GLOBAL_POSITIONS))).max(1.0) as u32;
+        candidates.extend(search_region(
+            frame,
+            entry_snapshot,
+            &target,
+            &offs,
+            &mut scratch,
+            (0, 0, max_x, max_y),
+            stride,
+            false,
+            MAX_REFINE_PEAKS,
+        ));
     }
 
-    if !scratch.extract_into(frame, clamped) {
-        return None;
+    candidates.sort_by(|a, b| b.combined_score.total_cmp(&a.combined_score));
+
+    // Spatial NMS (IoU > 0.45) to keep distinct peak locations (e.g., twin icons). A textured
+    // patch that does not correlate like the remembered element is not a match at all.
+    let mut kept: Vec<MemoryMatch> = Vec::new();
+    for cand in candidates {
+        if cand.combined_score < 0.35 {
+            break;
+        }
+        if textured && cand.ncc_score < MIN_MATCH_NCC {
+            continue;
+        }
+        if !kept.iter().any(|k| k.bounds.iou(&cand.bounds) > 0.45) {
+            kept.push(cand);
+            if kept.len() >= top_k {
+                break;
+            }
+        }
     }
-    let patch = &*scratch;
-    let ncc = target.ncc(patch);
-    let exact_color = target.color_similarity(patch);
-    if target.has_variance {
-        Some((0.50 * ncc.max(0.0) + 0.50 * exact_color).clamp(0.0, 1.0))
-    } else {
-        Some((0.85 * exact_color).clamp(0.0, 1.0))
+
+    // Drop weak secondary ghosts: keep only matches that are strong and close to the top score.
+    if let Some(top_score) = kept.first().map(|m| m.combined_score) {
+        kept.retain(|m| m.combined_score >= 0.78 && m.combined_score >= top_score - 0.12);
     }
+    kept
 }
 
 #[inline]
@@ -811,6 +966,45 @@ fn combine_patch_scores(has_variance: bool, ncc: f32, color_sim: f32) -> f32 {
     } else {
         (0.85 * color_sim).clamp(0.0, 1.0)
     }
+}
+
+/// True when `label` names `query` itself: the same characters ignoring case, punctuation
+/// and spacing, up to one OCR misread per ~6 characters ("8AVE" for "SAVE", "Contract
+/// singned"). A label that merely contains the query or shares words with it ("Keep me
+/// signed in" for "Sign in", "Forgot password?" for "Password", a merged line "Save All Undo
+/// Redo") does not agree.
+pub fn label_agrees(query: &str, label: &str) -> bool {
+    fn chars(s: &str) -> Vec<char> {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(|c| c.to_lowercase())
+            .collect()
+    }
+    let q = chars(query);
+    let l = chars(label);
+    if q.is_empty() {
+        return false;
+    }
+    let allowed = match q.len() {
+        0..=3 => 0,
+        4..=11 => 1,
+        n => n / 6,
+    };
+    if l.len().abs_diff(q.len()) > allowed {
+        return false;
+    }
+    // Levenshtein distance, one row at a time.
+    let mut prev: Vec<usize> = (0..=l.len()).collect();
+    let mut cur = vec![0_usize; l.len() + 1];
+    for (i, qc) in q.iter().enumerate() {
+        cur[0] = i + 1;
+        for (j, lc) in l.iter().enumerate() {
+            let sub = prev[j] + usize::from(qc != lc);
+            cur[j + 1] = sub.min(prev[j + 1] + 1).min(cur[j] + 1);
+        }
+        core::mem::swap(&mut prev, &mut cur);
+    }
+    prev[l.len()] <= allowed
 }
 
 fn normalize_key(query: &str) -> String {
@@ -1004,5 +1198,16 @@ mod tests {
         let hits = dst.locate("minimize", frame.as_view(), 1);
         assert_eq!(hits.len(), 1);
         assert!(hits[0].ncc_score > 0.95);
+    }
+
+    #[test]
+    fn label_agreement_is_exact_up_to_an_ocr_misread() {
+        assert!(label_agrees("Password", "Password."));
+        assert!(label_agrees("SAVE", "8AVE"));
+        assert!(label_agrees("Contract signed", "Contract singned"));
+        assert!(!label_agrees("Sign in", "Keep me signed in"));
+        assert!(!label_agrees("Password", "Forgot password?"));
+        assert!(!label_agrees("Save All", "sSave All UndoC Redo"));
+        assert!(!label_agrees("Run", "Rust"));
     }
 }
