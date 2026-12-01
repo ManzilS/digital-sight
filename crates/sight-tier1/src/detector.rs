@@ -6,10 +6,39 @@ use crate::ort_backend::OrtSession;
 use crate::Tier1Error;
 
 pub const YOLO_INPUT_SIZE: usize = 640;
+
+/// Detector input side. `SIGHT_YOLO_SIZE` (multiple of 32, 160..=1280) overrides the default
+/// 640 for compute/accuracy sweeps; the ONNX graph must accept that size.
+pub(crate) fn yolo_input_size() -> usize {
+    static SIZE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *SIZE.get_or_init(|| {
+        std::env::var("SIGHT_YOLO_SIZE")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|&n| (160..=1280).contains(&n) && n % 32 == 0)
+            .unwrap_or(YOLO_INPUT_SIZE)
+    })
+}
 const SAHI_TRIGGER_DIM: f32 = 960.0;
 const SAHI_TILE_W: f32 = 800.0;
 const SAHI_TILE_H: f32 = 640.0;
 const SAHI_OVERLAP: f32 = 0.20;
+
+/// SAHI tile size. `SIGHT_YOLO_TILES=off` keeps only the full-ROI pass; `SIGHT_YOLO_TILES=WxH`
+/// (e.g. `1280x960`) changes the tile size. Default 800x640.
+fn sahi_tile_size() -> Option<(f32, f32)> {
+    static TILES: std::sync::OnceLock<Option<(f32, f32)>> = std::sync::OnceLock::new();
+    *TILES.get_or_init(|| match std::env::var("SIGHT_YOLO_TILES") {
+        Ok(v) if matches!(v.trim(), "off" | "0" | "none") => None,
+        Ok(v) => v
+            .trim()
+            .split_once('x')
+            .and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)))
+            .filter(|&(w, h)| w >= 160.0 && h >= 160.0)
+            .or(Some((SAHI_TILE_W, SAHI_TILE_H))),
+        Err(_) => Some((SAHI_TILE_W, SAHI_TILE_H)),
+    })
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct RawDetection {
@@ -23,6 +52,8 @@ pub(crate) struct OnnxUiDetector {
     session: OrtSession,
     confidence_threshold: f32,
     iou_threshold: f32,
+    /// Input tensors kept between frames (two per call: current tile and the next one).
+    buffers: std::sync::Mutex<Vec<Vec<f32>>>,
 }
 
 impl OnnxUiDetector {
@@ -36,6 +67,7 @@ impl OnnxUiDetector {
             session,
             confidence_threshold: confidence_threshold.clamp(0.01, 0.99),
             iou_threshold: iou_threshold.clamp(0.05, 0.95),
+            buffers: std::sync::Mutex::new(Vec::new()),
         })
     }
 
@@ -45,10 +77,10 @@ impl OnnxUiDetector {
 
     /// Runs the detector once so its DirectML kernels are compiled before the first query.
     pub fn warm_up(&self) {
-        let input = vec![0.0_f32; 3 * YOLO_INPUT_SIZE * YOLO_INPUT_SIZE];
+        let input = vec![0.0_f32; 3 * yolo_input_size() * yolo_input_size()];
         let _ = self
             .session
-            .run_nchw([1, 3, YOLO_INPUT_SIZE, YOLO_INPUT_SIZE], &input);
+            .run_nchw([1, 3, yolo_input_size(), yolo_input_size()], &input);
     }
 
     pub fn detect_roi(
@@ -61,44 +93,111 @@ impl OnnxUiDetector {
         };
 
         // Always run a global pass on the ROI to capture wide controls (search bars, modals, cards).
-        let mut combined = self.detect_single_tile(frame, clamped)?;
-
+        let mut tiles = vec![clamped];
         // SAHI high-res tiling for ultrawide / high-DPI ROIs (e.g. 2560x1080 -> 4x2 overlapping tiles)
         // so 16x16 favicons, bookmark items, sidebar icons, and taskbar buttons stay near native resolution.
-        if clamped.width > SAHI_TRIGGER_DIM || clamped.height > SAHI_TRIGGER_DIM {
-            let tiles = generate_sahi_tiles(clamped, SAHI_TILE_W, SAHI_TILE_H, SAHI_OVERLAP);
-            for tile in tiles {
-                let mut tile_dets = self.detect_single_tile(frame, tile)?;
-                combined.append(&mut tile_dets);
-            }
-            return Ok(merge_sahi_detections(combined, self.iou_threshold));
+        let sahi = sahi_tile_size()
+            .filter(|_| clamped.width > SAHI_TRIGGER_DIM || clamped.height > SAHI_TRIGGER_DIM);
+        if let Some((tile_w, tile_h)) = sahi {
+            tiles.extend(generate_sahi_tiles(clamped, tile_w, tile_h, SAHI_OVERLAP));
         }
 
+        let combined = self.detect_tiles(frame, &tiles)?;
+        if sahi.is_some() {
+            return Ok(merge_sahi_detections(combined, self.iou_threshold));
+        }
         Ok(combined)
     }
 
-    fn detect_single_tile(
+    /// Runs every tile in order, letterboxing tile k+1 on a helper thread while tile k is in
+    /// the model, so the CPU preprocessing hides behind inference.
+    fn detect_tiles(
         &self,
         frame: RawFrameView<'_>,
-        tile: BoundingBox,
+        tiles: &[BoundingBox],
     ) -> Result<Vec<RawDetection>, Tier1Error> {
-        let (input_data, letterbox) = letterbox_preprocess(frame, tile);
+        let mut pool = self
+            .buffers
+            .lock()
+            .map(|mut p| std::mem::take(&mut *p))
+            .unwrap_or_default();
+        let mut cur = pool.pop().unwrap_or_default();
+        let mut next = pool.pop().unwrap_or_default();
+
+        let mut combined = Vec::new();
+        let mut result = Ok(());
+        let t_pre = std::time::Instant::now();
+        let mut letterbox = letterbox_into(frame, tiles[0], &mut cur);
+        crate::profile("det-pre", t_pre, "first tile");
+        for i in 0..tiles.len() {
+            let following = tiles.get(i + 1).copied();
+            let (dets, next_letterbox) = std::thread::scope(|scope| {
+                let next_buf = &mut next;
+                let pre = following.map(|tile| {
+                    scope.spawn(move || {
+                        let t = std::time::Instant::now();
+                        let lb = letterbox_into(frame, tile, next_buf);
+                        crate::profile("det-pre", t, "overlapped");
+                        lb
+                    })
+                });
+                let dets = self.detect_prepared(frame, &cur, &letterbox);
+                (dets, pre.map(|h| h.join()))
+            });
+            match dets {
+                Ok(mut d) => combined.append(&mut d),
+                Err(err) => {
+                    result = Err(err);
+                    break;
+                }
+            }
+            match next_letterbox {
+                Some(Ok(lb)) => {
+                    letterbox = lb;
+                    std::mem::swap(&mut cur, &mut next);
+                }
+                Some(Err(_)) => {
+                    result = Err(Tier1Error::Inference("letterbox thread panicked".to_string()));
+                    break;
+                }
+                None => {}
+            }
+        }
+
+        if let Ok(mut p) = self.buffers.lock() {
+            p.push(cur);
+            p.push(next);
+        }
+        result.map(|()| combined)
+    }
+
+    fn detect_prepared(
+        &self,
+        frame: RawFrameView<'_>,
+        input_data: &[f32],
+        letterbox: &LetterboxTransform,
+    ) -> Result<Vec<RawDetection>, Tier1Error> {
+        let t_run = std::time::Instant::now();
         let (shape, data) = self
             .session
-            .run_nchw([1, 3, YOLO_INPUT_SIZE, YOLO_INPUT_SIZE], &input_data)?;
+            .run_nchw([1, 3, yolo_input_size(), yolo_input_size()], input_data)?;
+        crate::profile("det-run", t_run, "");
         if data.is_empty() {
             return Ok(Vec::new());
         }
 
-        Ok(decode_yolov8_output(
+        let t_dec = std::time::Instant::now();
+        let out = decode_yolov8_output(
             &data,
             &shape,
-            &letterbox,
+            letterbox,
             frame.width,
             frame.height,
             self.confidence_threshold,
             self.iou_threshold,
-        ))
+        );
+        crate::profile("det-decode", t_dec, format_args!("dets={}", out.len()));
+        Ok(out)
     }
 }
 
@@ -243,18 +342,108 @@ pub(crate) struct LetterboxTransform {
     pub pad_y: f32,
 }
 
-pub(crate) fn letterbox_preprocess(
+/// Bilinear letterbox of `roi` into a `[3, 640, 640]` RGB tensor in `tensor` (reused across
+/// calls). The per-column source offsets and weights are computed once per tile and rows are
+/// read as slices, with the same float arithmetic as the per-pixel version, so the output is
+/// bit-identical to it.
+pub(crate) fn letterbox_into(
     frame: RawFrameView<'_>,
     roi: BoundingBox,
-) -> (Vec<f32>, LetterboxTransform) {
-    let dst = YOLO_INPUT_SIZE as f32;
+    tensor: &mut Vec<f32>,
+) -> LetterboxTransform {
+    let dst = yolo_input_size() as f32;
     let scale = (dst / roi.width).min(dst / roi.height);
     let resized_w = (roi.width * scale).round().clamp(1.0, dst);
     let resized_h = (roi.height * scale).round().clamp(1.0, dst);
     let pad_x = (dst - resized_w) * 0.5;
     let pad_y = (dst - resized_h) * 0.5;
 
-    let plane = YOLO_INPUT_SIZE * YOLO_INPUT_SIZE;
+    let plane = yolo_input_size() * yolo_input_size();
+    let fill = 114.0_f32 / 255.0_f32;
+    tensor.clear();
+    tensor.resize(3 * plane, fill);
+
+    let x_start = pad_x.floor() as usize;
+    let y_start = pad_y.floor() as usize;
+    let x_end = (pad_x + resized_w).ceil().min(dst) as usize;
+    let y_end = (pad_y + resized_h).ceil().min(dst) as usize;
+
+    let max_fx = (frame.width - 1) as f32;
+    let max_fy = (frame.height - 1) as f32;
+    let row_bytes = frame.width as usize * 4;
+
+    // (byte offset of x0, byte offset of x1, wx) per output column.
+    let cols: Vec<(usize, usize, f32)> = (x_start..x_end)
+        .map(|dx| {
+            let sx = (roi.x + ((dx as f32) + 0.5 - pad_x) / scale).clamp(0.0, max_fx);
+            let x0 = sx.floor() as u32;
+            let x1 = (x0 + 1).min(frame.width - 1);
+            (x0 as usize * 4, x1 as usize * 4, sx - (x0 as f32))
+        })
+        .collect();
+
+    let (r_plane, rest) = tensor.split_at_mut(plane);
+    let (g_plane, b_plane) = rest.split_at_mut(plane);
+
+    for dy in y_start..y_end {
+        let sy = (roi.y + ((dy as f32) + 0.5 - pad_y) / scale).clamp(0.0, max_fy);
+        let y0 = sy.floor() as u32;
+        let y1 = (y0 + 1).min(frame.height - 1);
+        let wy = sy - (y0 as f32);
+
+        let row0 = &frame.rgba[y0 as usize * row_bytes..][..row_bytes];
+        let row1 = &frame.rgba[y1 as usize * row_bytes..][..row_bytes];
+        let base = dy * yolo_input_size();
+        let r_row = &mut r_plane[base + x_start..base + x_end];
+        let g_row = &mut g_plane[base + x_start..base + x_end];
+        let b_row = &mut b_plane[base + x_start..base + x_end];
+
+        for (i, &(o0, o1, wx)) in cols.iter().enumerate() {
+            let c00 = &row0[o0..o0 + 3];
+            let c10 = &row0[o1..o1 + 3];
+            let c01 = &row1[o0..o0 + 3];
+            let c11 = &row1[o1..o1 + 3];
+
+            let w00 = (1.0 - wx) * (1.0 - wy);
+            let w10 = wx * (1.0 - wy);
+            let w01 = (1.0 - wx) * wy;
+            let w11 = wx * wy;
+
+            let mix = |c: usize| {
+                ((c00[c] as f32) * w00
+                    + (c10[c] as f32) * w10
+                    + (c01[c] as f32) * w01
+                    + (c11[c] as f32) * w11)
+                    / 255.0
+            };
+            r_row[i] = mix(0);
+            g_row[i] = mix(1);
+            b_row[i] = mix(2);
+        }
+    }
+
+    LetterboxTransform {
+        roi_x: roi.x,
+        roi_y: roi.y,
+        scale,
+        pad_x,
+        pad_y,
+    }
+}
+
+#[cfg(test)]
+fn letterbox_preprocess_reference(
+    frame: RawFrameView<'_>,
+    roi: BoundingBox,
+) -> (Vec<f32>, LetterboxTransform) {
+    let dst = yolo_input_size() as f32;
+    let scale = (dst / roi.width).min(dst / roi.height);
+    let resized_w = (roi.width * scale).round().clamp(1.0, dst);
+    let resized_h = (roi.height * scale).round().clamp(1.0, dst);
+    let pad_x = (dst - resized_w) * 0.5;
+    let pad_y = (dst - resized_h) * 0.5;
+
+    let plane = yolo_input_size() * yolo_input_size();
     let fill = 114.0_f32 / 255.0_f32;
     let mut tensor = vec![fill; 3 * plane];
 
@@ -304,7 +493,7 @@ pub(crate) fn letterbox_preprocess(
                 + (c11[2] as f32) * w11)
                 / 255.0;
 
-            let idx = dy * YOLO_INPUT_SIZE + dx;
+            let idx = dy * yolo_input_size() + dx;
             tensor[idx] = r;
             tensor[plane + idx] = g;
             tensor[2 * plane + idx] = b;
@@ -537,6 +726,29 @@ mod tests {
         assert!((dets[0].confidence - 0.91).abs() < 1e-5);
         assert_eq!(dets[1].role, ElementRole::Icon);
         assert!((dets[1].confidence - 0.80).abs() < 1e-5);
+    }
+
+    #[test]
+    fn table_letterbox_matches_per_pixel_reference_bit_for_bit() {
+        let (w, h) = (1173u32, 517u32);
+        let rgba: Vec<u8> = (0..(w * h * 4) as usize)
+            .map(|i| ((i * 2654435761usize) >> 7) as u8)
+            .collect();
+        let frame = RawFrameView::new(w, h, &rgba).unwrap();
+        let rois = [
+            BoundingBox::new(0.0, 0.0, w as f32, h as f32).unwrap(),
+            BoundingBox::new(373.0, 0.0, 800.0, 517.0).unwrap(),
+            BoundingBox::new(10.5, 20.25, 300.0, 480.0).unwrap(),
+            BoundingBox::new(1100.0, 500.0, 73.0, 17.0).unwrap(),
+        ];
+        let mut buf = vec![1.0_f32; 7];
+        for roi in rois {
+            let (expected, t_ref) = letterbox_preprocess_reference(frame, roi);
+            let t = letterbox_into(frame, roi, &mut buf);
+            assert_eq!(t.scale.to_bits(), t_ref.scale.to_bits());
+            assert_eq!(buf.len(), expected.len());
+            assert!(buf.iter().zip(&expected).all(|(a, b)| a.to_bits() == b.to_bits()));
+        }
     }
 
     #[test]

@@ -49,13 +49,17 @@ A query is a **hit** when the top candidate's safe point (or box center) falls i
 
 | Metric (cold) | all 57 | easy (19) | medium (26) | hard (12) |
 |---|---|---|---|---|
-| found_ok | 75.4% | 89.5% | 73.1% | 58.3% |
+| found_ok | 77.2% | 89.5% | 73.1% | 66.7% |
 | WRONG_found | 3.5% | 0% | 7.7% | 0% |
-| abstain | 21.1% | 10.5% | 19.2% | 41.7% |
-| top1 | 82.5% | 94.7% | 84.6% | 58.3% |
-| p50 cold | 0.38 s | | | |
-| p95 cold | 0.90 s | | | |
-| p50 warm | 42 ms | | | |
+| abstain | 19.3% | 10.5% | 19.2% | 33.3% |
+| top1 | 86.0% | 94.7% | 88.5% | 66.7% |
+| p50 cold | 0.41 s | | | |
+| p95 cold | 1.03 s | | | |
+| p50 warm | 45 ms | | | |
+
+This is after the first edge-case iteration (icon glyph extraction, see `edge/NOTES.md`). Before it, found_ok was 75.4%.
+
+Edge-case set: `bench/labels_edge.json` holds 96 cases on 9 synthetic pages built to break the engine. `bench/edge/NOTES.md` tracks its failure patterns and each fix.
 
 The two wrong answers are `web-hackernews-new` and `web-archive-org-sign-up`, both explained below.
 
@@ -147,6 +151,47 @@ The `real-*` cases came from 5 phone photos of gas-station equipment, with physi
 `capture_web.py` screenshots public sites in headless Microsoft Edge, using a fresh profile with no cookies, sign-ins or banner clicks. It takes each target's box from the page's own layout and writes `test-set/web_*.png` plus `web_cases.json`. Those cases are merged into `labels.json` with a `web-` id prefix.
 
 **Re-running the script replaces the screenshots.** Live sites change, so the new images may no longer match the reviewed labels. Re-run it only on purpose, then merge `web_cases.json` again and review the result.
+
+## Sequences (incremental, warm-state benchmark)
+
+The cases above are single cold images. An agent sees a stream of screens that mostly change a little, so the engine keeps state across frames (tile diff, element journal, memory) and should only re-analyze what changed. `bench_seq` measures that.
+
+- `seq/*.html`: small deterministic pages (a mail client, a sign-in page, a docs site). Targets carry `data-bench`, as in `edge/`. Clock, caret and spinner are set by the driver, not by timers.
+- `capture_sequences.py`: drives the pages through agent sessions with Playwright + Edge (hover, tick a checkbox, flip a toggle, type, open and close a dialog, scroll a list, switch tabs, toasts, caret blink, clock tick, spinner, dark theme, full page navigation and back). Each step becomes `test-set/seq/<name>/NNN.png`. Ground truth is read from the DOM per frame: only targets that are in the viewport and on top at their center (not behind a scrim or sticky header). It also drives `edge/forms.html` and `edge/dark_toolbar.html` when they exist (`--edge-dir`).
+- `sequences.json`: `{viewport, sequences: [{name, description, frames: [{image, step, cases: [{id, target, box, difficulty, tags}]}]}]}`.
+
+```powershell
+python -E -P bench/capture_sequences.py   # re-capture when pages change; not -I, which hides the user site-packages that hold greenlet
+cargo run --release -p sight-server --bin bench_seq -- --reference
+```
+
+Options: `--filter <sequence substring>`, `--observe` (also run a full observe after each push, like the HUD/watch loop, timed separately), `--reference`, `--out bench/results/seq_latest.json`, plus `--max-tier`, `--min-confidence`, `--no-warmup` as in `bench`.
+
+- **Incremental pass** (always): one Push session per sequence on one engine. Frames are pushed in order and every case of a frame is queried after its push, as the server would see it. Frame 0 of each sequence is cold.
+- **Reference pass** (`--reference`): every frame again on a fresh session, i.e. a full cold re-analysis. All perception state is per session (the engine shares only the model sessions; persistent icon memory is off), so this equals a fresh engine without reloading models. Each case gets `agree`: the incremental answer has the same status and the same element as the full one.
+
+Scoring is `bench`'s (`found_ok`, `WRONG`, `abstain`), reported for all frames, first frames and later frames, per sequence. Latency is per frame: `frame total` = push + optional observe + all of the frame's queries, `1st query` = the query that pays for the frame's analysis. The per-frame log line also shows the tile diff's changed-tile share. A change that makes later frames cheaper must keep `incremental vs full` at 100% and `found_ok` equal to the reference.
+
+### Sequence baseline (2026-12-01, GPU, `--max-tier 1`, `--reference`)
+
+12 sequences, 100 frames, 1224 cases. `results/seq_baseline.json` and `.txt`.
+
+| | incremental | full (reference) |
+|---|---|---|
+| found_ok / WRONG / abstain, all frames | 76.1% / 7.3% / 16.6% | 77.0% / 5.9% / 17.2% |
+| found_ok / WRONG, later frames | 75.6% / 7.6% | 76.5% / 6.0% |
+| frame total (all queries), first frames, p50 | 933 ms | 885 ms |
+| frame total, later frames, mean / p50 / p95 | 4293 / 1526 / 23716 ms | 1023 / 1040 / 1703 ms |
+| first query of a frame, later frames, p50 / p95 | 53 / 839 ms | 604 / 1256 ms |
+
+Incremental vs full: 1162/1224 answers equal (94.9%); 25 cases are right only in the full analysis, 15 only incrementally. Most disagreements are in `edge_toolbar` (23), `compose_modal` (12), `login_flow` (8).
+
+Findings:
+
+- The warm path is usually cheaper (p50 first query 53 ms vs 604 ms), but its tail is far worse. On scrolled or filtered lists (`inbox_scroll`, `search_filter`, `docs_reading`), queries for items that moved since the previous frame take 3 to 11 s each on the `T0:static_cache_hit` / `T0:memory` paths (a scrolled inbox frame totals 20 to 40 s), while the cold analysis of the same frame takes about 1 s.
+- Warm state adds wrong answers: WRONG is 7.3% incrementally vs 5.9% cold. For example, in `login_flow` the hover on Sign in already makes "Sign in" WRONG, while the cold analysis abstains.
+- Timings are from a desktop GPU shared with other jobs, so compare runs made on the same machine at the same time.
+- The `edge_*` frames were captured from the `edge/` pages; re-capturing them needs those pages (`--edge-dir`).
 
 ## Reviewing labels
 
