@@ -100,6 +100,7 @@ impl Default for TextLineConfig {
 /// Work counters for one call, for cost estimates on small CPUs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TextLineStats {
+    /// Pixels scanned (rescans of busy regions included).
     pub pixels: u64,
     pub runs: u64,
     pub blobs: u64,
@@ -224,9 +225,8 @@ pub fn find_text_lines_with(
     if rw < 3 || rh < 3 || rw > u16::MAX as usize || rh > u16::MAX as usize {
         return (Vec::new(), stats);
     }
-    stats.pixels = (rw * rh) as u64;
 
-    let blobs = extract_blobs(frame, rx0, ry0, rw, rh, cfg, &mut stats);
+    let blobs = collect_blobs(frame, rx0, ry0, rw, rh, cfg, &mut stats);
     stats.blobs = blobs.len() as u64;
     let lines = group_lines(blobs, cfg);
     let lines = filter_lines(lines, cfg);
@@ -271,7 +271,7 @@ pub fn debug_text_line_parts(
     let (rx0, ry0) = (roi.x as usize, roi.y as usize);
     let rw = (roi.right() as usize).min(frame.width as usize) - rx0;
     let rh = (roi.bottom() as usize).min(frame.height as usize) - ry0;
-    let blobs = extract_blobs(frame, rx0, ry0, rw, rh, cfg, &mut stats);
+    let blobs = collect_blobs(frame, rx0, ry0, rw, rh, cfg, &mut stats);
     let b: Vec<[u32; 5]> = blobs
         .iter()
         .map(|b| [b.x0 as u32, b.y0 as u32, b.x1 as u32, b.y1 as u32, b.pixels])
@@ -292,7 +292,8 @@ fn extract_blobs(
     rh: usize,
     cfg: &TextLineConfig,
     stats: &mut TextLineStats,
-) -> Vec<Blob> {
+) -> (Vec<Blob>, Vec<Blob>) {
+    stats.pixels += (rw * rh) as u64;
     let fw = frame.width as usize;
     let t = cfg.edge_threshold as i16;
     let tw = cfg.wide_threshold as i16;
@@ -413,6 +414,7 @@ fn extract_blobs(
     }
 
     let mut blobs = Vec::new();
+    let mut giants = Vec::new();
     for (i, &c) in comps.iter().enumerate() {
         if c.parent != i as u32 {
             continue;
@@ -426,6 +428,10 @@ fn extract_blobs(
         };
         let h = b.h();
         if h > cfg.max_blob_h as u32 {
+            // Thin giants are rules and box sides; only broad ones can hide text.
+            if b.w() * 4 >= h {
+                giants.push(b);
+            }
             continue;
         }
         // Long thin horizontal fragments (left-over borders) are not glyphs.
@@ -437,6 +443,62 @@ fn extract_blobs(
             continue;
         }
         blobs.push(b);
+    }
+    (blobs, giants)
+}
+
+/// Steps 1-3 with a fallback for busy backgrounds: a component taller than `max_blob_h`
+/// (text tangled with a video's grid lines, a photo, a chart) is dropped, and its box is
+/// scanned again at a higher edge threshold, which usually cuts the faint background
+/// strokes loose from the text. Up to two retries, each on the giant's box only.
+fn collect_blobs(
+    frame: RawFrameView<'_>,
+    rx0: usize,
+    ry0: usize,
+    rw: usize,
+    rh: usize,
+    cfg: &TextLineConfig,
+    stats: &mut TextLineStats,
+) -> Vec<Blob> {
+    let (mut blobs, mut giants) = extract_blobs(frame, rx0, ry0, rw, rh, cfg, stats);
+    for level in 2..4u16 {
+        if giants.is_empty() {
+            break;
+        }
+        let mut c2 = *cfg;
+        c2.edge_threshold = (cfg.edge_threshold as u16 * level).min(255) as u8;
+        c2.wide_threshold = (cfg.wide_threshold as u16 * level).min(255) as u8;
+        let mut next = Vec::new();
+        for g in giants {
+            // Blobs of the first scan inside the giant's box (text inside a tall card
+            // outline, say) were not part of it: keep them, and skip rescan blobs that
+            // mostly overlap one of them.
+            let local: Vec<Blob> = blobs
+                .iter()
+                .copied()
+                .filter(|b| b.x0 >= g.x0 && b.x1 <= g.x1 && b.y0 >= g.y0 && b.y1 <= g.y1)
+                .collect();
+            let (gx, gy) = (g.x0 as usize, g.y0 as usize);
+            let (sub, sub_giants) =
+                extract_blobs(frame, rx0 + gx, ry0 + gy, g.w() as usize, g.h() as usize, &c2, stats);
+            let shift = |mut b: Blob| {
+                b.x0 += g.x0;
+                b.x1 += g.x0;
+                b.y0 += g.y0;
+                b.y1 += g.y0;
+                b
+            };
+            let dup = |r: &Blob| {
+                local.iter().any(|b| {
+                    let w = (r.x1.min(b.x1) as i32 - r.x0.max(b.x0) as i32 + 1).max(0) as u32;
+                    let h = (r.y1.min(b.y1) as i32 - r.y0.max(b.y0) as i32 + 1).max(0) as u32;
+                    w * h * 2 >= r.w() * r.h()
+                })
+            };
+            blobs.extend(sub.into_iter().map(shift).filter(|r| !dup(r)));
+            next.extend(sub_giants.into_iter().map(shift));
+        }
+        giants = next;
     }
     blobs
 }
@@ -685,7 +747,15 @@ fn merge_lines(lines: &mut Vec<Line>, parent: &mut [u32], cfg: &TextLineConfig) 
                 let mx = a.h().max(b.h());
                 // A fragment (dot, accent) inside the band of a much taller line, touching it.
                 let frag = if a.h() < b.h() { a } else { b };
+                let big = if a.h() < b.h() { b } else { a };
+                // A wide word strictly inside a taller line is a label inside its frame.
+                let framed = frag.w() >= 2 * frag.h()
+                    && frag.x0 > big.x0
+                    && frag.x1 < big.x1
+                    && frag.y0 > big.y0
+                    && frag.y1 < big.y1;
                 let contained = frag.members <= 1
+                    && !framed
                     && overlap * 2 >= mn
                     && mn * 5 < mx * 2
                     && gap * 16 <= lh * 4;
@@ -730,7 +800,11 @@ fn filter_lines(lines: Vec<Line>, cfg: &TextLineConfig) -> Vec<Line> {
         let frames = lines[i + 1..]
             .iter()
             .take_while(|b| b.x0 <= a.x1)
-            .any(|b| b.members >= 2 && inside(b, &a) && (a.members == 1 || b.h() * 2 <= a.h()));
+            .any(|b| {
+                // `b` is text (several glyphs, or one wide connected word), not a counter.
+                let text = b.members >= 2 || b.w() >= 2 * b.h();
+                text && inside(b, &a) && (a.members == 1 || b.h() * 2 <= a.h())
+            });
         if frames {
             keep[i] = false;
         }
@@ -740,6 +814,11 @@ fn filter_lines(lines: Vec<Line>, cfg: &TextLineConfig) -> Vec<Line> {
             continue;
         }
         let a = lines[i];
+        // Only fragments (a counter, a stray piece) go: a line of text inside some other
+        // non-text line is kept.
+        if a.members >= 2 || a.w() >= 2 * a.h() {
+            continue;
+        }
         let contained = (0..lines.len()).any(|j| {
             j != i && keep[j] && inside(&a, &lines[j]) && (lines[j] != a || j < i)
         });
