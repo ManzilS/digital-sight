@@ -662,7 +662,6 @@ fn merge_lines(lines: &mut Vec<Line>, parent: &mut [u32], cfg: &TextLineConfig) 
                 // A fragment (dot, accent) inside the band of a much taller line, touching it.
                 let frag = if a.h() < b.h() { a } else { b };
                 let contained = frag.members <= 1
-                    && frag.w() <= 2 * frag.h()
                     && overlap * 2 >= mn
                     && mn * 5 < mx * 2
                     && gap * 16 <= lh * 4;
@@ -896,7 +895,9 @@ mod tests {
     fn avatar_and_pill_do_not_swallow_their_labels() {
         // A 60 px "avatar" disc-like block, then a label, then a pill outline with a label.
         let mut rects = vec![(4, 4, 60, 60, [90, 60, 30])];
-        rects.extend(word(80, 26, 6, 16, [0, 0, 0]));
+        for i in 0..6 {
+            rects.extend(word(80 + i * 14, 26, 1, 16, [0, 0, 0]));
+        }
         rects.extend([
             (170, 6, 1, 56, [0, 0, 0]),
             (270, 6, 1, 56, [0, 0, 0]),
