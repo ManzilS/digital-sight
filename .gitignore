@@ -9,4 +9,6 @@
 
 # bench: the latest run is regenerated on every run
 /bench/results/latest.json
+/bench/results/seq_latest.json
 .claude/launch.json
+/models_*/
