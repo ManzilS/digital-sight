@@ -69,7 +69,7 @@ impl Default for TextLineConfig {
             max_line_h: 160,
             min_density: 40,
             max_density: 256,
-            single_min_aspect: 0,
+            single_min_aspect: 8,
             out_h_num: 11,
             out_h_add: 5,
             pad_x: 1,
@@ -442,9 +442,10 @@ fn group_lines(mut blobs: Vec<Blob>, cfg: &TextLineConfig) -> Vec<Line> {
             }
             let small = bh * 5 < lh * 2; // < 0.4 line height: punctuation, dots, accents
             if small {
-                // Punctuation must sit inside the line band, close to the line.
+                // Punctuation must sit inside the band of an established line (two or more
+                // glyphs: not an avatar or a pill outline), close to it.
                 let gap = (b.x0 as i32 - l.x1 as i32 - 1).max(0) as u32;
-                if overlap * 2 < bh || gap * 16 > lh * 6 {
+                if l.members < 2 || overlap * 2 < bh || gap * 16 > lh * 6 {
                     continue;
                 }
             } else {
@@ -540,11 +541,14 @@ fn merge_lines(mut lines: Vec<Line>, cfg: &TextLineConfig) -> Vec<Line> {
                 let top = a.y0.max(b.y0) as i32;
                 let bot = a.y1.min(b.y1) as i32;
                 let overlap = (bot - top + 1).max(0) as u32;
-                let mn = a.h().min(b.h());
-                let mx = a.h().max(b.h());
                 let gap = (b.x0 as i32 - a.x1 as i32 - 1).max(0) as u32;
                 let lh = a.ref_h.max(b.ref_h) as u32;
-                let contained = overlap >= mn && (mn * 5 < mx * 2);
+                let mn = a.h().min(b.h());
+                let mx = a.h().max(b.h());
+                // A fragment (dot, accent) inside the band of a much taller line, touching it.
+                let frag = if a.h() < b.h() { a } else { b };
+                let contained =
+                    frag.members <= 1 && overlap >= mn && mn * 5 < mx * 2 && gap * 16 <= lh * 4;
                 let same_band = overlap * 10 >= mn * 7 && mx * 2 <= mn * 5;
                 if (same_band || contained) && gap * 16 <= lh * cfg.gap_num as u32 {
                     let l = &mut lines[i];
