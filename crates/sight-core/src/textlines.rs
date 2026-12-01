@@ -429,7 +429,7 @@ fn extract_blobs(
         let h = b.h();
         if h > cfg.max_blob_h as u32 {
             // Thin giants are rules and box sides; only broad ones can hide text.
-            if b.w() * 4 >= h {
+            if b.w() * 16 >= h {
                 giants.push(b);
             }
             continue;
@@ -1034,4 +1034,23 @@ mod tests {
         assert_eq!(boxes.len(), 1, "{boxes:?}");
         assert!(boxes[0].x <= 10.0 && boxes[0].right() >= 122.0, "{boxes:?}");
     }
+
+    #[test]
+    fn text_tangled_with_faint_background_lines_is_recovered() {
+        // Faint full-height lines (luma step ~40) cross a black word, gluing it into one
+        // component taller than `max_blob_h`; the rescan at a higher threshold frees it.
+        let mut rects = Vec::new();
+        for x in [40u32, 68, 96] {
+            rects.push((x, 0, 1, 190, [215, 215, 215]));
+        }
+        for i in 0..6 {
+            rects.extend(word(30 + i * 14, 90, 1, 14, [0, 0, 0]));
+        }
+        let f = canvas(160, 190, [255, 255, 255], &rects);
+        let boxes = find_text_lines(f.as_view(), full(&f));
+        assert_eq!(boxes.len(), 1, "{boxes:?}");
+        assert!(boxes[0].x < 32.0 && boxes[0].right() > 106.0, "{boxes:?}");
+        assert!(boxes[0].y > 80.0 && boxes[0].height < 30.0, "{boxes:?}");
+    }
 }
+
