@@ -1,0 +1,175 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Acme Mail</title>
+<!-- Sequence-benchmark page: a small mail client driven step by step by bench/capture_sequences.py.
+     Targets carry data-bench="<query>" (+ data-diff, data-tags), as in bench/edge/. All dynamic
+     state (clock, spinner, caret) is set from the driver, so captures are deterministic. -->
+<style>
+  :root { --bg:#fff; --fg:#1f2937; --muted:#6b7280; --line:#e5e7eb; --side:#f9fafb; --sel:#e0e7ff; --row:#fff; --hover:#f3f4f6; }
+  body.dark { --bg:#111827; --fg:#e5e7eb; --muted:#9ca3af; --line:#374151; --side:#1f2937; --sel:#312e81; --row:#111827; --hover:#1f2937; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.4 "Segoe UI", system-ui, sans-serif; background:var(--bg); color:var(--fg); height:100vh; overflow:hidden; }
+  header { height:56px; display:flex; align-items:center; gap:18px; padding:0 20px; border-bottom:1px solid var(--line); }
+  .logo { font-weight:800; font-size:18px; width:200px; }
+  #search { width:420px; padding:8px 12px; border:1px solid var(--line); border-radius:8px; font:inherit; background:var(--bg); color:var(--fg); outline:none; }
+  #search.caret-off { caret-color:transparent; }
+  #clock { margin-left:auto; font-variant-numeric:tabular-nums; color:var(--muted); }
+  .bell { position:relative; width:32px; height:32px; border:0; background:none; color:var(--fg); }
+  .bell svg { width:22px; height:22px; stroke:currentColor; fill:none; stroke-width:2; }
+  .badge { position:absolute; top:0; right:0; min-width:16px; height:16px; border-radius:8px; background:#dc2626; color:#fff; font-size:11px; line-height:16px; text-align:center; padding:0 4px; }
+  .avatar { width:32px; height:32px; border-radius:50%; background:#6366f1; color:#fff; display:grid; place-items:center; font-weight:700; }
+  .wrap { display:grid; grid-template-columns:220px 1fr; height:calc(100vh - 56px); }
+  nav { background:var(--side); border-right:1px solid var(--line); padding:12px 8px; }
+  nav button { display:block; width:100%; text-align:left; border:0; background:none; color:var(--fg); font:inherit; padding:8px 14px; border-radius:6px; margin-bottom:2px; }
+  nav button:hover { background:var(--hover); }
+  nav button.active { background:var(--sel); font-weight:600; }
+  main { padding:16px 24px; overflow:hidden; }
+  .bar { display:flex; gap:10px; align-items:center; margin-bottom:12px; }
+  .btn { background:#2563eb; color:#fff; border:0; padding:8px 16px; border-radius:6px; font:inherit; }
+  .btn:hover { background:#1d4ed8; }
+  .btn2 { background:var(--bg); color:var(--fg); border:1px solid var(--line); padding:7px 14px; border-radius:6px; font:inherit; }
+  .btn2:hover { background:var(--hover); }
+  .spinner { width:18px; height:18px; display:none; }
+  .spinner.on { display:inline-block; }
+  .spinner circle { fill:none; stroke:#2563eb; stroke-width:3; stroke-dasharray:28 60; }
+  #list { height:calc(100vh - 56px - 32px - 50px); overflow-y:auto; border:1px solid var(--line); border-radius:8px; }
+  .row { display:grid; grid-template-columns:36px 180px 1fr 80px; align-items:center; padding:10px 12px; border-bottom:1px solid var(--line); background:var(--row); }
+  .row:hover { background:var(--hover); }
+  .row.checked { background:var(--sel); }
+  .row input { width:16px; height:16px; }
+  .from { font-weight:600; }
+  .date { color:var(--muted); text-align:right; font-size:12px; }
+  .card { border:1px solid var(--line); border-radius:8px; padding:14px 18px; margin-bottom:12px; max-width:720px; }
+  .card h4 { margin:0 0 4px; }
+  .field { display:block; margin-bottom:18px; }
+  .field span { display:block; font-weight:600; font-size:13px; margin-bottom:6px; }
+  .field input { width:320px; padding:8px 12px; border:1px solid var(--line); border-radius:6px; font:inherit; background:var(--bg); color:var(--fg); }
+  .opt { display:flex; justify-content:space-between; align-items:center; width:360px; margin-bottom:16px; }
+  .switch { width:44px; height:24px; border-radius:12px; background:#d1d5db; position:relative; display:inline-block; }
+  .switch::after { content:''; position:absolute; left:3px; top:3px; width:18px; height:18px; border-radius:50%; background:#fff; }
+  .switch.on { background:#16a34a; } .switch.on::after { left:auto; right:3px; }
+  .scrim { position:fixed; inset:0; background:rgba(17,24,39,.55); display:none; }
+  .modal { position:fixed; left:50%; top:45%; transform:translate(-50%,-50%); width:560px; background:var(--bg); border-radius:12px; padding:24px; box-shadow:0 20px 50px rgba(0,0,0,.3); display:none; }
+  .open .scrim, .open .modal { display:block; }
+  .modal h3 { margin:0 0 16px; }
+  .modal .x { position:absolute; right:14px; top:12px; width:30px; height:30px; border:0; background:none; font-size:20px; color:var(--muted); }
+  .modal input, .modal textarea { width:100%; padding:8px 12px; border:1px solid var(--line); border-radius:6px; font:inherit; margin-bottom:12px; background:var(--bg); color:var(--fg); }
+  .modal textarea { height:120px; resize:none; }
+  .actions { display:flex; justify-content:flex-end; gap:10px; }
+  #toasts { position:fixed; right:24px; bottom:24px; display:flex; flex-direction:column; gap:10px; }
+  .toast { background:#111827; color:#fff; padding:12px 16px; border-radius:8px; display:flex; gap:14px; align-items:center; min-width:260px; justify-content:space-between; }
+  .toast a { color:#93c5fd; }
+  .hidden { display:none !important; }
+</style></head>
+<body>
+<header>
+  <span class="logo">Acme Mail</span>
+  <input id="search" placeholder="Search mail" data-bench="Search mail" data-diff="medium" data-tags="text-field,placeholder">
+  <span id="clock">10:41:07</span>
+  <button class="bell" data-bench="Notifications bell" data-diff="hard" data-tags="icon-only"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/></svg><span class="badge" id="badge">2</span></button>
+  <span class="avatar">A</span>
+</header>
+<div class="wrap">
+  <nav>
+    <button class="active" data-tab="inbox" data-bench="Inbox" data-diff="easy" data-tags="tab">Inbox</button>
+    <button data-tab="drafts" data-bench="Drafts" data-diff="easy" data-tags="tab">Drafts</button>
+    <button data-tab="sent" data-bench="Sent" data-diff="easy" data-tags="tab">Sent</button>
+    <button data-tab="settings" data-bench="Settings" data-diff="easy" data-tags="tab">Settings</button>
+  </nav>
+  <main>
+    <section id="inbox">
+      <div class="bar">
+        <button class="btn" id="compose" data-bench="Compose" data-diff="easy" data-tags="button">Compose</button>
+        <button class="btn2" id="refresh" data-bench="Refresh" data-diff="medium" data-tags="button">Refresh</button>
+        <svg class="spinner" id="spinner" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>
+        <button class="btn2" data-bench="Archive" data-diff="medium" data-tags="button">Archive</button>
+        <button class="btn2" id="selall" data-bench="Select all" data-diff="medium" data-tags="button">Select all</button>
+      </div>
+      <div id="list"></div>
+    </section>
+    <section id="drafts" class="hidden"></section>
+    <section id="sent" class="hidden"></section>
+    <section id="settings" class="hidden">
+      <h2 style="margin-top:0">Settings</h2>
+      <label class="field"><span>Display name</span><input id="dname" data-bench="Display name" data-diff="medium" data-tags="text-field,label-above"></label>
+      <div class="opt"><span>Dark mode</span><span class="switch" id="sw-dark" data-bench="Dark mode toggle" data-diff="hard" data-tags="toggle"></span></div>
+      <div class="opt"><span>Desktop notifications</span><span class="switch on" id="sw-notif" data-bench="Desktop notifications toggle" data-diff="hard" data-tags="toggle"></span></div>
+      <div class="opt" style="justify-content:flex-start;gap:8px"><input type="checkbox" id="previews" style="width:16px;height:16px"><span data-bench="Show message previews" data-diff="medium" data-tags="checkbox-label">Show message previews</span></div>
+      <button class="btn" data-bench="Save changes" data-diff="easy" data-tags="button">Save changes</button>
+    </section>
+  </main>
+</div>
+<div class="scrim"></div>
+<div class="modal" role="dialog">
+  <button class="x" data-bench="Close dialog" data-diff="hard" data-tags="modal,icon-only,x">&#x2715;</button>
+  <h3>New message</h3>
+  <input id="to" placeholder="To" data-bench="To" data-diff="medium" data-tags="modal,text-field,placeholder">
+  <input id="subj" placeholder="Subject" data-bench="Subject" data-diff="medium" data-tags="modal,text-field,placeholder">
+  <textarea id="body" placeholder="Write your message"></textarea>
+  <div class="actions">
+    <button class="btn2" data-bench="Discard" data-diff="medium" data-tags="modal,button">Discard</button>
+    <button class="btn" data-bench="Send" data-diff="easy" data-tags="modal,button">Send</button>
+  </div>
+</div>
+<div id="toasts"></div>
+<script>
+const MAIL = [
+  ["Dana Whitfield","Quarterly report draft"],["GitHub","Your build passed"],["Priya Raman","Lunch on Thursday?"],
+  ["Payroll","November payslip available"],["Marco Rossi","Design review notes"],["Calendar","Invitation: Sprint planning"],
+  ["Lena Fischer","Flight confirmation"],["Support","Ticket 4821 resolved"],["Tom Becker","Invoice overdue reminder"],
+  ["Newsletter","Ten tips for faster builds"],["Yuki Sato","Photos from the offsite"],["HR Team","Holiday schedule update"],
+  ["Ana Lima","Contract signed"],["Security","New sign-in from Chrome"],["Sam Okafor","Pull request feedback"],
+  ["Billing","Receipt for order 7730"],["Jordan Lee","Weekend hiking plans"],["Recruiting","Interview loop Friday"],
+  ["Mia Novak","Budget spreadsheet"],["Ops","Server maintenance window"],["Chris Park","Coffee chat next week"],
+  ["Legal","Updated privacy policy"],["Ivy Chen","Slides for the keynote"],["IT Desk","Laptop replacement ready"],
+  ["Noah Kim","Bug in checkout flow"],["Events","Conference badge pickup"],["Olga Petrova","Translation finished"],
+  ["Finance","Expense report approved"],["Ben Carter","Gym membership renewal"],["Team Bot","Daily standup summary"],
+];
+const list = document.getElementById('list');
+function renderList(filter) {
+  list.innerHTML = '';
+  MAIL.forEach(([from, subj], i) => {
+    if (filter && !subj.toLowerCase().includes(filter.toLowerCase())) return;
+    const r = document.createElement('div');
+    r.className = 'row'; r.id = 'row' + i;
+    const mark = i % 3 === 0 ? ` data-bench="${subj}" data-diff="medium" data-tags="list-item"` : '';
+    r.innerHTML = `<input type="checkbox"><span class="from">${from}</span><span${mark}>${subj}</span><span class="date">Nov ${28 - (i % 27)}</span>`;
+    r.querySelector('input').addEventListener('change', e => r.classList.toggle('checked', e.target.checked));
+    list.appendChild(r);
+  });
+}
+renderList('');
+document.getElementById('drafts').innerHTML = '<h2 style="margin-top:0">Drafts</h2>' +
+  [["Re: Quarterly report","Thanks Dana, a few comments on section 3..."],["Offsite agenda","Day 1: arrivals and welcome dinner"],["Feedback for Sam","Great work on the checkout refactor"]]
+  .map(([t, b]) => `<div class="card"><h4 data-bench="${t}" data-diff="medium" data-tags="card-title">${t}</h4><div style="color:var(--muted)">${b}</div></div>`).join('');
+document.getElementById('sent').innerHTML = '<h2 style="margin-top:0">Sent</h2>' +
+  [["Weekly status","To: team@acme.test"],["Re: Flight confirmation","To: Lena Fischer"],["Invoice 2211","To: billing@vendor.test"],["Welcome aboard!","To: new hires"]]
+  .map(([t, b]) => `<div class="card"><h4 data-bench="${t}" data-diff="medium" data-tags="card-title">${t}</h4><div style="color:var(--muted)">${b}</div></div>`).join('');
+function tab(name) {
+  for (const b of document.querySelectorAll('nav button')) b.classList.toggle('active', b.dataset.tab === name);
+  for (const s of document.querySelectorAll('main section')) s.classList.toggle('hidden', s.id !== name);
+}
+for (const b of document.querySelectorAll('nav button')) b.addEventListener('click', () => tab(b.dataset.tab));
+document.getElementById('compose').addEventListener('click', () => document.body.classList.add('open'));
+document.querySelector('.modal .x').addEventListener('click', () => document.body.classList.remove('open'));
+document.getElementById('selall').addEventListener('click', () => {
+  for (const r of list.children) { r.querySelector('input').checked = true; r.classList.add('checked'); }
+});
+document.getElementById('sw-dark').addEventListener('click', e => { e.target.classList.toggle('on'); document.body.classList.toggle('dark'); });
+document.getElementById('sw-notif').addEventListener('click', e => e.target.classList.toggle('on'));
+document.getElementById('search').addEventListener('input', e => renderList(e.target.value));
+// Driver hooks (deterministic animation state).
+window.seq = {
+  clock(s) { document.getElementById('clock').textContent = s; },
+  spinner(on, deg) { const sp = document.getElementById('spinner'); sp.classList.toggle('on', on); sp.style.transform = `rotate(${deg || 0}deg)`; },
+  caret(on) { document.getElementById('search').classList.toggle('caret-off', !on); },
+  badge(n) { document.getElementById('badge').textContent = n; },
+  toast(text, link) {
+    const t = document.createElement('div'); t.className = 'toast';
+    t.innerHTML = `<span>${text}</span>` + (link ? `<a href="#" data-bench="${link}" data-diff="medium" data-tags="toast,link,dark">${link}</a>` : '');
+    document.getElementById('toasts').appendChild(t);
+  },
+  clearToasts() { document.getElementById('toasts').innerHTML = ''; },
+  closeModal() { document.body.classList.remove('open'); },
+};
+</script>
+</body></html>
