@@ -212,6 +212,124 @@ pub(crate) fn detector_windows(region: &BoundingBox, frame_w: u32, frame_h: u32)
     crate::detector::generate_sahi_tiles(grown, ww, wh, crate::detector::SAHI_OVERLAP)
 }
 
+/// Context kept around each region when it is copied into a detector mosaic.
+const MOSAIC_CONTEXT: f32 = 24.0;
+/// Columns / rows of background between two crops in a mosaic.
+const MOSAIC_GAP: u32 = 8;
+/// Mosaic background: the detector's own letterbox padding gray.
+const MOSAIC_FILL: [u8; 4] = [114, 114, 114, 255];
+
+/// Several regions' crops packed side by side into one canvas the size of a detector
+/// window, so one detector run (a fixed 640x640 input) covers all of them at the scale the
+/// full frame is detected at.
+pub(crate) struct Mosaic {
+    pub canvas: RawFrame,
+    /// (source rect in the frame, its top-left in the canvas)
+    pub placed: Vec<(BoundingBox, (u32, u32))>,
+}
+
+impl Mosaic {
+    /// Maps canvas detections back to frame coordinates; a detection whose center is not
+    /// inside one placed crop (it sits on the background or spans two crops) is dropped.
+    pub fn map_back(&self, dets: Vec<RawDetection>) -> Vec<RawDetection> {
+        dets.into_iter()
+            .filter_map(|mut d| {
+                let (cx, cy) = d.bounds.center();
+                let (src, (ox, oy)) = self.placed.iter().find(|(src, (ox, oy))| {
+                    let (ox, oy) = (*ox as f32, *oy as f32);
+                    cx >= ox && cy >= oy && cx < ox + src.width && cy < oy + src.height
+                })?;
+                let (ox, oy) = (*ox as f32, *oy as f32);
+                let x = (d.bounds.x - ox).max(0.0) + src.x;
+                let y = (d.bounds.y - oy).max(0.0) + src.y;
+                let r = (d.bounds.right() - ox).min(src.width) + src.x;
+                let b = (d.bounds.bottom() - oy).min(src.height) + src.y;
+                d.bounds = BoundingBox::new(x, y, (r - x).max(1.0), (b - y).max(1.0)).ok()?;
+                Some(d)
+            })
+            .collect()
+    }
+}
+
+/// Packs the regions (plus context) into as few detector-window-sized canvases as possible
+/// (shelf packing, tallest first). Regions too large for one canvas are returned separately.
+pub(crate) fn plan_mosaics(
+    frame: &RawFrame,
+    regions: &[BoundingBox],
+) -> (Vec<Mosaic>, Vec<BoundingBox>) {
+    let (fw, fh) = (frame.width, frame.height);
+    let (cw, ch) = if fw as f32 <= SAHI_TRIGGER_DIM && fh as f32 <= SAHI_TRIGGER_DIM {
+        (fw, fh)
+    } else {
+        (SAHI_TILE_W.min(fw as f32) as u32, SAHI_TILE_H.min(fh as f32) as u32)
+    };
+    let mut crops: Vec<BoundingBox> = Vec::new();
+    let mut too_big = Vec::new();
+    for r in regions {
+        let c = pad_box(r, MOSAIC_CONTEXT, fw, fh);
+        let (x0, y0) = (c.x.floor().max(0.0), c.y.floor().max(0.0));
+        let (x1, y1) = (c.right().ceil().min(fw as f32), c.bottom().ceil().min(fh as f32));
+        let Ok(c) = BoundingBox::new(x0, y0, x1 - x0, y1 - y0) else {
+            continue;
+        };
+        if c.width as u32 > cw || c.height as u32 > ch {
+            too_big.push(*r);
+        } else {
+            crops.push(c);
+        }
+    }
+    crops.sort_by(|a, b| b.height.total_cmp(&a.height));
+    // Shelf packing: each canvas is a list of shelves (y, height, used width).
+    let mut layouts: Vec<(Vec<(u32, u32, u32)>, Vec<(BoundingBox, (u32, u32))>)> = Vec::new();
+    for c in crops {
+        let (w, h) = (c.width as u32, c.height as u32);
+        let mut done = false;
+        for (shelves, placed) in &mut layouts {
+            for shelf in shelves.iter_mut() {
+                let x = if shelf.2 == 0 { 0 } else { shelf.2 + MOSAIC_GAP };
+                if h <= shelf.1 && x + w <= cw {
+                    placed.push((c, (x, shelf.0)));
+                    shelf.2 = x + w;
+                    done = true;
+                    break;
+                }
+            }
+            if done {
+                break;
+            }
+            let y = shelves.last().map_or(0, |s| s.0 + s.1 + MOSAIC_GAP);
+            if y + h <= ch {
+                shelves.push((y, h, w));
+                placed.push((c, (0, y)));
+                done = true;
+                break;
+            }
+        }
+        if !done {
+            layouts.push((vec![(0, h, w)], vec![(c, (0, 0))]));
+        }
+    }
+    let mosaics = layouts
+        .into_iter()
+        .map(|(_, placed)| {
+            let mut canvas = RawFrame::solid(cw, ch, MOSAIC_FILL, frame.timestamp_ms);
+            let row = fw as usize * 4;
+            let crow = cw as usize * 4;
+            for (src, (ox, oy)) in &placed {
+                let (sx, sy) = (src.x as usize, src.y as usize);
+                let (w, h) = (src.width as usize, src.height as usize);
+                for dy in 0..h {
+                    let s = (sy + dy) * row + sx * 4;
+                    let d = (*oy as usize + dy) * crow + *ox as usize * 4;
+                    canvas.rgba[d..d + w * 4].copy_from_slice(&frame.rgba[s..s + w * 4]);
+                }
+            }
+            Mosaic { canvas, placed }
+        })
+        .collect();
+    (mosaics, too_big)
+}
+
 /// FLOPs of an incremental call if the UI detector and text detector ran on inputs the size
 /// of the regions (at full-frame scale) rather than fixed 640x640 windows and padded text
 /// detector buckets. Recognition is counted as run.

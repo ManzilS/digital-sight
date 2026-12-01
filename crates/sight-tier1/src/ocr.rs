@@ -39,6 +39,12 @@ pub(crate) struct OnnxOcrEngine {
 /// Most recognizer results kept; the cache is emptied when it fills up.
 const REC_CACHE_MAX: usize = 16_384;
 
+/// `SIGHT_REC_CACHE=0` turns the recognition cache off (for A/B measurements).
+fn rec_cache_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("SIGHT_REC_CACHE").is_ok_and(|v| v == "0"))
+}
+
 /// Text lines answered from the recognition cache instead of the recognizer (cumulative).
 pub(crate) static REC_CACHE_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -163,7 +169,11 @@ impl OnnxOcrEngine {
             {
                 // A line whose exact input was recognized before is not recognized again.
                 let key = rec_input_key(frame, chunk_box);
-                let cached = self.rec_cache.lock().ok().and_then(|c| c.get(&key).cloned());
+                let cached = if rec_cache_enabled() {
+                    self.rec_cache.lock().ok().and_then(|c| c.get(&key).cloned())
+                } else {
+                    None
+                };
                 if let Some(hit) = cached {
                     REC_CACHE_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     if let Some((text, confidence)) = hit {

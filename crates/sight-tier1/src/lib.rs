@@ -360,26 +360,40 @@ impl Tier1Engine {
             return full(changed_fraction);
         }
 
-        let windows: Vec<BoundingBox> = if self.detector.is_some() {
-            let mut all: Vec<BoundingBox> = Vec::new();
-            for r in &regions {
-                for win in crate::incremental::detector_windows(r, w, h) {
-                    if !all.iter().any(|a| a.iou(&win) > 0.95) {
-                        all.push(win);
-                    }
+        // The UI detector reads the regions packed into mosaics (one fixed-size run for many
+        // small regions); a region too large for one goes through windows of the frame.
+        // `SIGHT_MOSAIC=0` uses windows for every region.
+        let (mosaics, big_regions) = if self.detector.is_none() {
+            (Vec::new(), Vec::new())
+        } else if mosaic_enabled() {
+            crate::incremental::plan_mosaics(frame, &regions)
+        } else {
+            (Vec::new(), regions.clone())
+        };
+        let mut windows: Vec<BoundingBox> = Vec::new();
+        for r in &big_regions {
+            for win in crate::incremental::detector_windows(r, w, h) {
+                if !windows.iter().any(|a| a.iou(&win) > 0.95) {
+                    windows.push(win);
                 }
             }
-            all
-        } else {
-            Vec::new()
-        };
+        }
         let t = std::time::Instant::now();
         let (det_result, spans) = std::thread::scope(|scope| {
             let ocr_job = scope.spawn(|| {
                 crate::fallback::collect_text_spans(view, &regions, self.ocr.as_ref())
             });
             let det = match &self.detector {
-                Some(d) => d.detect_windows(view, &windows),
+                Some(d) => (|| {
+                    let mut all = d.detect_windows(view, &windows)?;
+                    for m in &mosaics {
+                        let cv = m.canvas.as_view();
+                        let whole = BoundingBox::new(0.0, 0.0, cv.width as f32, cv.height as f32)
+                            .map_err(|e| Tier1Error::InvalidFrame(e.to_string()))?;
+                        all.extend(m.map_back(d.detect_windows(cv, &[whole])?));
+                    }
+                    Ok(all)
+                })(),
                 None => Ok(Vec::new()),
             };
             (det, ocr_job.join().unwrap_or_default())
@@ -402,7 +416,7 @@ impl Tier1Engine {
                 changed_fraction * 100.0,
                 processed_fraction * 100.0,
                 regions.len(),
-                windows.len()
+                windows.len() + mosaics.len()
             ),
         );
         let stats = SceneStats {
@@ -411,7 +425,7 @@ impl Tier1Engine {
             processed_fraction,
             dirty,
             regions,
-            detector_windows: windows.len(),
+            detector_windows: windows.len() + mosaics.len(),
             work: cost::snapshot().since(&before),
             rec_cache_hits: rec_cache_hits() - hits_before,
             exact_size_flops: 0.0,
@@ -501,6 +515,11 @@ impl Tier1Engine {
         );
         Ok(onnx_detections)
     }
+}
+
+fn mosaic_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("SIGHT_MOSAIC").is_ok_and(|v| v == "0"))
 }
 
 fn validate_input(frame: &RawFrame, query: Option<&QueryRequest>) -> Result<(), Tier1Error> {
