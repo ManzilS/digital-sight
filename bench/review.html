@@ -4,35 +4,93 @@
 <meta charset="utf-8">
 <title>Bench label review</title>
 <style>
-  :root { color-scheme: dark; --bg:#14161a; --panel:#1d2026; --line:#2c313a; --text:#e6e8eb; --muted:#9aa1ab; --accent:#4c8dff; --ok:#3fb950; --bad:#f85149; }
+  :root { color-scheme: dark; --bg:#14161a; --panel:#1d2026; --line:#2c313a; --text:#e6e8eb; --muted:#9aa1ab; --accent:#4c8dff; --ok:#3fb950; --bad:#f85149; --draft:#a371f7; --other:#d29922; --group:#39c5cf; }
   * { box-sizing: border-box; }
-  body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--text); display:grid; grid-template-columns: 340px 1fr; height:100vh; }
+  body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--text); display:grid; grid-template-columns: 360px 1fr; height:100vh; }
   aside { border-right:1px solid var(--line); background:var(--panel); display:flex; flex-direction:column; min-height:0; }
   header { padding:12px; border-bottom:1px solid var(--line); display:flex; flex-direction:column; gap:8px; }
   header h1 { font-size:15px; margin:0; }
   .row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
   button, label.btn { background:#2a2f38; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 10px; cursor:pointer; font:inherit; }
+  button:hover, label.btn:hover { border-color:#4a5262; }
   button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.good { background:#1f3d27; border-color:#2e6b3b; color:#7ee08f; }
+  button.on { background:#1e3a52; border-color:var(--accent); }
   input[type=file] { display:none; }
-  #list { overflow:auto; flex:1; }
-  .case { padding:8px 12px; border-bottom:1px solid var(--line); cursor:pointer; }
-  .case.active { background:#26303f; }
-  .case .t { font-weight:600; }
-  .case .m { color:var(--muted); font-size:12px; }
+  #list { overflow:auto; flex:1; user-select:none; padding-bottom:60px; }
+  #list.droproot { box-shadow: inset 0 0 0 2px var(--accent); }
+  .layers-head { position:sticky; top:0; z-index:2; background:#15181d; border-bottom:1px solid var(--line); padding:6px 8px; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .layers-head .title { font-size:12px; color:var(--muted); flex:1; min-width:120px; }
+  .layers-head button { padding:2px 8px; font-size:12px; }
+  .layer { display:flex; align-items:center; gap:4px; height:28px; padding-right:8px; border-bottom:1px solid #23272e; cursor:pointer; white-space:nowrap; }
+  .layer:hover { background:#222731; }
+  .layer.active { background:#26364d; }
+  .layer.picked { box-shadow: inset 3px 0 0 var(--group); }
+  .layer.drop { background:#1e3a52; box-shadow: inset 0 0 0 1px var(--accent); }
+  .layer .eye { width:22px; text-align:center; color:var(--text); opacity:.85; flex:none; font-size:13px; }
+  .layer .eye.off { opacity:.25; }
+  .layer .caret { width:14px; text-align:center; color:var(--muted); flex:none; font-size:11px; }
+  .layer .ico { width:18px; text-align:center; flex:none; font-size:13px; }
+  .layer .sw { width:10px; height:10px; border-radius:2px; margin:0 4px; flex:none; border:2px solid var(--other); }
+  .layer .sw.draft { border-color:var(--draft); } .layer .sw.done { border-color:var(--ok); background:var(--ok); }
+  .layer .nm { overflow:hidden; text-overflow:ellipsis; flex:1; min-width:0; }
+  .layer.folder .nm { font-weight:600; }
+  .layer.region .nm { color:#9cc3ff; }
+  .layer.group .nm { color:#8fe3ea; }
+  .layer.part .nm { color:var(--muted); font-size:12px; }
+  .layer.done:not(.folder) .nm { color:var(--muted); text-decoration:line-through; text-decoration-color:#556; }
+  .layer .cnt { color:var(--muted); font-size:11px; flex:none; }
+  .layer .peek { color:var(--muted); font-weight:400; font-size:12px; }
+  .layer input[type=checkbox] { flex:none; margin:0 0 0 4px; cursor:pointer; }
+  .layer input.rename { flex:1; min-width:0; background:#111318; color:var(--text); border:1px solid var(--accent); border-radius:3px; font:inherit; padding:1px 4px; }
+  .reg { position:absolute; border:2px dashed #6ea8ff; pointer-events:none; border-radius:3px; }
+  .reg .tag { background:#6ea8ff; }
+  .reg.sel { border-style:solid; border-width:3px; background:rgba(110,168,255,.06); pointer-events:auto; cursor:move; }
+  .reg.sel .h { position:absolute; width:12px; height:12px; right:-7px; bottom:-7px; background:#6ea8ff; cursor:nwse-resize; border-radius:2px; }
+  .grp.sel { border:3px solid var(--group); background:rgba(57,197,207,.06); }
+  .partbox { position:absolute; border:2px solid #f0c674; pointer-events:none; }
+  .partbox .tag { background:#f0c674; }
   .badge { font-size:11px; padding:1px 6px; border-radius:10px; margin-left:4px; }
   .b-ok { background:#1f3d27; color:var(--ok); } .b-bad { background:#45201f; color:var(--bad); } .b-mid { background:#3d3520; color:#d29922; }
+  .b-draft { background:#2d2245; color:#c9a7ff; } .b-grp { background:#173a3d; color:var(--group); }
   main { display:flex; flex-direction:column; min-width:0; min-height:0; }
-  #editor { padding:10px 12px; border-bottom:1px solid var(--line); display:grid; grid-template-columns: repeat(4, auto) 1fr; gap:6px 12px; align-items:center; }
-  #editor input, #editor select { background:#111318; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:4px 6px; font:inherit; }
-  #editor .wide { grid-column: 2 / -1; width:100%; }
+  #editor { padding:8px 12px; border-bottom:1px solid var(--line); display:flex; flex-direction:column; gap:6px; }
+  #editor input, #editor select, #tools input[type=number] { background:#111318; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:4px 6px; font:inherit; }
+  #editor .grow { flex:1; min-width:120px; }
+  #tools { padding:6px 12px; border-bottom:1px solid var(--line); background:var(--panel); }
+  #tools .sep { width:1px; align-self:stretch; background:var(--line); margin:0 4px; }
+  #zoomPct { min-width:48px; text-align:center; color:var(--muted); font-variant-numeric: tabular-nums; }
   #stage { flex:1; overflow:auto; position:relative; background:#0c0d10; }
-  #wrap { position:relative; transform-origin:0 0; }
+  #stage.panning { cursor:grabbing; }
+  #wrap { position:relative; width:max-content; }
   #wrap img { display:block; user-select:none; -webkit-user-drag:none; }
+  #wrap.wand { cursor:crosshair; }
+  #wrap.wand .gt, #wrap.wand .other { pointer-events:none; }
   .gt { position:absolute; border:2px solid var(--ok); background:rgba(63,185,80,.08); cursor:move; }
   .gt .h { position:absolute; width:12px; height:12px; right:-7px; bottom:-7px; background:var(--ok); cursor:nwse-resize; border-radius:2px; }
+  .gt.draft { border-style:dashed; }
   .pred { position:absolute; width:14px; height:14px; margin:-7px 0 0 -7px; border-radius:50%; border:3px solid var(--bad); pointer-events:none; }
   .pred.hit { border-color:var(--accent); }
+  .other { position:absolute; border:2px dashed var(--other); background:rgba(210,153,34,.06); cursor:pointer; }
+  .other:hover { border-style:solid; background:rgba(210,153,34,.16); }
+  .other.draft { border-color:var(--draft); background:rgba(163,113,247,.06); }
+  .other.draft:hover { background:rgba(163,113,247,.18); }
+  .other.isdone { border-color:#3a6b45; border-style:dotted; background:none; }
+  .picked { outline:2px solid var(--group); outline-offset:2px; }
+  .grp { position:absolute; border:1px dashed var(--group); pointer-events:none; border-radius:4px; }
+  .grp .tag { background:var(--group); }
+  .tag { position:absolute; left:-2px; bottom:100%; margin-bottom:2px; white-space:nowrap; font-size:11px; line-height:1.3; padding:0 4px; border-radius:3px; pointer-events:none; color:#111; }
+  .gt .tag { background:var(--ok); font-weight:600; }
+  .other .tag { background:var(--other); }
+  .other.draft .tag { background:var(--draft); }
+  .other.isdone .tag { background:#3a6b45; color:#dfe; }
+  .tag.below { bottom:auto; top:100%; margin:2px 0 0; }
+  #mask { position:absolute; pointer-events:none; image-rendering:pixelated; }
+  #progress { font-size:12px; color:var(--muted); }
+  .imghead { padding:6px 12px; background:#15181d; color:var(--muted); font-size:12px; border-bottom:1px solid var(--line); position:sticky; top:0; z-index:1; }
   .hint { color:var(--muted); font-size:12px; }
+  .hint kbd { background:#2a2f38; border:1px solid var(--line); border-radius:3px; padding:0 4px; font:11px ui-monospace, monospace; color:var(--text); }
+  details.hint summary { cursor:pointer; }
   #empty { padding:40px; color:var(--muted); }
 </style>
 </head>
@@ -47,26 +105,80 @@
     </div>
     <div class="row">
       <button class="primary" id="save">Download labels.json</button>
-      <button id="add">+ New case</button>
-      <button id="del">Delete case</button>
+      <button id="add" title="Keyboard: N">+ New case (N)</button>
+      <button id="del" title="Keyboard: Delete">Delete</button>
     </div>
-    <div class="hint">Drag the green box to move it; drag its corner to resize. Shift-drag on the image draws a new box. Red dot = engine's cold answer (blue if it landed inside the box).</div>
+    <div class="row">
+      <button class="good" id="good" title="Keyboard: A">✓ Mark good (A)</button>
+      <button id="goodImage">Mark rest of image good</button>
+    </div>
+    <div class="row"><span id="progress"></span></div>
+    <details class="hint">
+      <summary>How to use</summary>
+      <p><b>Colors:</b> green = selected case, orange = other labels, purple = engine drafts, teal dashed = a group. Done labels are hidden (turn on <i>Show done</i> to see them). Red dot = engine's cold answer (blue if inside the box).</p>
+      <p><b>Mark good</b> (<kbd>A</kbd>) ticks the case done, hides its box and moves on. Untick the box in this list to undo. Drafts only count in the benchmark once they're done.</p>
+      <p><b>Boxes on top of each other:</b> click the same spot again to step to the next box underneath, or hide the selected box with <kbd>H</kbd> (<kbd>U</kbd> shows them all again).</p>
+      <p><b>Fix a box:</b> drag it, drag its corner, or Shift-drag on the image to redraw it. <b>Magic wand</b> (<kbd>W</kbd>): click a button or field to box everything connected that's the same color; Shift-click adds to the box, Alt-click makes a new case from it. Tolerance sets how different a color can be.</p>
+      <p><b>Layers</b> work like Photoshop: windows and bars (blue, 🗔) are folders, groups (teal, 📁) sit inside them, and each label is a layer, with its icon and text parts under it. The eye shows or hides a layer or a whole folder; the arrow opens or closes a folder. <b>Drag</b> a layer (or a Ctrl-picked set) onto a folder to move it there, or onto the empty space below the list to take it out of every folder. Double-click a folder's name to rename it. A folder's checkbox marks everything in it done.</p>
+      <p><b>New folders:</b> Ctrl-click boxes or layers to pick them, then <kbd>G</kbd> for a group or <kbd>R</kbd> for a region (window, bar or panel) around them. Select a region folder to move or resize its box on the image.</p>
+      <p><b>Zoom:</b> Ctrl+scroll, <kbd>+</kbd> / <kbd>-</kbd>, <kbd>0</kbd> fit, <kbd>1</kbd> 100%. Drag empty image (or middle-drag) to pan. <kbd>J</kbd>/<kbd>K</kbd> or arrows move between cases, <kbd>Esc</kbd> clears the picks and leaves the wand.</p>
+    </details>
   </header>
   <div id="list"></div>
 </aside>
 <main>
   <div id="editor"></div>
+  <div id="tools" class="row">
+    <label class="hint">Go to image <select id="goImage"></select></label>
+    <span class="sep"></span>
+    <button id="tSelect" class="on" title="Keyboard: V">Select (V)</button>
+    <button id="tWand" title="Keyboard: W">Magic wand (W)</button>
+    <label class="hint">Tolerance <input id="tol" type="number" min="0" max="255" value="10" style="width:56px"></label>
+    <span class="sep"></span>
+    <button id="zOut" title="Keyboard: -">−</button><span id="zoomPct"></span><button id="zIn" title="Keyboard: +">+</button>
+    <button id="zFit" title="Keyboard: 0">Fit</button><button id="z100" title="Keyboard: 1">100%</button>
+    <span class="sep"></span>
+    <button id="hide" title="Keyboard: H">Hide box (H)</button>
+    <button id="unhide" title="Keyboard: U">Unhide all (U)</button>
+    <span class="sep"></span>
+    <button id="group" title="Keyboard: G">New group (G)</button>
+    <button id="region" title="Keyboard: R">New region (R)</button>
+    <button id="ungroup">Ungroup</button>
+    <span class="sep"></span>
+    <label class="hint"><input type="checkbox" id="showAll" checked> Other labels</label>
+    <label class="hint"><input type="checkbox" id="showDone"> Show done</label>
+    <label class="hint"><input type="checkbox" id="showGroups" checked> Groups</label>
+    <label class="hint"><input type="checkbox" id="showRegions" checked> Regions</label>
+    <span id="toolInfo" class="hint"></span>
+  </div>
   <div id="stage"><div id="empty">Loading… If nothing appears, serve the repo root (<code>python -m http.server</code>) and open <code>/bench/review.html</code>, or use the Open buttons.</div><div id="wrap" hidden><img id="img" alt=""></div></div>
 </main>
 <script>
-const S = { labels: null, results: {}, images: {}, idx: 0, zoom: 1 };
+const S = {
+  labels: null, results: {}, images: {}, idx: 0, zoom: 1, keepScroll: false,
+  showAll: true, showDone: false, showGroups: true,
+  tool: 'select',          // 'select' | 'wand'
+  hidden: new Set(),       // case ids hidden for now (not saved)
+  picked: new Set(),       // case ids Ctrl-picked for grouping
+  mask: null,              // last wand region { canvas, box }
+  showRegions: true,
+  folder: null,            // selected folder { type: 'group' | 'region', id }, or null
+  part: null,              // index of the selected case's highlighted part, or null
+  open: {},                // folder key -> open? (regions open, groups closed by default)
+  hiddenRegions: new Set(),
+  rowOrder: [],            // case indices in layer order for the current image
+  drag: null,
+  pixels: { src: null, data: null },
+};
 const $ = (id) => document.getElementById(id);
 const DIFFS = ['easy', 'medium', 'hard', 'unrated'];
 const ROLES = ['', 'Button', 'Icon', 'TextBox', 'Toggle', 'Checkbox', 'Radio', 'Dropdown', 'Slider', 'TextLabel', 'Container', 'Unknown'];
+const ZMIN = 0.05, ZMAX = 8;
 
 async function tryFetch() {
   try {
-    const r = await fetch('labels.json', { cache: 'no-store' });
+    const file = new URLSearchParams(location.search).get('labels') || 'labels.json';
+    const r = await fetch(file, { cache: 'no-store' });
     if (r.ok) S.labels = await r.json();
   } catch (_) {}
   try {
@@ -85,93 +197,508 @@ function imgSrc(name) {
   return S.images[name] || ('../test-set/' + encodeURIComponent(name));
 }
 
+// ---------- case state ----------
 function cases() { return S.labels ? S.labels.cases : []; }
+const cur = () => cases()[S.idx];
+const isDraft = (c) => (c.tags || []).includes('auto');
+const shownTarget = (c) => c.target || `(no text: ${c.role_hint || 'element'})`;
+const area = (b) => b[2] * b[3];
+const inBox = (b, x, y) => x >= b[0] && x <= b[0] + b[2] && y >= b[1] && y <= b[1] + b[3];
+
+// Done = you've checked it. A draft (it has the engine's `auto` info) is tagged "auto" while
+// not done, so the benchmark skips it; marking it done drops the tag and it starts counting.
+function setDone(c, v) {
+  if (v) c.done = true; else delete c.done;
+  if (c.auto) {
+    c.tags = (c.tags || []).filter((t) => t !== 'auto');
+    if (!v) c.tags.push('auto');
+  }
+}
+
+function groups() {
+  if (!S.labels.groups) S.labels.groups = {};
+  return S.labels.groups;
+}
+function regions() {
+  if (!S.labels.regions) S.labels.regions = {};
+  return S.labels.regions;
+}
+function groupName(c) { return c.group ? (groups()[c.group]?.name || c.group) : ''; }
+function regionName(c) { return c.region ? (regions()[c.region]?.name || c.region) : ''; }
+// Labels pointing at folders that no longer exist are cleaned up; empty groups are removed.
+function pruneGroups() {
+  if (!S.labels) return;
+  for (const c of cases()) {
+    if (c.group && !groups()[c.group]) delete c.group;
+    if (c.region && !regions()[c.region]) delete c.region;
+  }
+  const count = {};
+  for (const c of cases()) if (c.group) count[c.group] = (count[c.group] || 0) + 1;
+  for (const g of Object.keys(groups())) if (!count[g]) delete groups()[g];
+}
+const newId = (p) => p + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+function unionBox(boxes) {
+  const x0 = Math.min(...boxes.map((b) => b[0])), y0 = Math.min(...boxes.map((b) => b[1]));
+  const x1 = Math.max(...boxes.map((b) => b[0] + b[2])), y1 = Math.max(...boxes.map((b) => b[1] + b[3]));
+  return [x0, y0, x1 - x0, y1 - y0];
+}
+// The region a group lives in: the one most of its members are in.
+function groupRegion(gid, image) {
+  const n = {};
+  for (const c of cases()) if (c.group === gid && c.image === image && c.region && regions()[c.region]) n[c.region] = (n[c.region] || 0) + 1;
+  let best = null;
+  for (const [r, k] of Object.entries(n)) if (!best || k > n[best]) best = r;
+  return best;
+}
+
+// Visible on the image right now (selected case always counts unless hidden).
+function visible(c, i) {
+  if (S.hidden.has(c.id)) return false;
+  // A selected folder shows only its own labels, so its box is easy to see and edit.
+  if (S.folder) return S.folder.type === 'group' ? c.group === S.folder.id : c.region === S.folder.id;
+  if (i === S.idx) return true;
+  if (!S.showAll) return false;
+  return !c.done || S.showDone;
+}
+
+function renderProgress() {
+  const all = cases();
+  const done = all.filter((c) => c.done).length;
+  const drafts = all.filter(isDraft).length;
+  $('progress').textContent = all.length ? `${done} of ${all.length} done · ${drafts} unchecked drafts` : '';
+}
 
 function badge(c) {
+  let s = '';
+  if (c.group) s += `<span class="badge b-grp">${esc(groupName(c))}</span>`;
+  if (isDraft(c)) return s + '<span class="badge b-draft">draft</span>';
   const r = S.results[c.id];
-  if (!r || !r.cold) return '';
+  if (!r || !r.cold) return s;
   const o = r.cold;
-  if (o.status === 'Found' && o.top_hit) return '<span class="badge b-ok">OK</span>';
-  if (o.status === 'Found') return '<span class="badge b-bad">WRONG</span>';
-  return o.top_hit ? '<span class="badge b-mid">hit/abstain</span>' : '<span class="badge b-mid">miss</span>';
+  if (o.status === 'Found' && o.top_hit) return s + '<span class="badge b-ok">OK</span>';
+  if (o.status === 'Found') return s + '<span class="badge b-bad">WRONG</span>';
+  return s + (o.top_hit ? '<span class="badge b-mid">hit/abstain</span>' : '<span class="badge b-mid">miss</span>');
 }
 
 function esc(s) { return String(s ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch])); }
 
-function renderList() {
-  const list = $('list');
-  list.textContent = '';
-  cases().forEach((c, i) => {
-    const d = document.createElement('div');
-    d.className = 'case' + (i === S.idx ? ' active' : '');
-    d.innerHTML = `<div class="t">${esc(c.target)} ${badge(c)}</div><div class="m">${esc(c.id)} · ${esc(c.image)} · ${esc(c.difficulty)}</div>`;
-    d.onclick = () => { S.idx = i; render(); };
-    list.appendChild(d);
-  });
+// ---------- layers ----------
+// Layer tree for one image: region folders (windows, bars) hold group folders and loose labels;
+// groups hold labels; labels hold their parts. Things in no folder sit at the root.
+function buildTree(image) {
+  const root = { type: 'root', children: [] };
+  const regNodes = {};
+  const regs = Object.entries(regions()).filter(([, r]) => r.image === image);
+  regs.sort((a, b) => (a[1].kind === 'SystemBar') - (b[1].kind === 'SystemBar') || a[1].box[1] - b[1].box[1]);
+  for (const [id] of regs) regNodes[id] = { type: 'region', id, children: [] };
+  const items = [];
+  cases().forEach((c, i) => { if (c.image === image) items.push(i); });
+  const grpNodes = {};
+  for (const i of items) {
+    const c = cases()[i];
+    if (c.group && groups()[c.group]) (grpNodes[c.group] ||= { type: 'group', id: c.group, children: [] }).children.push(caseNode(i));
+  }
+  const rootGroups = [], rootCases = [];
+  for (const [gid, node] of Object.entries(grpNodes)) {
+    const r = groupRegion(gid, image);
+    (r && regNodes[r] ? regNodes[r].children : rootGroups).push(node);
+  }
+  for (const i of items) {
+    const c = cases()[i];
+    if (c.group && grpNodes[c.group]) continue;
+    const r = c.region && regNodes[c.region];
+    (r ? r.children : rootCases).push(caseNode(i));
+  }
+  for (const n of Object.values(regNodes)) n.children.sort((a, b) => (a.type === 'case') - (b.type === 'case'));
+  root.children = [...Object.values(regNodes), ...rootGroups, ...rootCases];
+  return root;
+}
+function caseNode(i) {
+  const c = cases()[i];
+  return { type: 'case', i, children: (c.parts || []).map((p, k) => ({ type: 'part', i, k })) };
+}
+const folderKey = (n) => n.type === 'region' ? 'r:' + n.id : n.type === 'group' ? 'g:' + n.id : n.type === 'case' ? 'c:' + n.i : '';
+function isOpen(n) {
+  const k = folderKey(n);
+  return k in S.open ? S.open[k] : n.type === 'region';
+}
+function casesUnder(n, out = []) {
+  if (n.type === 'case') out.push(n.i);
+  for (const ch of n.children || []) if (ch.type !== 'part') casesUnder(ch, out);
+  return out;
+}
+// Open the folders the selected label is in, so selecting on the image reveals it here.
+function revealSelected(tree) {
+  if (!cur() || S.folder) return;
+  const walk = (n, path) => {
+    if (n.type === 'case' && n.i === S.idx) { for (const p of path) S.open[folderKey(p)] = true; return true; }
+    return (n.children || []).some((ch) => walk(ch, n.type === 'root' ? path : [...path, n]));
+  };
+  walk(tree, []);
 }
 
-function field(label, el) {
-  const l = document.createElement('label'); l.textContent = label; l.className = 'hint';
-  return [l, el];
+function renderList() {
+  const list = $('list');
+  const top = list.scrollTop;
+  list.textContent = '';
+  const c = cur();
+  renderProgress();
+  if (!c) return;
+  const tree = buildTree(c.image);
+  if (S.revealFor !== S.idx) { revealSelected(tree); S.revealFor = S.idx; }
+  S.rowOrder = casesUnder(tree);
+  const all = S.rowOrder.length, done = S.rowOrder.filter((i) => cases()[i].done).length;
+
+  const head = document.createElement('div');
+  head.className = 'layers-head';
+  head.innerHTML = `<span class="title">Layers · ${esc(c.image)} · ${done} of ${all} done</span>`;
+  const mkBtn = (text, title, fn) => { const b = Object.assign(document.createElement('button'), { textContent: text, title }); b.onclick = fn; return b; };
+  head.append(
+    mkBtn('Open all', 'Open every folder', () => { setAllOpen(tree, true); renderList(); }),
+    mkBtn('Close all', 'Close every folder', () => { setAllOpen(tree, false); renderList(); }),
+  );
+  const frag = document.createDocumentFragment();
+  frag.appendChild(head);
+  for (const n of tree.children) renderNode(frag, n, 0);
+  list.appendChild(frag);
+  list.scrollTop = top;
+  list.querySelector('.layer.active')?.scrollIntoView({ block: 'nearest' });
+}
+function setAllOpen(n, v) {
+  if (n.type === 'region' || n.type === 'group') S.open[folderKey(n)] = v;
+  for (const ch of n.children || []) setAllOpen(ch, v);
+}
+
+function renderNode(frag, n, depth) {
+  const row = document.createElement('div');
+  row.style.paddingLeft = (depth * 14) + 'px';
+  const eye = Object.assign(document.createElement('span'), { className: 'eye', title: 'Show or hide' });
+  const caret = Object.assign(document.createElement('span'), { className: 'caret' });
+  const ico = Object.assign(document.createElement('span'), { className: 'ico' });
+  const nm = Object.assign(document.createElement('span'), { className: 'nm' });
+  const hasKids = (n.children || []).length > 0;
+  const open = hasKids && isOpen(n);
+  if (hasKids) {
+    caret.textContent = open ? '▾' : '▸';
+    caret.onclick = (e) => { e.stopPropagation(); S.open[folderKey(n)] = !open; renderList(); };
+  }
+  row.append(eye, caret, ico, nm);
+
+  if (n.type === 'part') {
+    const c = cases()[n.i];
+    const p = c.parts[n.k];
+    row.className = 'layer part' + (S.idx === n.i && S.part === n.k && !S.folder ? ' active' : '');
+    ico.textContent = p.kind === 'Text' ? 'T' : p.kind === 'Icon' ? '◈' : '▢';
+    nm.textContent = p.kind + (p.label ? ': ' + p.label : '');
+    row.onclick = () => { S.folder = null; S.idx = n.i; S.part = n.k; S.keepScroll = true; render(); };
+    frag.appendChild(row);
+    return;
+  }
+
+  if (n.type === 'case') {
+    const c = cases()[n.i];
+    const hidden = S.hidden.has(c.id);
+    row.className = 'layer' + (S.idx === n.i && !S.folder && S.part === null ? ' active' : '') + (c.done ? ' done' : '') + (S.picked.has(c.id) ? ' picked' : '');
+    eye.textContent = '👁'; eye.classList.toggle('off', hidden);
+    eye.onclick = (e) => { e.stopPropagation(); hidden ? S.hidden.delete(c.id) : S.hidden.add(c.id); renderList(); drawOverlay(); };
+    const sw = Object.assign(document.createElement('span'), { className: 'sw' + (c.done ? ' done' : isDraft(c) ? ' draft' : '') });
+    ico.replaceWith(sw);
+    nm.textContent = shownTarget(c);
+    nm.title = `${c.id} · ${c.role_hint || '-'}`;
+    const cb = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!c.done, title: 'Done' });
+    cb.onclick = (e) => e.stopPropagation();
+    cb.onchange = () => { setDone(c, cb.checked); renderList(); renderEditor(); drawOverlay(); };
+    row.append(cb);
+    row.onclick = (e) => {
+      if (e.ctrlKey || e.metaKey) { togglePick(c); return; }
+      S.folder = null; S.part = null; S.idx = n.i; render();
+    };
+    makeDraggable(row, { type: 'case', i: n.i });
+    frag.appendChild(row);
+    if (open) for (const ch of n.children) renderNode(frag, ch, depth + 1);
+    return;
+  }
+
+  // Folder (region or group).
+  const info = n.type === 'region' ? regions()[n.id] : groups()[n.id];
+  const members = casesUnder(n);
+  const nDone = members.filter((i) => cases()[i].done).length;
+  const sel = S.folder && S.folder.type === n.type && S.folder.id === n.id;
+  row.className = `layer folder ${n.type}` + (sel ? ' active' : '');
+  ico.textContent = n.type === 'region' ? (info.kind === 'SystemBar' ? '▭' : '🗔') : '📁';
+  nm.textContent = info.name || n.id;
+  nm.title = `${info.kind || (n.type === 'region' ? 'Region' : 'Group')} · double-click to rename`;
+  // Engine-named groups ("row", "column") say which one by their first members.
+  if (n.type === 'group' && members.length) {
+    const peek = members.slice(0, 3).map((i) => cases()[i].target).filter(Boolean);
+    if (peek.length) nm.append(Object.assign(document.createElement('span'), { className: 'peek', textContent: '  ' + peek.join(', ') + (members.length > 3 ? '…' : '') }));
+  }
+  const allHidden = members.length > 0 && members.every((i) => S.hidden.has(cases()[i].id)) && (n.type !== 'region' || S.hiddenRegions.has(n.id));
+  eye.textContent = '👁'; eye.classList.toggle('off', allHidden);
+  eye.onclick = (e) => {
+    e.stopPropagation();
+    for (const i of members) allHidden ? S.hidden.delete(cases()[i].id) : S.hidden.add(cases()[i].id);
+    if (n.type === 'region') allHidden ? S.hiddenRegions.delete(n.id) : S.hiddenRegions.add(n.id);
+    renderList(); drawOverlay();
+  };
+  const cnt = Object.assign(document.createElement('span'), { className: 'cnt', textContent: `${nDone}/${members.length}` });
+  const cb = Object.assign(document.createElement('input'), { type: 'checkbox', checked: members.length > 0 && nDone === members.length, title: 'Mark everything in this folder done' });
+  cb.indeterminate = nDone > 0 && nDone < members.length;
+  cb.onclick = (e) => e.stopPropagation();
+  cb.onchange = () => { for (const i of members) setDone(cases()[i], cb.checked); renderList(); renderEditor(); drawOverlay(); };
+  row.append(cnt, cb);
+  row.onclick = (e) => {
+    if (e.ctrlKey || e.metaKey) {
+      const ids = members.map((i) => cases()[i].id);
+      const all = ids.every((id) => S.picked.has(id));
+      for (const id of ids) all ? S.picked.delete(id) : S.picked.add(id);
+      renderList(); drawOverlay(); return;
+    }
+    S.folder = { type: n.type, id: n.id }; S.part = null;
+    renderList(); renderEditor(); drawOverlay();
+    scrollToFolder();
+  };
+  nm.ondblclick = (e) => { e.stopPropagation(); renameInline(nm, info); };
+  makeDraggable(row, { type: n.type, id: n.id });
+  makeDropTarget(row, n);
+  frag.appendChild(row);
+  if (open) for (const ch of n.children) renderNode(frag, ch, depth + 1);
+}
+
+function renameInline(nm, info) {
+  const inp = Object.assign(document.createElement('input'), { className: 'rename', value: info.name || '' });
+  nm.replaceWith(inp);
+  inp.focus(); inp.select();
+  let finished = false;
+  const finish = (save) => {
+    if (finished) return;
+    finished = true;
+    if (save && inp.value.trim()) info.name = inp.value.trim();
+    renderList(); renderEditor(); drawOverlay();
+  };
+  inp.onkeydown = (e) => { if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); e.stopPropagation(); };
+  inp.onblur = () => finish(true);
+  inp.onclick = (e) => e.stopPropagation();
+}
+
+// ---------- drag and drop between folders ----------
+function makeDraggable(row, what) {
+  row.draggable = true;
+  row.addEventListener('dragstart', (e) => {
+    let payload = what;
+    if (what.type === 'case') {
+      const id = cases()[what.i].id;
+      payload = { type: 'cases', ids: S.picked.has(id) ? [...new Set([...S.picked, id])] : [id] };
+    }
+    S.drag = payload;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', 'layer');
+  });
+  row.addEventListener('dragend', () => {
+    S.drag = null;
+    document.querySelectorAll('.layer.drop').forEach((r) => r.classList.remove('drop'));
+    $('list').classList.remove('droproot');
+  });
+}
+function canDrop(n) {
+  const d = S.drag;
+  if (!d || d.type === 'region') return false;
+  if (d.type === 'group') return n.type === 'region';
+  return true;
+}
+function makeDropTarget(row, n) {
+  row.addEventListener('dragover', (e) => {
+    if (!canDrop(n)) return;
+    e.preventDefault(); e.stopPropagation();
+    row.classList.add('drop');
+  });
+  row.addEventListener('dragleave', () => row.classList.remove('drop'));
+  row.addEventListener('drop', (e) => {
+    if (!canDrop(n)) return;
+    e.preventDefault(); e.stopPropagation();
+    row.classList.remove('drop');
+    moveInto(S.drag, n.type === 'region' ? { region: n.id } : { group: n.id });
+  });
+}
+// Drop on the list's empty space: out of every folder.
+$('list').addEventListener('dragover', (e) => { if (!S.drag || S.drag.type === 'region') return; e.preventDefault(); $('list').classList.add('droproot'); });
+$('list').addEventListener('dragleave', (e) => { if (e.target === $('list')) $('list').classList.remove('droproot'); });
+$('list').addEventListener('drop', (e) => { e.preventDefault(); $('list').classList.remove('droproot'); if (S.drag) moveInto(S.drag, {}); });
+
+// Moves dragged labels into a group or region (or out of every folder), or a group into a region.
+function moveInto(drag, dest) {
+  if (!drag) return;
+  const image = cur()?.image;
+  if (drag.type === 'cases') {
+    for (const id of drag.ids) {
+      const c = cases().find((o) => o.id === id);
+      if (!c) continue;
+      if (dest.group) {
+        const r = groupRegion(dest.group, c.image);
+        c.group = dest.group;
+        if (r) c.region = r; else delete c.region;
+      } else if (dest.region) {
+        if (c.group && groupRegion(c.group, c.image) !== dest.region) delete c.group;
+        c.region = dest.region;
+      } else {
+        delete c.group; delete c.region;
+      }
+    }
+  } else if (drag.type === 'group') {
+    for (const c of cases()) {
+      if (c.group !== drag.id || c.image !== image) continue;
+      if (dest.region) c.region = dest.region; else delete c.region;
+    }
+  }
+  S.drag = null;
+  S.picked.clear();
+  pruneGroups();
+  renderList(); renderEditor(); drawOverlay();
+}
+
+// ---------- editor ----------
+const GROUP_KINDS = ['WindowControls', 'Grid', 'Row', 'Column', 'Custom'];
+const REGION_KINDS = ['Window', 'SystemBar', 'Dialog', 'Panel'];
+function renderFolderEditor(ed) {
+  const f = S.folder;
+  const info = f.type === 'region' ? regions()[f.id] : groups()[f.id];
+  if (!info) { S.folder = null; return renderEditor(); }
+  const mk = (tag, props) => Object.assign(document.createElement(tag), props);
+  const lab = (text, el) => { const l = mk('label', { className: 'hint row', textContent: text + ' ' }); l.appendChild(el); return l; };
+  const name = mk('input', { value: info.name || '', className: 'grow' });
+  name.oninput = () => { info.name = name.value; renderList(); drawOverlay(); };
+  const kind = mk('select');
+  for (const k of f.type === 'region' ? REGION_KINDS : GROUP_KINDS) kind.appendChild(mk('option', { value: k, textContent: k, selected: (info.kind || 'Custom') === k }));
+  kind.onchange = () => { info.kind = kind.value; kind.blur(); renderList(); };
+  const row1 = mk('div', { className: 'row' });
+  const nl = lab(f.type === 'region' ? 'Region' : 'Group', name); nl.classList.add('grow'); nl.style.display = 'flex';
+  const del = mk('button', { textContent: 'Delete folder (keep its layers)' });
+  del.onclick = () => {
+    const parentRegion = f.type === 'group' ? groupRegion(f.id, info.image) : null;
+    for (const c of cases()) {
+      if (f.type === 'group' && c.group === f.id) { delete c.group; if (parentRegion) c.region = parentRegion; }
+      if (f.type === 'region' && c.region === f.id) delete c.region;
+    }
+    if (f.type === 'group') delete groups()[f.id]; else delete regions()[f.id];
+    S.folder = null;
+    render();
+  };
+  row1.append(nl, lab('Kind', kind), del);
+  const rows = [row1];
+  if (f.type === 'region') {
+    const box = mk('input', { value: info.box.map(Math.round).join(', '), id: 'boxField', size: 22 });
+    box.onchange = () => {
+      const v = box.value.split(',').map((t) => parseFloat(t));
+      if (v.length === 4 && v.every(Number.isFinite)) { info.box = v; drawOverlay(); }
+    };
+    const row2 = mk('div', { className: 'row' });
+    row2.append(lab('Box x,y,w,h', box), mk('span', { className: 'hint', textContent: 'Drag the blue box (or its corner) on the image to move or resize the region.' }));
+    rows.push(row2);
+  }
+  const n = cases().filter((c) => (f.type === 'group' ? c.group === f.id : c.region === f.id)).length;
+  rows.push(mk('div', { className: 'hint', textContent: `${n} label${n === 1 ? '' : 's'} in this ${f.type}. Drag layers onto it in the list to add more.` }));
+  ed.append(...rows);
 }
 
 function renderEditor() {
   const ed = $('editor');
   ed.textContent = '';
-  const c = cases()[S.idx];
+  const c = cur();
   if (!c) return;
+  renderGoImage();
+  if (S.folder) return renderFolderEditor(ed);
   const mk = (tag, props) => Object.assign(document.createElement(tag), props);
-  const target = mk('input', { value: c.target, className: 'wide' });
-  target.oninput = () => { c.target = target.value; renderList(); };
-  const id = mk('input', { value: c.id });
+  const lab = (text, el) => { const l = mk('label', { className: 'hint row', textContent: text + ' ' }); l.appendChild(el); return l; };
+
+  const target = mk('input', { value: c.target, className: 'grow', placeholder: 'what an agent would ask for, e.g. "Close button"' });
+  target.oninput = () => { c.target = target.value; renderList(); drawOverlay(); };
+  const role = mk('select');
+  for (const r of ROLES) role.appendChild(mk('option', { value: r, textContent: r || '(none)', selected: (c.role_hint || '') === r }));
+  role.onchange = () => { c.role_hint = role.value || null; renderList(); drawOverlay(); };
+  const done = mk('input', { type: 'checkbox', checked: !!c.done });
+  done.onchange = () => { setDone(c, done.checked); renderList(); drawOverlay(); };
+  const row1 = mk('div', { className: 'row' });
+  const tl = lab('Target', target); tl.classList.add('grow'); tl.style.display = 'flex';
+  row1.append(tl, lab('Role', role), lab('Done', done));
+
+  const id = mk('input', { value: c.id, size: Math.max(26, c.id.length + 2) });
   id.oninput = () => { c.id = id.value; };
   const image = mk('select');
   const names = new Set([...cases().map((x) => x.image), ...Object.keys(S.images)]);
   for (const n of names) image.appendChild(mk('option', { value: n, textContent: n, selected: n === c.image }));
-  image.onchange = () => { c.image = image.value; renderStage(); renderList(); };
+  // Moving a label to another image is rare and easy to do by accident (arrow keys or the
+  // scroll wheel on a focused dropdown), so it asks first.
+  image.onchange = () => {
+    if (!confirm(`Move "${shownTarget(c)}" from ${c.image} to ${image.value}?`)) { image.value = c.image; image.blur(); return; }
+    c.image = image.value; renderStage(); renderList();
+  };
+  image.addEventListener('wheel', (e) => { if (document.activeElement !== image) return; e.preventDefault(); image.blur(); }, { passive: false });
   const diff = mk('select');
   for (const d of DIFFS) diff.appendChild(mk('option', { value: d, textContent: d, selected: d === c.difficulty }));
   diff.onchange = () => { c.difficulty = diff.value; renderList(); };
-  const role = mk('select');
-  for (const r of ROLES) role.appendChild(mk('option', { value: r, textContent: r || '(none)', selected: (c.role_hint || '') === r }));
-  role.onchange = () => { c.role_hint = role.value || null; };
-  const tags = mk('input', { value: (c.tags || []).join(', '), className: 'wide' });
-  tags.oninput = () => { c.tags = tags.value.split(',').map((t) => t.trim()).filter(Boolean); };
-  const box = mk('input', { value: c.box.map(Math.round).join(', '), className: 'wide', id: 'boxField' });
+  const where = mk('span', { className: 'hint', textContent: [regionName(c), groupName(c)].filter(Boolean).join(' › ') || '(not in a folder)' });
+  const row2 = mk('div', { className: 'row' });
+  image.title = 'Moves this label to another image. To look at another image, use "Go to image" instead.';
+  row2.append(lab('ID', id), lab('Move label to image', image), lab('Difficulty', diff), lab('Folder', where));
+
+  const box = mk('input', { value: c.box.map(Math.round).join(', '), id: 'boxField', size: 22 });
   box.onchange = () => {
     const v = box.value.split(',').map((t) => parseFloat(t));
     if (v.length === 4 && v.every(Number.isFinite)) { c.box = v; renderStage(); }
   };
-  const zoom = mk('input', { type: 'range', min: 0.05, max: 2, step: 0.01, value: S.zoom });
-  zoom.oninput = () => { S.zoom = parseFloat(zoom.value); applyZoom(); };
+  const tags = mk('input', { value: (c.tags || []).join(', '), className: 'grow' });
+  tags.oninput = () => { c.tags = tags.value.split(',').map((t) => t.trim()).filter(Boolean); };
+  const row3 = mk('div', { className: 'row' });
+  const tg = lab('Tags', tags); tg.classList.add('grow'); tg.style.display = 'flex';
+  row3.append(lab('Box x,y,w,h', box), tg);
+
   const r = S.results[c.id];
-  const info = mk('div', { className: 'hint wide' });
-  if (r && r.cold) {
+  const info = mk('div', { className: 'hint' });
+  if (c.auto) {
+    info.textContent = `engine draft: confidence ${c.auto.confidence?.toFixed?.(2) ?? '-'}, from ${c.auto.tier ?? '-'}`;
+  } else if (r && r.cold) {
     const o = r.cold;
     info.textContent = `cold: ${o.status} via ${o.tier_used}, top="${o.top_label ?? '-'}" conf=${o.top_confidence?.toFixed?.(3) ?? '-'} ${o.wall_ms.toFixed(0)} ms | warm: ${r.warm?.status} ${r.warm?.wall_ms?.toFixed?.(0)} ms`;
   } else if (r && r.error) {
     info.textContent = 'error: ' + r.error;
   }
-  ed.append(
-    ...field('Target', target),
-    ...field('ID', id), ...field('Image', image), ...field('Difficulty', diff), ...field('Role hint', role),
-    mk('span'),
-    ...field('Box x,y,w,h', box),
-    ...field('Tags', tags),
-    ...field('Zoom', zoom), mk('span'), mk('span'), mk('span'),
-    ...field('Result', info),
-  );
+  ed.append(row1, row2, row3, info);
+}
+
+function syncBoxField(c) {
+  const f = $('boxField');
+  if (f) f.value = c.box.map(Math.round).join(', ');
+}
+
+// ---------- stage, zoom ----------
+function fitZoom() {
+  const img = $('img'), st = $('stage');
+  const fit = Math.min(1, (st.clientWidth - 20) / img.naturalWidth, (st.clientHeight - 20) / img.naturalHeight);
+  return Number.isFinite(fit) && fit > ZMIN ? fit : 0.25;
 }
 
 function applyZoom() {
   const img = $('img');
   if (!img.naturalWidth) return;
   img.style.width = (img.naturalWidth * S.zoom) + 'px';
+  $('zoomPct').textContent = Math.round(S.zoom * 100) + '%';
   drawOverlay();
 }
 
+// Zoom keeping the image point under (cx, cy) in place; defaults to the stage center.
+function zoomTo(z, cx, cy) {
+  const st = $('stage'), rect = st.getBoundingClientRect();
+  if (cx === undefined) { cx = rect.left + st.clientWidth / 2; cy = rect.top + st.clientHeight / 2; }
+  const ox = cx - rect.left, oy = cy - rect.top;
+  const px = (st.scrollLeft + ox) / S.zoom, py = (st.scrollTop + oy) / S.zoom;
+  S.zoom = Math.min(ZMAX, Math.max(ZMIN, z));
+  applyZoom();
+  st.scrollLeft = px * S.zoom - ox;
+  st.scrollTop = py * S.zoom - oy;
+}
+
 function renderStage() {
-  const c = cases()[S.idx];
+  const c = cur();
   $('empty').hidden = !!c;
   $('wrap').hidden = !c;
   if (!c) return;
@@ -179,23 +706,34 @@ function renderStage() {
   const src = imgSrc(c.image);
   if (img.dataset.src !== src) {
     img.dataset.src = src;
+    S.mask = null;
     img.onload = () => {
-      const st = $('stage');
-      const fit = Math.min(1, (st.clientWidth - 20) / img.naturalWidth, (st.clientHeight - 20) / img.naturalHeight);
-      S.zoom = Number.isFinite(fit) && fit > 0.05 ? fit : 0.25;
-      renderEditor();
+      S.zoom = fitZoom();
       applyZoom();
       scrollToBox();
     };
     img.src = src;
   } else {
     applyZoom();
-    scrollToBox();
+    if (!S.keepScroll) scrollToBox();
   }
+  S.keepScroll = false;
+}
+
+function scrollToFolder() {
+  const f = S.folder, c = cur();
+  if (!f || !c) return;
+  let b = null;
+  if (f.type === 'region') b = regions()[f.id]?.box;
+  else { const bs = cases().filter((o) => o.group === f.id && o.image === c.image).map((o) => o.box); if (bs.length) b = unionBox(bs); }
+  if (!b) return;
+  const st = $('stage');
+  st.scrollLeft = (b[0] + b[2] / 2) * S.zoom - st.clientWidth / 2;
+  st.scrollTop = (b[1] + b[3] / 2) * S.zoom - st.clientHeight / 2;
 }
 
 function scrollToBox() {
-  const c = cases()[S.idx];
+  const c = cur();
   if (!c) return;
   const st = $('stage');
   const [x, y, w, h] = c.box;
@@ -203,21 +741,103 @@ function scrollToBox() {
   st.scrollTop = (y + h / 2) * S.zoom - st.clientHeight / 2;
 }
 
+// ---------- overlay ----------
 function drawOverlay() {
   const wrap = $('wrap');
-  wrap.querySelectorAll('.gt,.pred').forEach((n) => n.remove());
-  const c = cases()[S.idx];
+  wrap.querySelectorAll('.gt,.pred,.other,.grp,.reg,.partbox,#mask').forEach((n) => n.remove());
+  wrap.classList.toggle('wand', S.tool === 'wand');
+  updateToolInfo();
+  const c = cur();
   if (!c) return;
   const z = S.zoom;
-  const [x, y, w, h] = c.box;
-  const gt = document.createElement('div');
-  gt.className = 'gt';
-  Object.assign(gt.style, { left: x * z + 'px', top: y * z + 'px', width: w * z + 'px', height: h * z + 'px' });
-  const handle = document.createElement('div');
-  handle.className = 'h';
-  gt.appendChild(handle);
-  wrap.appendChild(gt);
-  dragify(gt, handle, c);
+  const place = (el, box, below) => {
+    const [bx, by, bw, bh] = box;
+    Object.assign(el.style, { left: bx * z + 'px', top: by * z + 'px', width: bw * z + 'px', height: bh * z + 'px' });
+    const tag = document.createElement('div');
+    // Put the name under the box when there's no room above it.
+    tag.className = 'tag' + (below || by * z < 16 ? ' below' : '');
+    el.appendChild(tag);
+    return tag;
+  };
+
+  // Regions: blue dashed boxes; the selected region folder can be moved and resized.
+  if (S.showRegions || S.folder?.type === 'region') {
+    for (const [id, r] of Object.entries(regions())) {
+      if (r.image !== c.image) continue;
+      const sel = S.folder?.type === 'region' && S.folder.id === id;
+      if (!sel && (!S.showRegions || S.hiddenRegions.has(id))) continue;
+      const el = document.createElement('div');
+      el.className = 'reg' + (sel ? ' sel' : '');
+      place(el, r.box).textContent = r.name || id;
+      wrap.appendChild(el);
+      if (sel) {
+        const handle = document.createElement('div');
+        handle.className = 'h';
+        el.appendChild(handle);
+        dragify(el, handle, r);
+      }
+    }
+  }
+
+  // Groups: a dashed box around each group's members (solid when the group is selected).
+  if (S.showGroups || S.folder?.type === 'group') {
+    const byGroup = {};
+    cases().forEach((o, i) => {
+      if (o.group && o.image === c.image && !S.hidden.has(o.id) && (!S.folder || visible(o, i))) (byGroup[o.group] ||= []).push(o.box);
+    });
+    for (const [g, boxes] of Object.entries(byGroup)) {
+      const sel = S.folder?.type === 'group' && S.folder.id === g;
+      if (!sel && !S.showGroups) continue;
+      const [x, y, w, h] = unionBox(boxes);
+      const el = document.createElement('div');
+      el.className = 'grp' + (sel ? ' sel' : '');
+      place(el, [x - 4, y - 4, w + 8, h + 8], true).textContent = groups()[g]?.name || g;
+      wrap.appendChild(el);
+    }
+  }
+
+  // Other labels, biggest first so smaller boxes sit on top and stay clickable.
+  const others = [];
+  cases().forEach((o, i) => { if (i !== S.idx && o.image === c.image && visible(o, i)) others.push([o, i]); });
+  others.sort((a, b) => area(b[0].box) - area(a[0].box));
+  for (const [o, i] of others) {
+    const el = document.createElement('div');
+    el.className = 'other' + (isDraft(o) ? ' draft' : '') + (o.done ? ' isdone' : '') + (S.picked.has(o.id) ? ' picked' : '');
+    place(el, o.box).textContent = shownTarget(o);
+    el.title = `${o.id} — click to select, Ctrl-click to pick for a group`;
+    el.addEventListener('mousedown', (e) => {
+      if (e.shiftKey || e.button !== 0) return; // Shift-drag redraws the selected box
+      e.preventDefault(); e.stopPropagation();
+      if (e.ctrlKey || e.metaKey) { togglePick(o); return; }
+      selectAt(e) ?? select(i);
+    });
+    wrap.appendChild(el);
+  }
+
+  const part = S.part !== null && !S.folder ? c.parts?.[S.part] : null;
+  if (part) {
+    const pb = document.createElement('div');
+    pb.className = 'partbox';
+    place(pb, part.box).textContent = part.kind;
+    wrap.appendChild(pb);
+  }
+
+  if (!S.hidden.has(c.id) && !S.folder) {
+    const gt = document.createElement('div');
+    gt.className = 'gt' + (isDraft(c) ? ' draft' : '') + (S.picked.has(c.id) ? ' picked' : '');
+    place(gt, c.box).textContent = shownTarget(c) + (c.done ? '  ✓' : '');
+    const handle = document.createElement('div');
+    handle.className = 'h';
+    gt.appendChild(handle);
+    wrap.appendChild(gt);
+    dragify(gt, handle, c);
+  }
+
+  if (S.mask) {
+    const [mx, my, mw, mh] = S.mask.box;
+    Object.assign(S.mask.canvas.style, { left: mx * z + 'px', top: my * z + 'px', width: mw * z + 'px', height: mh * z + 'px' });
+    wrap.appendChild(S.mask.canvas);
+  }
 
   const r = S.results[c.id];
   const pt = r?.cold?.top_point;
@@ -229,80 +849,476 @@ function drawOverlay() {
   }
 }
 
-function syncBoxField(c) {
-  const f = $('boxField');
-  if (f) f.value = c.box.map(Math.round).join(', ');
+function updateToolInfo() {
+  $('tSelect').classList.toggle('on', S.tool === 'select');
+  $('tWand').classList.toggle('on', S.tool === 'wand');
+  const bits = [];
+  if (S.hidden.size) bits.push(`${S.hidden.size} hidden`);
+  if (S.picked.size) bits.push(`${S.picked.size} picked`);
+  if (S.tool === 'wand') bits.push('wand: click = set box, Shift-click = add, Alt-click = new case');
+  $('toolInfo').textContent = bits.join(' · ');
+}
+
+function imagePoint(e) {
+  const rect = $('wrap').getBoundingClientRect();
+  return [(e.clientX - rect.left) / S.zoom, (e.clientY - rect.top) / S.zoom];
+}
+
+function select(i) {
+  S.folder = null; S.part = null;
+  S.idx = i;
+  S.keepScroll = true;
+  render();
+}
+
+// Clicking a spot selects the smallest box there; clicking it again steps to the next box
+// underneath, so stacked labels can all be reached. Returns undefined if nothing is there.
+function selectAt(e) {
+  const c = cur();
+  const [x, y] = imagePoint(e);
+  const hits = [];
+  cases().forEach((o, i) => { if (o.image === c.image && visible(o, i) && inBox(o.box, x, y)) hits.push(i); });
+  if (!hits.length) return undefined;
+  hits.sort((a, b) => area(cases()[a].box) - area(cases()[b].box));
+  const at = hits.indexOf(S.idx);
+  select(hits[(at + 1) % hits.length]);
+  return true;
+}
+
+function togglePick(c) {
+  if (S.picked.has(c.id)) S.picked.delete(c.id); else S.picked.add(c.id);
+  renderList(); drawOverlay();
 }
 
 function dragify(gt, handle, c) {
   const start = (e, mode) => {
+    if (e.button !== 0 || e.shiftKey) return;
     e.preventDefault(); e.stopPropagation();
+    if (e.ctrlKey || e.metaKey) { togglePick(c); return; }
     const sx = e.clientX, sy = e.clientY, orig = [...c.box];
+    let moved = false;
     const move = (ev) => {
+      if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 3) return;
+      moved = true;
       const dx = (ev.clientX - sx) / S.zoom, dy = (ev.clientY - sy) / S.zoom;
       if (mode === 'move') { c.box = [orig[0] + dx, orig[1] + dy, orig[2], orig[3]]; }
       else { c.box = [orig[0], orig[1], Math.max(2, orig[2] + dx), Math.max(2, orig[3] + dy)]; }
       drawOverlay(); syncBoxField(c);
     };
-    const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
+    const up = (ev) => {
+      removeEventListener('mousemove', move); removeEventListener('mouseup', up);
+      if (!moved && mode === 'move' && !S.folder) selectAt(ev); // a plain click steps to the box underneath
+    };
     addEventListener('mousemove', move); addEventListener('mouseup', up);
   };
   gt.addEventListener('mousedown', (e) => start(e, 'move'));
   handle.addEventListener('mousedown', (e) => start(e, 'resize'));
 }
 
+// Image mousedown: wand click, Shift-drag redraw, or pan.
 $('wrap').addEventListener('mousedown', (e) => {
-  if (!e.shiftKey) return;
-  const c = cases()[S.idx];
+  const c = cur();
   if (!c) return;
+  if (e.button === 1 || (e.button === 0 && !e.shiftKey && S.tool === 'select')) {
+    if (e.button === 0 && selectAt(e)) { e.preventDefault(); return; }
+    return startPan(e);
+  }
+  if (e.button !== 0) return;
   e.preventDefault();
-  const rect = $('wrap').getBoundingClientRect();
-  const x0 = (e.clientX - rect.left) / S.zoom, y0 = (e.clientY - rect.top) / S.zoom;
+  if (S.tool === 'wand') return wandClick(e);
+  // Shift-drag: redraw the selected box.
+  const [x0, y0] = imagePoint(e);
   const move = (ev) => {
-    const x1 = (ev.clientX - rect.left) / S.zoom, y1 = (ev.clientY - rect.top) / S.zoom;
+    const [x1, y1] = imagePoint(ev);
     c.box = [Math.min(x0, x1), Math.min(y0, y1), Math.max(2, Math.abs(x1 - x0)), Math.max(2, Math.abs(y1 - y0))];
+    S.hidden.delete(c.id);
     drawOverlay(); syncBoxField(c);
   };
   const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
   addEventListener('mousemove', move); addEventListener('mouseup', up);
 });
 
+function startPan(e) {
+  e.preventDefault();
+  const st = $('stage');
+  const sx = e.clientX, sy = e.clientY, l = st.scrollLeft, t = st.scrollTop;
+  st.classList.add('panning');
+  const move = (ev) => { st.scrollLeft = l - (ev.clientX - sx); st.scrollTop = t - (ev.clientY - sy); };
+  const up = () => { st.classList.remove('panning'); removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
+  addEventListener('mousemove', move); addEventListener('mouseup', up);
+}
+
+$('stage').addEventListener('wheel', (e) => {
+  if (!e.ctrlKey && !e.metaKey) return;
+  e.preventDefault();
+  zoomTo(S.zoom * Math.pow(1.0015, -e.deltaY), e.clientX, e.clientY);
+}, { passive: false });
+
+// ---------- magic wand ----------
+function pixels() {
+  const img = $('img');
+  if (S.pixels.src === img.dataset.src && S.pixels.data) return S.pixels.data;
+  const cv = document.createElement('canvas');
+  cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0);
+  S.pixels = { src: img.dataset.src, data: ctx.getImageData(0, 0, cv.width, cv.height) };
+  return S.pixels.data;
+}
+
+// Every pixel connected to (sx, sy) whose color is within `tol` of the clicked pixel
+// (per channel). Returns its bounding box and a mask of the region.
+function floodFill(sx, sy, tol) {
+  const im = pixels();
+  const { width: w, height: h, data: d } = im;
+  const seen = new Uint8Array(w * h);
+  const s0 = (sy * w + sx) * 4;
+  const r0 = d[s0], g0 = d[s0 + 1], b0 = d[s0 + 2];
+  const stack = [sy * w + sx];
+  seen[sy * w + sx] = 1;
+  let x0 = sx, y0 = sy, x1 = sx, y1 = sy, n = 0;
+  while (stack.length) {
+    const p = stack.pop();
+    const x = p % w, y = (p - x) / w;
+    n++;
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    const near = [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1];
+    for (const q of near) {
+      if (q < 0 || seen[q]) continue;
+      const k = q * 4;
+      if (Math.abs(d[k] - r0) <= tol && Math.abs(d[k + 1] - g0) <= tol && Math.abs(d[k + 2] - b0) <= tol) {
+        seen[q] = 1; stack.push(q);
+      } else {
+        seen[q] = 2; // looked at, not in the region
+      }
+    }
+  }
+  return { box: [x0, y0, x1 - x0 + 1, y1 - y0 + 1], seen, n };
+}
+
+// Flat UIs (Windows 11 title bar, toolbars) draw buttons as a glyph on the bar's own color,
+// so filling the background gives the whole bar. When the click lands on a small shape (an
+// icon stroke, a letter), grow it instead: take every pixel that stands out from the
+// surrounding background and is within `gap` px of the shape, so the whole icon or word
+// comes along.
+function growShape(fill, tol, gap = 3) {
+  const { width: w, height: h, data: d } = pixels();
+  const [bx, by, bw, bh] = fill.box;
+  // Background = most common color in a ring just outside the shape.
+  const freq = new Map();
+  const ring = (x, y) => {
+    if (x < 0 || y < 0 || x >= w || y >= h || fill.seen[y * w + x] === 1) return;
+    const k = (y * w + x) * 4, key = (d[k] >> 3) << 10 | (d[k + 1] >> 3) << 5 | (d[k + 2] >> 3);
+    const e = freq.get(key) || [0, 0, 0, 0];
+    e[0]++; e[1] += d[k]; e[2] += d[k + 1]; e[3] += d[k + 2];
+    freq.set(key, e);
+  };
+  for (let x = bx - 3; x <= bx + bw + 2; x++) { ring(x, by - 3); ring(x, by + bh + 2); }
+  for (let y = by - 3; y <= by + bh + 2; y++) { ring(bx - 3, y); ring(bx + bw + 2, y); }
+  let best = [0, 0, 0, 0];
+  for (const e of freq.values()) if (e[0] > best[0]) best = e;
+  if (!best[0]) return fill;
+  const bg = [best[1] / best[0], best[2] / best[0], best[3] / best[0]];
+  const stands = (q) => {
+    const k = q * 4;
+    return Math.max(Math.abs(d[k] - bg[0]), Math.abs(d[k + 1] - bg[1]), Math.abs(d[k + 2] - bg[2])) > tol;
+  };
+  const mark = new Uint8Array(w * h);
+  const stack = [];
+  for (let y = by; y < by + bh; y++) for (let x = bx; x < bx + bw; x++) {
+    const p = y * w + x;
+    if (fill.seen[p] === 1) { mark[p] = 1; stack.push(p); }
+  }
+  let x0 = bx, y0 = by, x1 = bx + bw - 1, y1 = by + bh - 1, n = 0;
+  while (stack.length && n < 400000) {
+    const p = stack.pop();
+    const x = p % w, y = (p - x) / w;
+    n++;
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    for (let dy = -gap; dy <= gap; dy++) {
+      const yy = y + dy;
+      if (yy < 0 || yy >= h) continue;
+      for (let dx = -gap; dx <= gap; dx++) {
+        const xx = x + dx;
+        if (xx < 0 || xx >= w) continue;
+        const q = yy * w + xx;
+        if (!mark[q] && stands(q)) { mark[q] = 1; stack.push(q); }
+      }
+    }
+  }
+  const pad = 4;
+  x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad);
+  x1 = Math.min(w - 1, x1 + pad); y1 = Math.min(h - 1, y1 + pad);
+  return { box: [x0, y0, x1 - x0 + 1, y1 - y0 + 1], seen: mark, n, grown: true };
+}
+
+function maskCanvas(seen, box) {
+  const w = pixels().width;
+  const [x0, y0, bw, bh] = box;
+  const cv = document.createElement('canvas');
+  cv.id = 'mask'; cv.width = bw; cv.height = bh;
+  const ctx = cv.getContext('2d');
+  const out = ctx.createImageData(bw, bh);
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      if (seen[(y + y0) * w + (x + x0)] === 1) {
+        const k = (y * bw + x) * 4;
+        out.data[k] = 57; out.data[k + 1] = 197; out.data[k + 2] = 207; out.data[k + 3] = 120;
+      }
+    }
+  }
+  ctx.putImageData(out, 0, 0);
+  return cv;
+}
+
+function wandClick(e) {
+  const img = $('img');
+  const [fx, fy] = imagePoint(e);
+  const x = Math.floor(fx), y = Math.floor(fy);
+  if (x < 0 || y < 0 || x >= img.naturalWidth || y >= img.naturalHeight) return;
+  const tol = Math.max(0, Math.min(255, parseInt($('tol').value, 10) || 0));
+  let region;
+  try {
+    region = floodFill(x, y, tol);
+    // A small shape (icon stroke, letter): grow it into the whole icon or word.
+    if (region.box[2] * region.box[3] < 900 || region.n < 200) region = growShape(region, Math.max(tol, 12));
+  } catch (err) {
+    alert('The magic wand cannot read this image\'s pixels: ' + err.message);
+    return;
+  }
+  S.mask = { canvas: maskCanvas(region.seen, region.box), box: region.box };
+  const b = region.box;
+  if (b[2] * b[3] > 0.25 * img.naturalWidth * img.naturalHeight) {
+    drawOverlay();
+    $('toolInfo').textContent = 'That filled most of the image (it was background). Lower the tolerance or click the element itself; the box was not changed.';
+    return;
+  }
+  if (e.altKey) {
+    newCase(b);
+    return;
+  }
+  const c = cur();
+  if (e.shiftKey) {
+    const ux0 = Math.min(c.box[0], b[0]), uy0 = Math.min(c.box[1], b[1]);
+    const ux1 = Math.max(c.box[0] + c.box[2], b[0] + b[2]), uy1 = Math.max(c.box[1] + c.box[3], b[1] + b[3]);
+    c.box = [ux0, uy0, ux1 - ux0, uy1 - uy0];
+  } else {
+    c.box = [...b];
+  }
+  S.hidden.delete(c.id);
+  drawOverlay(); syncBoxField(c);
+}
+
+// ---------- actions ----------
 function render() { renderList(); renderEditor(); renderStage(); }
 
+function newCase(box) {
+  if (!S.labels) S.labels = { version: 1, cases: [] };
+  const c = cur();
+  const image = c ? c.image : Object.keys(S.images)[0] || '';
+  const fresh = { id: 'manual-' + Date.now().toString(36), image, target: '', role_hint: null, box: box || (c ? [c.box[0] + 10, c.box[1] + 10, c.box[2], c.box[3]] : [10, 10, 100, 40]), difficulty: 'unrated', tags: [] };
+  cases().splice(S.idx + 1, 0, fresh);
+  S.idx += cases().length > 1 ? 1 : 0;
+  S.keepScroll = true;
+  render();
+  document.querySelector('#editor input')?.focus();
+}
+
+function deleteCurrent() {
+  const c = cur();
+  if (!c || (!(isDraft(c) && !c.done) && !confirm(`Delete "${shownTarget(c)}"?`))) return;
+  cases().splice(S.idx, 1);
+  S.picked.delete(c.id);
+  pruneGroups();
+  S.idx = Math.max(0, Math.min(S.idx, cases().length - 1));
+  S.keepScroll = cur()?.image === c.image;
+  render();
+}
+
+// Next case that isn't done, in layer order on this image; then the next image's first.
+function nextOpen(from) {
+  const order = S.rowOrder.length ? S.rowOrder : cases().map((_, i) => i);
+  const at = order.indexOf(from);
+  for (let k = 1; k <= order.length; k++) {
+    const i = order[(at + k) % order.length];
+    if (!cases()[i].done) return i;
+  }
+  const all = cases();
+  for (let i = 0; i < all.length; i++) if (!all[i].done && all[i].image !== all[from]?.image) return i;
+  return from;
+}
+function stepLayer(d) {
+  const order = S.rowOrder;
+  if (!order.length) return;
+  const at = order.indexOf(S.idx);
+  const next = order[Math.max(0, Math.min(order.length - 1, (at < 0 ? 0 : at) + d))];
+  S.folder = null; S.part = null; S.idx = next; render();
+}
+
+function markGood() {
+  const c = cur();
+  if (!c) return;
+  setDone(c, true);
+  S.folder = null; S.part = null;
+  S.idx = nextOpen(S.idx);
+  S.keepScroll = false;
+  render();
+}
+
+function hideCurrent() {
+  const c = cur();
+  if (!c) return;
+  S.hidden.add(c.id);
+  drawOverlay();
+}
+
+function pickedOrCurrent() {
+  const c = cur();
+  if (!c) return [];
+  return cases().filter((o) => o.image === c.image && (S.picked.has(o.id) || (o === c && !S.folder)));
+}
+function groupPicked() {
+  const c = cur();
+  if (!c) return;
+  const members = pickedOrCurrent();
+  if (!members.length) { alert('Select a label, or Ctrl-click several, to put them in a new group.'); return; }
+  const name = prompt(`Name this group of ${members.length} (e.g. "window controls", "toolbar", "menu bar", "tab strip"):`, '');
+  if (name === null) return;
+  const gid = newId('g');
+  groups()[gid] = { name: name.trim() || 'group', kind: 'Custom', image: c.image };
+  const regionsOf = new Set(members.map((o) => o.region).filter(Boolean));
+  for (const o of members) {
+    o.group = gid;
+    if (regionsOf.size === 1) o.region = [...regionsOf][0];
+  }
+  pruneGroups();
+  S.picked.clear();
+  S.folder = { type: 'group', id: gid };
+  S.open['g:' + gid] = true;
+  render();
+}
+function regionPicked() {
+  const c = cur();
+  if (!c) return;
+  const members = pickedOrCurrent();
+  const name = prompt(`Name this region (a window title, "taskbar", "sidebar", "dialog"...). Its box starts around the ${members.length || 'selected'} label${members.length === 1 ? '' : 's'}; drag it to fit.`, '');
+  if (name === null) return;
+  const rid = newId('r');
+  const box = members.length ? unionBox(members.map((o) => o.box)) : [...c.box];
+  regions()[rid] = { name: name.trim() || 'region', kind: 'Window', image: c.image, box: [box[0] - 6, box[1] - 6, box[2] + 12, box[3] + 12] };
+  for (const o of members) o.region = rid;
+  S.picked.clear();
+  S.folder = { type: 'region', id: rid };
+  S.open['r:' + rid] = true;
+  render();
+}
+
+function ungroup() {
+  const c = cur();
+  if (!c?.group) return;
+  const gid = c.group;
+  if (!confirm(`Dissolve the group "${groupName(c)}"?`)) return;
+  for (const o of cases()) if (o.group === gid) delete o.group;
+  pruneGroups();
+  render();
+}
+
+function setTool(t) {
+  S.tool = t;
+  if (t !== 'wand') S.mask = null;
+  drawOverlay();
+}
+
 const readJson = (file) => file.text().then(JSON.parse);
-$('fLabels').onchange = async (e) => { if (e.target.files[0]) { S.labels = await readJson(e.target.files[0]); S.idx = 0; render(); } };
+$('fLabels').onchange = async (e) => { if (e.target.files[0]) { S.labels = await readJson(e.target.files[0]); S.idx = 0; S.folder = null; S.part = null; S.hidden.clear(); S.picked.clear(); render(); } };
 $('fResults').onchange = async (e) => { if (e.target.files[0]) { indexResults(await readJson(e.target.files[0])); render(); } };
 $('fImages').onchange = (e) => {
   for (const f of e.target.files) S.images[f.name] = URL.createObjectURL(f);
   $('img').dataset.src = '';
   render();
 };
+$('showAll').onchange = (e) => { S.showAll = e.target.checked; drawOverlay(); };
+$('showDone').onchange = (e) => { S.showDone = e.target.checked; drawOverlay(); };
+$('showGroups').onchange = (e) => { S.showGroups = e.target.checked; drawOverlay(); };
+$('showRegions').onchange = (e) => { S.showRegions = e.target.checked; drawOverlay(); };
 $('save').onclick = () => {
   if (!S.labels) return;
+  pruneGroups();
   for (const c of cases()) c.box = c.box.map((v) => Math.round(v));
   const blob = new Blob([JSON.stringify(S.labels, null, 2) + '\n'], { type: 'application/json' });
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: 'labels.json' });
   a.click();
 };
-$('add').onclick = () => {
-  if (!S.labels) S.labels = { version: 1, cases: [] };
-  const cur = cases()[S.idx];
-  const image = cur ? cur.image : Object.keys(S.images)[0] || '';
-  cases().splice(S.idx + 1, 0, { id: 'new-case-' + (cases().length + 1), image, target: 'New target', role_hint: null, box: cur ? [...cur.box] : [10, 10, 100, 40], difficulty: 'unrated', tags: [] });
-  S.idx += cases().length > 1 ? 1 : 0;
+$('add').onclick = () => newCase();
+$('del').onclick = deleteCurrent;
+$('good').onclick = markGood;
+$('goodImage').onclick = () => {
+  const c = cur();
+  if (!c) return;
+  const rest = cases().filter((o) => o.image === c.image && !o.done);
+  if (!rest.length || !confirm(`Mark all ${rest.length} remaining labels on ${c.image} good as they are?`)) return;
+  rest.forEach((o) => setDone(o, true));
+  S.keepScroll = true;
   render();
 };
-$('del').onclick = () => {
-  if (!cases().length || !confirm('Delete this case?')) return;
-  cases().splice(S.idx, 1);
-  S.idx = Math.max(0, S.idx - 1);
-  render();
+// "Go to image" only changes what you're looking at: it selects the first label of that image.
+function renderGoImage() {
+  const sel = $('goImage'), c = cur();
+  const counts = {};
+  for (const o of cases()) counts[o.image] = (counts[o.image] || 0) + 1;
+  sel.textContent = '';
+  for (const [name, n] of Object.entries(counts)) {
+    sel.appendChild(Object.assign(document.createElement('option'), { value: name, textContent: `${name} (${n})`, selected: c && name === c.image }));
+  }
+}
+$('goImage').onchange = (e) => {
+  const i = cases().findIndex((o) => o.image === e.target.value);
+  e.target.blur();
+  if (i >= 0) { S.idx = i; S.folder = null; S.part = null; S.picked.clear(); render(); S.idx = S.rowOrder[0] ?? i; render(); }
 };
+$('tSelect').onclick = () => setTool('select');
+$('tWand').onclick = () => setTool('wand');
+$('zIn').onclick = () => zoomTo(S.zoom * 1.25);
+$('zOut').onclick = () => zoomTo(S.zoom / 1.25);
+$('zFit').onclick = () => zoomTo(fitZoom());
+$('z100').onclick = () => zoomTo(1);
+$('hide').onclick = hideCurrent;
+$('unhide').onclick = () => { S.hidden.clear(); drawOverlay(); };
+$('group').onclick = groupPicked;
+$('region').onclick = regionPicked;
+$('ungroup').onclick = ungroup;
+
 addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
-  if (e.key === 'ArrowDown' || e.key === 'j') { S.idx = Math.min(cases().length - 1, S.idx + 1); render(); }
-  if (e.key === 'ArrowUp' || e.key === 'k') { S.idx = Math.max(0, S.idx - 1); render(); }
+  // A dropdown keeps focus after you pick from it; give the arrow keys back to case
+  // navigation instead of letting them silently change the dropdown's value.
+  if (e.target.tagName === 'SELECT' && ['ArrowUp', 'ArrowDown', 'j', 'k'].includes(e.key)) {
+    e.preventDefault();
+    e.target.blur();
+  } else if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') {
+    if (e.key === 'Escape') e.target.blur();
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key;
+  if (k === 'ArrowDown' || k === 'j') stepLayer(1);
+  else if (k === 'ArrowUp' || k === 'k') stepLayer(-1);
+  else if (k === 'r') regionPicked();
+  else if (k === 'a') markGood();
+  else if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); deleteCurrent(); }
+  else if (k === 'h') hideCurrent();
+  else if (k === 'u') { S.hidden.clear(); drawOverlay(); }
+  else if (k === 'g') groupPicked();
+  else if (k === 'w') setTool(S.tool === 'wand' ? 'select' : 'wand');
+  else if (k === 'v') setTool('select');
+  else if (k === 'n') newCase();
+  else if (k === '+' || k === '=') zoomTo(S.zoom * 1.25);
+  else if (k === '-' || k === '_') zoomTo(S.zoom / 1.25);
+  else if (k === '0') zoomTo(fitZoom());
+  else if (k === '1') zoomTo(1);
+  else if (k === 'Escape') { S.picked.clear(); S.folder = null; S.part = null; setTool('select'); render(); }
+  else return;
 });
+addEventListener('beforeunload', (e) => { if (S.labels) { e.preventDefault(); e.returnValue = ''; } });
 tryFetch();
 </script>
 </body>

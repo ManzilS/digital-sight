@@ -4,6 +4,13 @@
 //!   cargo run --release -p sight-server --bin bench -- [--labels bench/labels.json]
 //!       [--images test-set] [--max-tier 1] [--min-confidence 0.70]
 //!       [--filter <id-substring>] [--out bench/results/latest.json] [--no-warmup]
+//!   cargo run --release -p sight-server --bin bench -- --label-all bench/labels_auto.json
+//!
+//! `--label-all FILE` doesn't score anything: it runs a full observe on every image in
+//! labels.json and writes a copy of labels.json to FILE with every element the engine found
+//! added as a draft case (tagged "auto"), except ones that overlap an existing label. The
+//! drafts are meant to be checked and fixed in review.html. Cases tagged "auto" are skipped
+//! when scoring, so unchecked drafts never count.
 //!
 //! Tier 1 warm-up (GPU kernel compilation per input shape, as the server does at startup)
 //! finishes before timing starts, so the numbers are a running server's. `--no-warmup`
@@ -175,6 +182,7 @@ struct Args {
     filter: Option<String>,
     out: PathBuf,
     warmup: bool,
+    label_all: Option<PathBuf>,
 }
 
 fn parse_args() -> Args {
@@ -186,6 +194,7 @@ fn parse_args() -> Args {
         filter: None,
         out: PathBuf::from("bench/results/latest.json"),
         warmup: true,
+        label_all: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -205,10 +214,12 @@ fn parse_args() -> Args {
             "--filter" => args.filter = Some(value()),
             "--out" => args.out = PathBuf::from(value()),
             "--no-warmup" => args.warmup = false,
+            "--label-all" => args.label_all = Some(PathBuf::from(value())),
             "-h" | "--help" => {
                 println!(
                     "bench [--labels FILE] [--images DIR] [--max-tier 0|1|2] \
-                     [--min-confidence F] [--filter SUBSTR] [--out FILE] [--no-warmup]"
+                     [--min-confidence F] [--filter SUBSTR] [--out FILE] [--no-warmup] \
+                     [--label-all FILE]"
                 );
                 std::process::exit(0);
             }
@@ -219,6 +230,203 @@ fn parse_args() -> Args {
         }
     }
     args
+}
+
+fn iou(a: [f32; 4], b: [f32; 4]) -> f32 {
+    let ix = (a[0] + a[2]).min(b[0] + b[2]) - a[0].max(b[0]);
+    let iy = (a[1] + a[3]).min(b[1] + b[3]) - a[1].max(b[1]);
+    if ix <= 0.0 || iy <= 0.0 {
+        return 0.0;
+    }
+    let inter = ix * iy;
+    inter / (a[2] * a[3] + b[2] * b[3] - inter)
+}
+
+fn center(b: [f32; 4]) -> (f32, f32) {
+    (b[0] + b[2] / 2.0, b[1] + b[3] / 2.0)
+}
+
+/// Same element: boxes overlap well, or each box contains the other's center.
+fn same_element(a: [f32; 4], b: [f32; 4]) -> bool {
+    iou(a, b) >= 0.3 || (inside(center(a), b) && inside(center(b), a))
+}
+
+/// `--label-all`: write labels.json plus every element the engine finds as "auto" drafts.
+async fn label_all(engine: &SightEngine, raw: &str, args: &Args, out: &std::path::Path) {
+    let labels: LabelFile = serde_json::from_str(raw).expect("labels.json is not valid");
+    let mut doc: serde_json::Value = serde_json::from_str(raw).expect("labels.json is not valid");
+    let mut drafts = Vec::new();
+    for (image, &[dw, dh]) in &labels.images {
+        if args.filter.as_ref().is_some_and(|f| !image.contains(f.as_str())) {
+            continue;
+        }
+        let bytes = match std::fs::read(args.images.join(image)) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("{image}: cannot read ({e}), skipped");
+                continue;
+            }
+        };
+        let session = engine
+            .create_session(CaptureConfig::Push)
+            .await
+            .expect("create session failed");
+        let started = Instant::now();
+        let observed = async {
+            let frame = engine
+                .push_frame_bytes(&session.id, bytes)
+                .await
+                .map_err(|e| format!("frame push failed: {e}"))?;
+            let read = engine
+                .observe_session(&session.id, None, None, 0)
+                .await
+                .map_err(|e| format!("observe failed: {e}"))?;
+            let obs = read.observation.ok_or("no observation")?;
+            Ok::<_, String>((frame.width as f32 / dw, frame.height as f32 / dh, obs))
+        }
+        .await;
+        let _ = engine.delete_session(&session.id).await;
+        let (sx, sy, obs) = match observed {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("{image}: {e}, skipped");
+                continue;
+            }
+        };
+
+        let existing: Vec<[f32; 4]> = labels
+            .cases
+            .iter()
+            .filter(|c| &c.image == image)
+            .map(|c| c.bbox)
+            .collect();
+        let stem: String = image
+            .rsplit_once('.')
+            .map_or(image.as_str(), |(s, _)| s)
+            .to_lowercase()
+            .chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+            .collect();
+        let scale = |b: sight_core::BoundingBox| {
+            [
+                (b.x / sx).round(),
+                (b.y / sy).round(),
+                (b.width / sx).round().max(1.0),
+                (b.height / sy).round().max(1.0),
+            ]
+        };
+        // Folders for review.html: the engine's regions (windows, bars) and layout groups, with
+        // ids prefixed by the image so they stay unique across images.
+        let fid = |id: &str| format!("{stem}:{id}");
+        for r in &obs.regions {
+            doc["regions"][fid(&r.id)] = serde_json::json!({
+                "name": r.label.clone().unwrap_or_else(|| r.kind.slug().to_string()),
+                "kind": r.kind,
+                "image": image,
+                "box": scale(r.bounds),
+            });
+        }
+        for g in &obs.groups {
+            doc["groups"][fid(&g.id)] = serde_json::json!({
+                "name": g.label.clone().unwrap_or_else(|| g.kind.slug().replace('-', " ")),
+                "kind": g.kind,
+                "image": image,
+            });
+        }
+        // Checked labels join the folders of the engine element they match.
+        if let Some(cases) = doc["cases"].as_array_mut() {
+            for c in cases.iter_mut().filter(|c| c["image"] == image.as_str()) {
+                let Some(cb) = c["box"].as_array().and_then(|v| {
+                    let f: Vec<f32> = v.iter().filter_map(|x| x.as_f64().map(|x| x as f32)).collect();
+                    <[f32; 4]>::try_from(f).ok()
+                }) else {
+                    continue;
+                };
+                let twin = obs
+                    .elements
+                    .iter()
+                    .filter(|e| same_element(cb, scale(e.bounds)))
+                    .max_by(|a, b| iou(cb, scale(a.bounds)).total_cmp(&iou(cb, scale(b.bounds))));
+                if let Some(e) = twin {
+                    if c.get("group").is_none() {
+                        if let Some(g) = &e.group {
+                            c["group"] = fid(g).into();
+                        }
+                    }
+                    if c.get("region").is_none() {
+                        if let Some(r) = &e.region {
+                            c["region"] = fid(r).into();
+                        }
+                    }
+                }
+            }
+        }
+        let mut elements: Vec<&UiElement> = obs.elements.iter().collect();
+        // Reading order: rows of roughly equal y, then left to right.
+        elements.sort_by(|a, b| {
+            let row = |e: &UiElement| (e.bounds.y / (24.0 * sy.max(0.01))).floor();
+            row(a)
+                .total_cmp(&row(b))
+                .then(a.bounds.x.total_cmp(&b.bounds.x))
+        });
+        let (mut added, mut skipped) = (0usize, 0usize);
+        for el in elements {
+            let bx = scale(el.bounds);
+            if existing.iter().any(|&e| same_element(e, bx)) {
+                skipped += 1;
+                continue;
+            }
+            added += 1;
+            let mut draft = serde_json::json!({
+                "id": format!("auto-{stem}-{added:03}"),
+                "image": image,
+                "target": el.label.clone().unwrap_or_default(),
+                "role_hint": el.role,
+                "box": bx,
+                "difficulty": "unrated",
+                "tags": ["auto"],
+                "auto": { "confidence": (el.confidence * 1000.0).round() / 1000.0, "tier": el.provenance },
+            });
+            if let Some(g) = &el.group {
+                draft["group"] = fid(g).into();
+            }
+            if let Some(r) = &el.region {
+                draft["region"] = fid(r).into();
+            }
+            if !el.parts.is_empty() {
+                draft["parts"] = el
+                    .parts
+                    .iter()
+                    .map(|p| serde_json::json!({ "kind": p.kind, "label": p.label, "box": scale(p.bounds) }))
+                    .collect();
+            }
+            drafts.push(draft);
+        }
+        println!(
+            "{image:40} {:5.0} ms  {added:3} drafts  ({skipped} already labeled)",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    let total = drafts.len();
+    // Keep each image's cases together: its checked labels first, then its drafts.
+    let mut all: Vec<serde_json::Value> = doc["cases"]
+        .as_array()
+        .expect("labels.json has no cases array")
+        .clone();
+    all.extend(drafts);
+    let image_of = |c: &serde_json::Value| c["image"].as_str().unwrap_or_default().to_string();
+    let mut order: Vec<String> = Vec::new();
+    for c in &all {
+        let img = image_of(c);
+        if !order.contains(&img) {
+            order.push(img);
+        }
+    }
+    all.sort_by_key(|c| order.iter().position(|i| *i == image_of(c)));
+    doc["cases"] = serde_json::Value::Array(all);
+    let text = serde_json::to_string_pretty(&doc).expect("serialize labels") + "\n";
+    std::fs::write(out, text).unwrap_or_else(|e| panic!("cannot write {}: {e}", out.display()));
+    println!("wrote {} ({total} drafts added)", out.display());
 }
 
 fn point_of(el: &UiElement) -> (f32, f32) {
@@ -367,6 +575,7 @@ async fn main() {
         .cases
         .into_iter()
         .filter(|c| args.filter.as_ref().is_none_or(|f| c.id.contains(f.as_str())))
+        .filter(|c| !c.tags.iter().any(|t| t == "auto"))
         .collect();
 
     let tier2 = if args.max_tier >= 2 {
@@ -387,6 +596,10 @@ async fn main() {
         let started = std::time::Instant::now();
         engine.warm_up_in_background().join().expect("warm-up thread panicked");
         println!("Tier 1 warm-up: {:.1} s", started.elapsed().as_secs_f64());
+    }
+    if let Some(out) = &args.label_all {
+        label_all(&engine, &raw, &args, out).await;
+        return;
     }
     let health = engine.health().await;
     println!(

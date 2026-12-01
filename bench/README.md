@@ -43,7 +43,23 @@ A query is a **hit** when the top candidate's safe point (or box center) falls i
 | `abstain` | The status is `Ambiguous`, `NotObserved` or `FrameUnstable`. |
 | `p50/p95` | Wall-clock time per query. |
 
-## Current results: detector on the GPU (2026-11-30, `--max-tier 1`, min_confidence 0.70)
+## Current results: 15 images, 57 cases (2026-12-01, GPU, `--max-tier 1`, min_confidence 0.70)
+
+`results/gpu_tier1_15img.json`. The test set now covers phone and computer screens only. The five gas-station equipment photos (`real-*`) and the BIOS listing photo were removed, which took out 30 cases. They are kept in `trash/removed-test-images/`, which git ignores. All the results below this section were measured on the old 87-case set, which still had those photos.
+
+| Metric (cold) | all 57 | easy (19) | medium (26) | hard (12) |
+|---|---|---|---|---|
+| found_ok | 75.4% | 89.5% | 73.1% | 58.3% |
+| WRONG_found | 3.5% | 0% | 7.7% | 0% |
+| abstain | 21.1% | 10.5% | 19.2% | 41.7% |
+| top1 | 82.5% | 94.7% | 84.6% | 58.3% |
+| p50 cold | 0.38 s | | | |
+| p95 cold | 0.90 s | | | |
+| p50 warm | 42 ms | | | |
+
+The two wrong answers are `web-hackernews-new` and `web-archive-org-sign-up`, both explained below.
+
+## Earlier results: detector on the GPU (2026-11-30, 87 cases, `--max-tier 1`, min_confidence 0.70)
 
 `results/gpu_tier1.*`. Same accuracy as the table below, case for case; only the speed and memory changed.
 
@@ -122,9 +138,9 @@ The full output is in `results/baseline_tier1.txt` and `results/baseline_tier1.j
 - Cold queries take 1.6–3 s on ordinary screenshots and about 4.3 s on 12 MP photos, because full Tier 1 runs on every new frame.
 - At startup, ONNX Runtime logs a DirectML initialization error for one model (the detector). That model then runs on CPU. The original health check still reported `ort-directml`; it now reports `ort-directml+cpu` and names each model's provider.
 
-## Real-world equipment photos
+## Removed: equipment photos
 
-`real-*` cases come from 5 phone photos (3060×4080 WebP) of gas-station equipment: a fuel pump, a vapor-recovery control panel, an additive-injection panel, a cordless phone and a tank monitor. They cover physical buttons and switches whose label sits under the control, photos of LCD screens, glare, tiny keypad keys, and look-alike distractors. Their boxes were drawn by hand (`real_cases_draft.py` holds the drafts). From now on, `labels.json` is the copy to edit.
+The `real-*` cases came from 5 phone photos of gas-station equipment, with physical buttons, switches and photographed LCD screens. They were dropped on 2026-12-01 together with the BIOS listing photo (`bios-*`), because the project targets phone and computer screens. The images and their draft boxes (`real_cases_draft.py`) are in `trash/removed-test-images/`.
 
 ## Website cases
 
@@ -134,13 +150,41 @@ The full output is in `results/baseline_tier1.txt` and `results/baseline_tier1.j
 
 ## Reviewing labels
 
-All 87 labels were checked by drawing each box on its image. Every case the engine gets wrong was also audited: the label box and the engine's answer were drawn together, and in all 25 the label is correct, so each one is a real engine failure. Use the review page to adjust or add cases. Serve the repo root and open the page:
+Every label was checked by drawing each box on its image. Every case the engine gets wrong was also audited: the label box and the engine's answer were drawn together, and in each one the label is correct, so each one is a real engine failure.
+
+Use the review page to adjust or add cases. Serve it from the repo root:
 
 ```powershell
-python -m http.server 8000
+python tools/serve_review.py
 ```
 
-Then open http://localhost:8000/bench/review.html.
+Then open http://localhost:8000/bench/review.html. The server shares only `bench/` and `test-set/`, read-only, and other computers on the network can open it at `http://<this-pc-ip>:8000/`. Windows Firewall has to allow inbound TCP 8000 first.
+
+To get a draft of every element the engine finds, run `bench --label-all bench/labels_auto.json`, then open `review.html?labels=labels_auto.json`. Drafts are tagged `auto` and the benchmark skips them until you mark them done. The drafts also carry the engine's folders:
+
+- **Regions:** windows and system bars, stored under the top-level `regions` key. Each label's `region` field points at one.
+- **Layout groups:** stored under the top-level `groups` key. Each label's `group` field points at one.
+- **Parts:** the icon and text pieces of an element, stored in each label's `parts` list.
+
+Your hand-checked labels join the folders of the engine element they match. The benchmark ignores all of these fields for now.
+
+The side panel is a layers panel, like Photoshop's, and shows only the current image:
+
+- **Nesting:** window and bar folders hold group folders and labels. Groups hold labels, and each label holds its parts.
+- **Show and hide:** the eye shows or hides a layer or a whole folder.
+- **Moving:** drag a layer, or a Ctrl-picked set, onto a folder to move it there. Drop it on the empty space below the list to take it out of every folder.
+- **New folders:** with labels picked, G makes a new group and R makes a new region.
+- **Renaming:** double-click a folder to rename it.
+- **Selecting a folder** shows only its labels on the image. For a region, it also lets you move and resize the region's box.
+
+How the review page works:
+
+- Mark good (A) ticks a case done and hides its box. Untick the case in the list to undo.
+- Click a spot again to step to the box underneath, or hide the selected box with H.
+- Ctrl-click boxes, then press G to group them, for sets like a window's minimize, maximize and close.
+- The magic wand (W) snaps a box to a same-color region, or grows a clicked glyph into the whole icon or word.
+- Ctrl+scroll zooms.
+- Nothing saves until you click Download labels.json.
 
 - Green box: the label. Drag it to move it, and drag its corner to resize it.
 - Shift-drag on the image draws a new box.
