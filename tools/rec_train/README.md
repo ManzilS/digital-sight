@@ -21,7 +21,8 @@ classifier. No LSTM.
 | `synth.py` | synthetic UI text lines: ~50 Windows fonts, 9-32 px, grayscale or ClearType-like subpixel AA, light/dark/colored/gradient/noisy backgrounds, low contrast, DBNet-like crop jitter, resized like `render_rec_crop` |
 | `build_words.py` | builds `words.txt` (vocabulary from the Python stdlib sources; no bench text) |
 | `teacher.py` | loads real line crops + teacher text dumped by the Rust pipeline, split by image hash |
-| `train.py` | CTC training (AdamW, cosine over a time budget, bf16 autocast) |
+| `datagen.py` | torch-free worker side: sampling + ocr.rs-style bucket padding |
+| `train.py` | CTC training (AdamW, cosine over a time budget, bf16 autocast on CUDA; `--device cpu`, `--init CKPT` to continue) |
 | `export_eval.py` | ONNX export, FLOPs/column, line accuracy vs the teacher on held-out crops |
 
 ## Run
@@ -34,7 +35,8 @@ $PY build_words.py
 SIGHT_REC_DUMP=$DUMP/main SIGHT_MODELS_DIR=models ./target/release/bench.exe --out x.json
 SIGHT_REC_DUMP=$DUMP/edge SIGHT_MODELS_DIR=models ./target/release/bench.exe --labels bench/labels_edge.json --out y.json
 $PY train.py --out runs/a --minutes 45                                   # synthetic only
-$PY train.py --out runs/b --minutes 45 --teacher $DUMP/main $DUMP/edge   # + teacher "train" split
+$PY train.py --out runs/b --minutes 45 --teacher $DUMP/main $DUMP/edge --teacher-frac 0.05  # + teacher "train" split
+$PY train.py --device cpu --threads 14 --batch 64 --init runs/b/last.pt --out runs/c --minutes 35  # when the GPU is busy
 $PY export_eval.py --ckpt runs/b/last.pt --onnx ppocr_rec.onnx --teacher $DUMP/main $DUMP/edge
 ```
 
@@ -52,3 +54,9 @@ each recognizer input line as a PPM plus `labels.tsv` (`file, image, text, confi
 Honesty note: all real crops come from the bench images (test-set/ is the bench). The
 teacher split puts half the images (md5 of the name, even) in "eval" and never trains on
 them; a model trained with `--teacher` has seen lines from the other half of the bench images.
+
+Practical notes (shared machine): data workers must not import torch (each import commits
+~1.6 GB on Windows; it exhausted the page file); when another job saturates the 3060
+(100 % util, <2 GB free) a training step can take minutes, while CPU training runs at
+~1 s per 64-line batch. Only 4 input widths are used per batch (160/320/640/1280) because
+the first call per shape is slow. `last.pt` is saved every 2 minutes.
