@@ -92,12 +92,13 @@ def main():
     ap.add_argument("--cache", default="ram")
     ap.add_argument("--fraction", type=float, default=1.0)
     ap.add_argument("--device", default=None, help="e.g. cpu when the GPU is busy")
+    ap.add_argument("--init", default=None, help="start from this student .pt (continue / fine-tune)")
     a = ap.parse_args()
     HEAD_CH = a.head_ch
     yaml_path = Path(a.project) / f"{a.name}.yaml"
     yaml_path.parent.mkdir(parents=True, exist_ok=True)
     yaml_path.write_text(YAML.format(depth=a.depth, width=a.width))
-    model = YOLO(str(yaml_path))
+    model = YOLO(a.init) if a.init else YOLO(str(yaml_path))
     kw = dict(
         data=a.data, imgsz=a.imgsz, epochs=a.epochs, batch=a.batch, project=a.project, name=a.name,
         exist_ok=True, workers=a.workers, cache=a.cache, amp=True, patience=100,
