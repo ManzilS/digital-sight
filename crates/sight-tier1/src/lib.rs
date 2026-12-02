@@ -16,7 +16,7 @@ use crate::detector::OnnxUiDetector;
 use crate::fallback::analyze_structural_and_fuse;
 use crate::ocr::OnnxOcrEngine;
 
-pub use crate::ocr::{render_text_5x7, TextSpan};
+pub use crate::ocr::{render_text_5x7, set_rec_dump_tag, TextSpan};
 
 /// Raw Tier 1 outputs (UI detections and recognized text lines) of one whole frame, kept so
 /// the next frame only re-reads what changed. Fusing them gives the frame's elements.

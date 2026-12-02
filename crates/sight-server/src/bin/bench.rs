@@ -711,6 +711,7 @@ async fn main() {
             },
         };
 
+        sight_tier1::set_rec_dump_tag(&case.image);
         let r = run_case(&engine, case, bytes, image_sizes.get(&case.image).copied(), &args).await;
         match (&r.cold, &r.warm, &r.error) {
             (Some(c), Some(w), _) => println!(

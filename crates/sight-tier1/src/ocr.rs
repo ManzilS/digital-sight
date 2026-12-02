@@ -262,6 +262,10 @@ impl OnnxOcrEngine {
                     };
                     let span = self.span_from_steps(slice, steps, classes, it.2);
                     fresh.push((it.4, span.as_ref().map(|s| (s.text.clone(), s.confidence))));
+                    if let Some(dir) = rec_dump_dir() {
+                        let item = &batch_buf[row * item_elems..(row + 1) * item_elems];
+                        dump_rec_crop(dir, item, bucket_w, it.3, span.as_ref());
+                    }
                     if let Some(span) = span {
                         chunk_results.entry(it.0).or_default().push((it.1, span));
                     }
@@ -326,6 +330,55 @@ impl OnnxOcrEngine {
         }
     }
 
+}
+
+static REC_DUMP_TAG: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+static REC_DUMP_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Names the image whose recognizer crops `SIGHT_REC_DUMP` writes next (the bench sets it).
+pub fn set_rec_dump_tag(tag: &str) {
+    if let Ok(mut t) = REC_DUMP_TAG.lock() {
+        *t = tag.to_string();
+    }
+}
+
+/// `SIGHT_REC_DUMP=DIR`: write every recognizer input line (as fed, `REC_HEIGHT` px high) to
+/// DIR as a PPM plus a `labels.tsv` row `file<TAB>image tag<TAB>text<TAB>confidence` (teacher
+/// labels for training a replacement recognizer; see tools/rec_train).
+fn rec_dump_dir() -> Option<&'static Path> {
+    static DIR: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let d = std::env::var_os("SIGHT_REC_DUMP").map(std::path::PathBuf::from)?;
+        std::fs::create_dir_all(&d).ok()?;
+        Some(d)
+    })
+    .as_deref()
+}
+
+fn dump_rec_crop(dir: &Path, item: &[f32], row_w: usize, w: usize, span: Option<&TextSpan>) {
+    use std::io::Write;
+    let (x, w) = (0, w.min(row_w));
+    let plane = REC_HEIGHT * row_w;
+    let mut ppm = format!("P6\n{w} {REC_HEIGHT}\n255\n").into_bytes();
+    for y in 0..REC_HEIGHT {
+        for dx in 0..w {
+            let idx = y * row_w + x + dx;
+            // Planes are B, G, R; PPM wants R, G, B.
+            for c in [2usize, 1, 0] {
+                ppm.push(((item[c * plane + idx] + 1.0) * 127.5).round().clamp(0.0, 255.0) as u8);
+            }
+        }
+    }
+    let seq = REC_DUMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("{seq:07}.ppm");
+    if std::fs::write(dir.join(&name), ppm).is_err() {
+        return;
+    }
+    let tag = REC_DUMP_TAG.lock().map(|t| t.clone()).unwrap_or_default();
+    let (text, conf) = span.map_or((String::new(), 0.0), |s| (s.text.replace(['\t', '\n'], " "), s.confidence));
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("labels.tsv")) {
+        let _ = writeln!(f, "{name}\t{tag}\t{text}\t{conf:.4}");
+    }
 }
 
 /// Width of `crop` once scaled to the recognizer's input height.
