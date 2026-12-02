@@ -1033,9 +1033,15 @@ impl SightEngine {
             let mut mem_matches = if skip_t0_memory {
                 Vec::new()
             } else {
+                // Probe known element boxes first: moved list rows land on them.
+                let hints: Vec<BoundingBox> = cached_scene_elements
+                    .iter()
+                    .map(|e| e.bounds)
+                    .chain(proposals.iter().map(|p| p.bounds))
+                    .collect();
                 state
                     .memory
-                    .locate_with_role(&req.target, frame.as_view(), 4, req.role_hint)
+                    .locate_with_hints(&req.target, frame.as_view(), 4, req.role_hint, &hints)
             };
             let mut from_persistent_memory = false;
 
@@ -1176,6 +1182,12 @@ impl SightEngine {
                                 }
                             }
                             let label = el.label.as_deref()?;
+                            // Answer from the cached scene only on an exact label: a fuzzy
+                            // near-miss ("Forgot password?" for "Password") escalates, where
+                            // Tier 1 ranks all candidates the way a cold query does.
+                            if !sight_core::label_agrees(&req.target, label) {
+                                return None;
+                            }
                             let s = fuzzy_match_score(&req.target, label);
                             if s >= 0.72 {
                                 let role_bonus = match req.role_hint {

@@ -74,7 +74,7 @@ pub use journal::{
     Cursor, DiffChange, DiffEvent, DiffJournal, ReadResult, ReadStatus, ReplayBatch, ReplayStatus,
     SessionStore,
 };
-pub use memory::{MemoryEntry, MemoryMatch, VisualMemory, VisualPatch};
+pub use memory::{label_agrees, MemoryEntry, MemoryMatch, VisualMemory, VisualPatch, MIN_MATCH_NCC};
 pub use tier0::{
     fuzzy_match_score, query_names_labeled_control, ClassicalProposer, Proposal, TileDiffConfig, TileDiffGate, TileDiffReport,
 };
