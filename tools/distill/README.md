@@ -45,7 +45,7 @@ python eval_agree.py --model $D/runs/w094_576/weights/best.onnx --imgsz 576 --da
 ```
 
 Data built so far: 1404 web + 1397 synthetic screenshots -> 5181 train / 233 val samples
-(full frames + 1 crop each; val is full frames of held-out pages), ~120 k teacher boxes.
+(full frames + 1 crop each; val is full frames of held-out pages), ~117 k teacher boxes.
 `shrink.py` pre-downscales them to 576 so data loading is cheap.
 
 ## Results (bench on this branch, student run with `SIGHT_YOLO_SIZE=576 SIGHT_YOLO_TILES=off`)
@@ -58,7 +58,15 @@ Student `w094_576` (width 0.09375, head 16, 576 input, one pass): 0.42 M params,
 | --- | --- | --- | --- | --- |
 | teacher, tiled (baseline) | ~339 | - | 77.2 / 78.9 (3.5) | 58.3 / 58.3 (7.3 / 10.4) |
 | student, 3 epochs | 0.875 | P 0.578 R 0.092 | 77.2 / 77.2 (1.8) | 57.3 / 57.3 (10.4 / 11.5) |
+| student, ~85 epochs (`G_w094_576`) | 0.875 | P 0.723 R 0.501 | **82.5 / 82.5 (3.5)** | 56.2 / 56.2 (**12.5** / 12.5) |
 
-The 3-epoch student is badly undertrained: the shared GPU kept stalling, so most epochs
-ran on CPU. Its recall against the teacher is low. The bench barely moves because OCR text
-lines carry most cases, but edge WRONG rises from 7.3 to 10.4.
+The 3-epoch student is badly undertrained (the shared GPU kept stalling, so those epochs
+ran on CPU). The ~85-epoch student was trained on the GPU, starting from that checkpoint.
+It beats the baseline on the main set at the same WRONG rate. On the edge set it is 2 points
+lower and WRONG goes from 7.3 to 12.5, so it is not yet "no accuracy loss". Measured
+against the full tiled teacher it recovers half of the boxes at IoU 0.5 (R 0.50). Most of the
+misses are probably the small elements that SAHI tiles found on tall mobile and HiDPI frames.
+
+Next steps: train longer and on more data (the loss was still falling), lower the score
+threshold for the student or calibrate its confidence, try width 0.125 at 512, and look at
+which edge cases now go WRONG.
