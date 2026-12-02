@@ -16,7 +16,9 @@
 //! 3. **Glyph blobs.** Runs are joined with their 8-connected neighbours in the previous
 //!    row (union-find over runs; no label image), giving one bounding box and pixel count
 //!    per glyph-ish blob. Bold glyphs give an outer blob plus one per counter (the hole of
-//!    "o"); both land in the same line.
+//!    "o"); both land in the same line. A broad component taller than `max_blob_h` (text
+//!    tangled with a video's grid lines) is scanned again, on its box only, at 2x and 3x
+//!    the thresholds, which cuts the faint background strokes loose.
 //! 4. **Lines.** Blobs, sorted left to right, join the open line whose vertical band they
 //!    overlap when their heights are compatible and the horizontal gap is at most
 //!    `max_gap(h)` (3/4 of the line height, capped for large text). A larger gap starts a
@@ -806,7 +808,7 @@ fn filter_lines(lines: Vec<Line>, cfg: &TextLineConfig) -> Vec<Line> {
             .take_while(|b| b.x0 <= a.x1)
             .any(|b| {
                 // `b` is text (several glyphs, or one wide connected word), not a counter.
-                let text = b.members >= 2 || b.w() >= 2 * b.h();
+                let text = b.h() >= cfg.min_line_h as u32 && (b.members >= 2 || b.w() >= 2 * b.h());
                 text && inside(b, &a) && (a.members == 1 || b.h() * 2 <= a.h())
             });
         if frames {
