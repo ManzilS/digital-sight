@@ -81,12 +81,16 @@ def main():
     ap.add_argument("--min-conf", type=float, default=0.85)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--device", default="cuda")
+    ap.add_argument("--init", help="checkpoint to continue from")
     ap.add_argument("--threads", type=int, default=8)
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     dev = args.device
     torch.set_num_threads(args.threads)
-    model = TinyRec().to(dev)
+    model = TinyRec()
+    if args.init:
+        model.load_state_dict(torch.load(args.init, map_location="cpu"))
+    model = model.to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     pool = mp.get_context("spawn").Pool(
         args.workers, datagen.init_worker,
