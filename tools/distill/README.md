@@ -43,3 +43,22 @@ python pseudo_label.py --teacher models/ui_yolov8n.onnx --raw $D/raw_web $D/raw_
 python train.py --data $D/ds2/data.yaml --name w094_576 --width 0.09375 --imgsz 576 --time 0.6
 python eval_agree.py --model $D/runs/w094_576/weights/best.onnx --imgsz 576 --data $D/ds2
 ```
+
+Data built so far: 1404 web + 1397 synthetic screenshots -> 5181 train / 233 val samples
+(full frames + 1 crop each; val is full frames of held-out pages), ~120 k teacher boxes.
+`shrink.py` pre-downscales them to 576 so data loading is cheap.
+
+## Results (bench on this branch, student run with `SIGHT_YOLO_SIZE=576 SIGHT_YOLO_TILES=off`)
+
+Teacher: 20.06 M params, 67.8 GFLOPs per pass, ~8 passes per large frame (~339 GFLOPs/frame).
+Student `w094_576` (width 0.09375, head 16, 576 input, one pass): 0.42 M params,
+0.875 GFLOPs per frame (tools/model_cost.py), 1.7 MB fp32 / 0.42 MB int8.
+
+| detector | GFLOPs/frame | teacher agreement (val, IoU 0.5) | main found_ok cold / warm (WRONG) | edge found_ok cold / warm (WRONG) |
+| --- | --- | --- | --- | --- |
+| teacher, tiled (baseline) | ~339 | - | 77.2 / 78.9 (3.5) | 58.3 / 58.3 (7.3 / 10.4) |
+| student, 3 epochs | 0.875 | P 0.578 R 0.092 | 77.2 / 77.2 (1.8) | 57.3 / 57.3 (10.4 / 11.5) |
+
+The 3-epoch student is badly undertrained: the shared GPU kept stalling, so most epochs
+ran on CPU. Its recall against the teacher is low. The bench barely moves because OCR text
+lines carry most cases, but edge WRONG rises from 7.3 to 10.4.
