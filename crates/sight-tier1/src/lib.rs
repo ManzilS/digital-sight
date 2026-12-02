@@ -178,6 +178,19 @@ impl Tier1Engine {
         }
     }
 
+    /// Text-line boxes from the DBNet detector alone, or `None` when it is not loaded.
+    /// Used to evaluate the classical detector (`sight_core::find_text_lines`) against it.
+    pub fn dbnet_text_boxes(
+        &self,
+        frame: &RawFrame,
+        roi: BoundingBox,
+    ) -> Result<Option<Vec<BoundingBox>>, Tier1Error> {
+        match &self.ocr {
+            Some(ocr) => ocr.detect_boxes_dbnet(frame.as_view(), roi),
+            None => Ok(None),
+        }
+    }
+
     pub fn analyze_rois(
         &self,
         frame: &RawFrame,
@@ -276,6 +289,40 @@ pub(crate) fn profile(stage: &str, started: std::time::Instant, detail: impl fmt
 
 fn regions_exceed_one(rois: &[BoundingBox]) -> bool {
     rois.len() > 1
+}
+
+/// `SIGHT_TEXT_DET=classical` makes OCR find text lines with the classical detector
+/// (`sight_core::find_text_lines`) instead of DBNet; the recognizer is unchanged.
+pub(crate) fn classical_text_det() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("SIGHT_TEXT_DET").is_ok_and(|v| v.eq_ignore_ascii_case("classical"))
+    })
+}
+
+/// The classical detector's text lines. `SIGHT_TL_<FIELD>=n` overrides a
+/// `sight_core::TextLineConfig` field (for tuning against the bench).
+pub(crate) fn classical_text_lines(
+    frame: sight_core::RawFrameView<'_>,
+    roi: BoundingBox,
+) -> Vec<BoundingBox> {
+    static CFG: std::sync::OnceLock<sight_core::TextLineConfig> = std::sync::OnceLock::new();
+    let cfg = CFG.get_or_init(|| {
+        let mut c = sight_core::TextLineConfig::default();
+        let get = |k: &str| std::env::var(format!("SIGHT_TL_{k}")).ok()?.parse::<u16>().ok();
+        macro_rules! knobs {
+            ($($f:ident: $t:ty),*) => {$(
+                if let Some(v) = get(&stringify!($f).to_ascii_uppercase()) {
+                    c.$f = v as $t;
+                }
+            )*};
+        }
+        knobs!(edge_threshold: u8, wide_threshold: u8, max_run: u16, gap_num: u16,
+               gap_abs: u16, gap_big_num: u16, single_min_aspect: u16, rescans: u16,
+               out_h_num: u16, out_h_add: u16, pad_x: u16);
+        c
+    });
+    sight_core::find_text_lines_with(frame, roi, cfg).0
 }
 
 #[cfg(test)]

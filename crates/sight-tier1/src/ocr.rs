@@ -115,7 +115,9 @@ impl OnnxOcrEngine {
             return Ok(Vec::new());
         };
         let t_det = std::time::Instant::now();
-        let boxes = if let Some(det) = &self.det_session {
+        let boxes = if crate::classical_text_det() {
+            crate::classical_text_lines(frame, clamped)
+        } else if let Some(det) = &self.det_session {
             detect_text_boxes_dbnet(det, frame, clamped)?
         } else {
             vec![clamped]
@@ -126,6 +128,18 @@ impl OnnxOcrEngine {
         let spans = self.recognize_crops_batched(frame, &boxes)?;
         crate::profile("ocr-rec", t_rec, format_args!("spans={}", spans.len()));
         Ok(deduplicate_text_spans(spans, frame.width, frame.height))
+    }
+
+    /// DBNet text-line boxes alone (no recognition), for evaluating other detectors.
+    pub fn detect_boxes_dbnet(
+        &self,
+        frame: RawFrameView<'_>,
+        roi: BoundingBox,
+    ) -> Result<Option<Vec<BoundingBox>>, Tier1Error> {
+        match (&self.det_session, roi.clamp_to_frame(frame.width, frame.height)) {
+            (Some(det), Some(r)) => detect_text_boxes_dbnet(det, frame, r).map(Some),
+            _ => Ok(None),
+        }
     }
 
     /// Recognizes text lines in batches. Each line is resized to height `REC_HEIGHT`, padded on

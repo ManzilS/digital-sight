@@ -57,6 +57,7 @@ pub mod journal;
 pub mod layout;
 pub mod regions;
 pub mod memory;
+pub mod textlines;
 pub mod tier0;
 
 pub use calibration::Homography3x3;
@@ -75,6 +76,7 @@ pub use journal::{
     SessionStore,
 };
 pub use memory::{label_agrees, MemoryEntry, MemoryMatch, VisualMemory, VisualPatch, MIN_MATCH_NCC};
+pub use textlines::{find_text_lines, find_text_lines_with, TextLineConfig, TextLineStats};
 pub use tier0::{
     fuzzy_match_score, query_names_labeled_control, ClassicalProposer, Proposal, TileDiffConfig, TileDiffGate, TileDiffReport,
 };
