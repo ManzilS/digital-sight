@@ -18,7 +18,7 @@ use sight_core::{
     RawFrame, ReadResult, ReplayBatch, RouteAction, SessionStore, TierLevel, TileDiffGate,
     UiElement, VisualMemory,
 };
-use sight_tier1::{Tier1Config, Tier1Engine, Tier1Error, Tier1Status};
+use sight_tier1::{SceneMode, SceneStats, Tier1Config, Tier1Engine, Tier1Error, Tier1Scene, Tier1Status};
 use sight_tier2::{Tier2Client, Tier2Config, Tier2Error};
 use std::sync::Mutex as StdMutex;
 use tokio::sync::{broadcast, Mutex, RwLock};
@@ -241,6 +241,9 @@ struct SessionState {
     last_tier1_observed_frame_hash: u64,
     /// Hash of the frame the latest published observation describes (0 = none).
     published_frame_hash: u64,
+    /// Raw Tier 1 outputs of the last frame Tier 1 analyzed as a whole, so the next frame
+    /// only re-reads what changed (see `Tier1Engine::analyze_scene`).
+    t1_scene: Option<Arc<Tier1Scene>>,
     tile_gate: TileDiffGate,
     proposer: ClassicalProposer,
     memory: VisualMemory,
@@ -409,6 +412,7 @@ impl SightEngine {
                 created_at_ms,
                 last_frame: None,
                 last_tier1_observed_frame_hash: 0,
+                t1_scene: None,
                 published_frame_hash: 0,
                 tile_gate: TileDiffGate::default(),
                 proposer,
@@ -778,13 +782,14 @@ impl SightEngine {
             }
         }
 
-        // Pass empty ROI slice (`&[]`) so Tier 1 runs full-frame perception (including SAHI tiling
-        // on 2560x1080+ ultrawide screens) without dropping icons outside top-16 Sobel boxes.
-        // Tier 1 doesn't depend on the tile diff, so it starts first and the diff runs meanwhile.
+        // Tier 1 describes the whole frame, re-reading only what changed since the last frame
+        // it analyzed (a full run when there is none or most of the frame changed). It doesn't
+        // depend on the tile diff, so it starts first and the diff runs meanwhile.
+        let prev_scene = session.state.lock().await.t1_scene.clone();
         let tier1 = Arc::clone(&self.tier1);
         let frame_for_t1 = frame.clone();
         let t1_job = tokio::task::spawn_blocking(move || {
-            tier1.analyze_rois(&frame_for_t1, &[], None)
+            tier1.analyze_scene(&frame_for_t1, prev_scene.as_deref(), None)
         });
 
         let diff_report = {
@@ -792,11 +797,12 @@ impl SightEngine {
             cpu_bound(|| state.tile_gate.evaluate_pending(frame.as_view(), frame_hash))
         };
 
-        let mut elements = t1_job
+        let (mut elements, scene, _stats) = t1_job
             .await
             .map_err(|err| EngineError::Internal(format!("tier1 observe task failed: {err}")))??;
 
         let mut state = session.state.lock().await;
+        state.t1_scene = Some(Arc::new(scene));
         state.last_tier1_observed_frame_hash = frame_hash;
         if !diff_report.health.is_unstable() {
             state.tile_gate.commit_pending(frame_hash);
@@ -911,18 +917,22 @@ impl SightEngine {
         // Tier 0 to match, so it ends up running full-frame Tier 1. Start that now, while Tier 0
         // runs, instead of after it. The result is used only when Tier 0 does escalate to a
         // full-frame Tier 1 run with this same request; otherwise it is dropped.
-        let speculative_t1 = {
+        let (speculative_t1, prev_scene) = {
             let state = session.state.lock().await;
             let cold = state.store.latest().is_none() && state.memory.is_empty();
+            let prev_scene = state.t1_scene.clone();
             drop(state);
-            (cold && req.max_tier >= 1).then(|| {
+            let job = (cold && req.max_tier >= 1).then(|| {
                 let tier1 = Arc::clone(&self.tier1);
                 let frame_for_t1 = Arc::clone(&frame);
                 let req_for_t1 = req.clone();
                 tokio::task::spawn_blocking(move || {
-                    tier1.analyze_rois(&frame_for_t1, &[], Some(&req_for_t1))
+                    tier1
+                        .analyze_scene(&frame_for_t1, None, Some(&req_for_t1))
+                        .map(|(els, scene, stats)| (els, Some((scene, stats))))
                 })
-            })
+            });
+            (job, prev_scene)
         };
 
         // 2. Run Tier 0: TileDiffGate + Duplicate-Control Ambiguity Check + VisualMemory (32x32 NCC)
@@ -1475,9 +1485,12 @@ impl SightEngine {
             route_trace.push(String::from("T1:unchanged_frame_cache_hit"));
             (Vec::new(), cached_scene_elements, false)
         } else {
+            // With a previous whole-frame Tier 1 result, re-read only the changed regions and
+            // describe the whole frame. Without one, Tier 1 looks at the Tier 0 candidates'
+            // regions if there are any, else at the whole frame.
             let mut rois: Vec<BoundingBox> = match &t0_decision.action {
                 RouteAction::EscalateTier1Roi(rois)
-                    if !t0_candidates.is_empty() && !rois.is_empty() =>
+                    if prev_scene.is_none() && !t0_candidates.is_empty() && !rois.is_empty() =>
                 {
                     build_tier1_rois(&frame, &t0_proposals, rois, false)
                 }
@@ -1489,20 +1502,37 @@ impl SightEngine {
                     route_trace.push(String::from("T1:started_with_t0"));
                     job
                 }
+                _ if rois.is_empty() => {
+                    let tier1 = Arc::clone(&self.tier1);
+                    let frame_for_t1 = frame.clone();
+                    let req_for_t1 = req.clone();
+                    let prev = prev_scene.clone();
+                    tokio::task::spawn_blocking(move || {
+                        tier1
+                            .analyze_scene(&frame_for_t1, prev.as_deref(), Some(&req_for_t1))
+                            .map(|(els, scene, stats)| (els, Some((scene, stats))))
+                    })
+                }
                 _ => {
                     let tier1 = Arc::clone(&self.tier1);
                     let frame_for_t1 = frame.clone();
                     let rois_for_t1 = rois.clone();
                     let req_for_t1 = req.clone();
                     tokio::task::spawn_blocking(move || {
-                        tier1.analyze_rois(&frame_for_t1, &rois_for_t1, Some(&req_for_t1))
+                        tier1
+                            .analyze_rois(&frame_for_t1, &rois_for_t1, Some(&req_for_t1))
+                            .map(|els| (els, None))
                     })
                 }
             };
-            let mut detected = t1_job
+            let (mut detected, scene) = t1_job
                 .await
                 .map_err(|err| EngineError::Internal(format!("tier1 query task failed: {err}")))??;
             profile_stage("t1-done", started);
+            if let Some((scene, stats)) = scene {
+                route_trace.push(scene_trace(&stats));
+                session.state.lock().await.t1_scene = Some(Arc::new(scene));
+            }
 
             // If targeted sub-ROIs missed the requested target, retry once across the full frame.
             if !rois.is_empty() && rank_elements_for_query(&detected, &req, None).is_empty() {
@@ -1511,13 +1541,15 @@ impl SightEngine {
                 let tier1_retry = Arc::clone(&self.tier1);
                 let frame_retry = frame.clone();
                 let req_retry = req.clone();
-                detected = tokio::task::spawn_blocking(move || {
-                    tier1_retry.analyze_rois(&frame_retry, &[], Some(&req_retry))
+                let (retry_elements, scene, _stats) = tokio::task::spawn_blocking(move || {
+                    tier1_retry.analyze_scene(&frame_retry, None, Some(&req_retry))
                 })
                 .await
                 .map_err(|err| {
                     EngineError::Internal(format!("tier1 full-frame retry failed: {err}"))
                 })??;
+                detected = retry_elements;
+                session.state.lock().await.t1_scene = Some(Arc::new(scene));
             }
 
             let full_ran = rois.is_empty();
@@ -1932,6 +1964,23 @@ fn build_tier1_rois(
     }
 
     rois
+}
+
+/// Route-trace entry describing how Tier 1 analyzed the frame.
+fn scene_trace(stats: &SceneStats) -> String {
+    let mode = match stats.mode {
+        SceneMode::Full => "full",
+        SceneMode::Incremental => "incremental",
+        SceneMode::Unchanged => "unchanged",
+    };
+    format!(
+        "T1:scene mode={mode} changed={:.1}% reread={:.1}% regions={} scroll={} gflops={:.1}",
+        stats.changed_fraction * 100.0,
+        stats.processed_fraction * 100.0,
+        stats.regions.len(),
+        stats.scroll_dy.map_or_else(|| String::from("-"), |d| d.to_string()),
+        stats.work.total_flops as f64 / 1e9
+    )
 }
 
 /// True when Tier 1 looked at every changed region of this frame, so the change gate may take
@@ -2691,6 +2740,7 @@ fn reset_state_visual_memory(state: &mut SessionState) -> Result<(), CoreError> 
     state.memory.clear();
     state.memory_hits = 0;
     state.last_tier1_observed_frame_hash = 0;
+    state.t1_scene = None;
     state.tile_gate.reset();
     let _ = state.store.advance_epoch()?;
     state.last_tier_used = None;

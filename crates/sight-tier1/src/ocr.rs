@@ -41,7 +41,22 @@ pub(crate) struct OnnxOcrEngine {
     det_session: Option<OrtSession>,
     rec_session: OrtSession,
     charset: Vec<char>,
+    /// Recognizer results keyed by the exact pixels (and sub-pixel placement) its input is
+    /// sampled from, so a text line that hasn't changed is never recognized twice.
+    rec_cache: std::sync::Mutex<std::collections::HashMap<u64, Option<(String, f32)>>>,
 }
+
+/// Most recognizer results kept; the cache is emptied when it fills up.
+const REC_CACHE_MAX: usize = 16_384;
+
+/// `SIGHT_REC_CACHE=0` turns the recognition cache off (for A/B measurements).
+fn rec_cache_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("SIGHT_REC_CACHE").is_ok_and(|v| v == "0"))
+}
+
+/// Text lines answered from the recognition cache instead of the recognizer (cumulative).
+pub(crate) static REC_CACHE_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl OnnxOcrEngine {
     pub fn load(
@@ -59,6 +74,7 @@ impl OnnxOcrEngine {
             det_session,
             rec_session,
             charset,
+            rec_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
         })
     }
 
@@ -158,8 +174,13 @@ impl OnnxOcrEngine {
         boxes: &[BoundingBox],
     ) -> Result<Vec<TextSpan>, Tier1Error> {
         let t_pre = std::time::Instant::now();
-        // Per width bucket: (orig_idx, chunk_idx, chunk box, content width at height 48).
-        let mut buckets: [Vec<(usize, usize, BoundingBox, usize)>; REC_WIDTH_BUCKETS.len()] =
+        let mut chunk_results: std::collections::BTreeMap<usize, Vec<(usize, TextSpan)>> =
+            std::collections::BTreeMap::new();
+        // Recognizer results to remember, by input key.
+        let mut fresh: Vec<(u64, Option<(String, f32)>)> = Vec::new();
+        // Per width bucket: (orig_idx, chunk_idx, chunk box, content width at height 48, cache key).
+        type RecItem = (usize, usize, BoundingBox, usize, u64);
+        let mut buckets: [Vec<RecItem>; REC_WIDTH_BUCKETS.len()] =
             Default::default();
         let mut orig_bounds: Vec<Option<BoundingBox>> = vec![None; boxes.len()];
         for (orig_idx, &b) in boxes.iter().enumerate() {
@@ -175,17 +196,30 @@ impl OnnxOcrEngine {
                 .into_iter()
                 .enumerate()
             {
+                // A line whose exact input was recognized before is not recognized again.
+                let key = rec_input_key(frame, chunk_box);
+                let cached = if rec_cache_enabled() {
+                    self.rec_cache.lock().ok().and_then(|c| c.get(&key).cloned())
+                } else {
+                    None
+                };
+                if let Some(hit) = cached {
+                    REC_CACHE_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if let Some((text, confidence)) = hit {
+                        let span = TextSpan { bounds: chunk_box, text, confidence };
+                        chunk_results.entry(orig_idx).or_default().push((chunk_idx, span));
+                    }
+                    continue;
+                }
                 let cw = rec_content_width(chunk_box);
                 let k = REC_WIDTH_BUCKETS.iter().position(|&w| cw <= w).unwrap_or(REC_WIDTH_BUCKETS.len() - 1);
-                buckets[k].push((orig_idx, chunk_idx, chunk_box, cw));
+                buckets[k].push((orig_idx, chunk_idx, chunk_box, cw, key));
             }
         }
 
         let dml = self.rec_session.provider_name() == "directml" && !crate::ort_backend::low_memory();
         let mut calls = 0usize;
         let mut batch_buf: Vec<f32> = Vec::new();
-        let mut chunk_results: std::collections::BTreeMap<usize, Vec<(usize, TextSpan)>> =
-            std::collections::BTreeMap::new();
         for (k, items) in buckets.iter().enumerate() {
             let bucket_w = REC_WIDTH_BUCKETS[k];
             let item_elems = 3 * REC_HEIGHT * bucket_w;
@@ -207,7 +241,7 @@ impl OnnxOcrEngine {
 
                 batch_buf.clear();
                 batch_buf.resize(run_n * item_elems, 0.0);
-                for (r, &(_, _, crop, cw)) in chunk.iter().enumerate() {
+                for (r, &(_, _, crop, cw, _)) in chunk.iter().enumerate() {
                     let dst = &mut batch_buf[r * item_elems..(r + 1) * item_elems];
                     render_rec_crop(frame, crop, cw, dst, bucket_w);
                 }
@@ -218,7 +252,7 @@ impl OnnxOcrEngine {
                     t_batch,
                     format_args!("n={} run={run_n} w={bucket_w}", chunk.len()),
                 );
-                let mut decode = |shape: &[usize], out: &[f32], row: usize, it: &(usize, usize, BoundingBox, usize)| {
+                let mut decode = |shape: &[usize], out: &[f32], row: usize, it: &RecItem| {
                     if shape.len() != 3 {
                         return;
                     }
@@ -226,7 +260,9 @@ impl OnnxOcrEngine {
                     let Some(slice) = out.get(row * steps * classes..(row + 1) * steps * classes) else {
                         return;
                     };
-                    if let Some(span) = self.span_from_steps(slice, steps, classes, it.2) {
+                    let span = self.span_from_steps(slice, steps, classes, it.2);
+                    fresh.push((it.4, span.as_ref().map(|s| (s.text.clone(), s.confidence))));
+                    if let Some(span) = span {
                         chunk_results.entry(it.0).or_default().push((it.1, span));
                     }
                 };
@@ -249,6 +285,14 @@ impl OnnxOcrEngine {
                     }
                     _ => {}
                 }
+            }
+        }
+        if !fresh.is_empty() {
+            if let Ok(mut cache) = self.rec_cache.lock() {
+                if cache.len() + fresh.len() > REC_CACHE_MAX {
+                    cache.clear();
+                }
+                cache.extend(fresh);
             }
         }
         if crate::profile_enabled() {
@@ -500,6 +544,37 @@ pub(crate) fn stitch_overlapping_ocr_chunks(chunks: &[&str]) -> String {
         }
     }
     out
+}
+
+/// Identifies the recognizer input `preprocess_ocr_rec` would build for `crop`: a hash of the
+/// pixels its bilinear samples read, the crop's size and its sub-pixel offset. Equal keys mean
+/// equal inputs (up to hash collisions), wherever the crop sits in the frame.
+pub(crate) fn rec_input_key(frame: RawFrameView<'_>, crop: BoundingBox) -> u64 {
+    const K: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mix = |h: u64, v: u64| (h.rotate_left(5) ^ v).wrapping_mul(K);
+    let x0 = (crop.x.max(0.0).floor() as u32).min(frame.width - 1);
+    let y0 = (crop.y.max(0.0).floor() as u32).min(frame.height - 1);
+    let x1 = ((crop.right().ceil() as u32) + 2).min(frame.width);
+    let y1 = ((crop.bottom().ceil() as u32) + 2).min(frame.height);
+    let mut h = mix(0, crop.width.to_bits() as u64);
+    h = mix(h, crop.height.to_bits() as u64);
+    h = mix(h, (crop.x - x0 as f32).to_bits() as u64);
+    h = mix(h, (crop.y - y0 as f32).to_bits() as u64);
+    // Sampling clamps at the frame's right and bottom edges, so where those are matters.
+    h = mix(h, (((frame.width - x0) as u64) << 32) | (frame.height - y0) as u64);
+    let row_bytes = frame.width as usize * 4;
+    for y in y0..y1 {
+        let start = y as usize * row_bytes + x0 as usize * 4;
+        let row = &frame.rgba[start..start + (x1 - x0) as usize * 4];
+        let (words, rest) = row.as_chunks::<8>();
+        for c in words {
+            h = mix(h, u64::from_le_bytes(*c));
+        }
+        for &b in rest {
+            h = mix(h, b as u64);
+        }
+    }
+    h
 }
 
 fn detect_text_boxes_dbnet(

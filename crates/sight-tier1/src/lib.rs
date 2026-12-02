@@ -1,11 +1,13 @@
 pub mod cost;
 mod detector;
 mod fallback;
+mod incremental;
 mod ocr;
 mod ort_backend;
 
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sight_core::{BoundingBox, QueryRequest, RawFrame, UiElement};
@@ -15,6 +17,98 @@ use crate::fallback::analyze_structural_and_fuse;
 use crate::ocr::OnnxOcrEngine;
 
 pub use crate::ocr::{render_text_5x7, TextSpan};
+
+/// Raw Tier 1 outputs (UI detections and recognized text lines) of one whole frame, kept so
+/// the next frame only re-reads what changed. Fusing them gives the frame's elements.
+#[derive(Clone)]
+pub struct Tier1Scene {
+    frame: Arc<RawFrame>,
+    detections: Vec<crate::detector::RawDetection>,
+    spans: Vec<TextSpan>,
+}
+
+impl Tier1Scene {
+    /// The frame these outputs describe.
+    pub fn frame(&self) -> &Arc<RawFrame> {
+        &self.frame
+    }
+}
+
+/// How [`Tier1Engine::analyze_scene`] produced a frame's elements.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SceneMode {
+    /// Every model ran on the whole frame.
+    Full,
+    /// The models ran only on the changed regions; the rest came from the previous scene.
+    Incremental,
+    /// No pixel changed: the previous scene's outputs were fused again.
+    Unchanged,
+}
+
+/// What [`Tier1Engine::analyze_scene`] did for one frame.
+#[derive(Debug, Clone)]
+pub struct SceneStats {
+    pub mode: SceneMode,
+    /// Share of the frame's 16x16 tiles that differ from the previous scene's frame (1.0
+    /// without a usable previous scene).
+    pub changed_fraction: f32,
+    /// Share of the frame the text detector re-read (1.0 for a full run).
+    pub processed_fraction: f32,
+    /// Changed boxes (tile-aligned).
+    pub dirty: Vec<BoundingBox>,
+    /// Re-read regions (the changed boxes grown over the text and controls they touch).
+    pub regions: Vec<BoundingBox>,
+    /// UI detector windows run (0 for a full run, which uses its own tiling).
+    pub detector_windows: usize,
+    /// Model work, as counted by [`cost`] around this call (global counters: valid when
+    /// frames are analyzed one at a time).
+    pub work: cost::CostCounters,
+    /// Text lines answered from the recognition cache during this call.
+    pub rec_cache_hits: u64,
+    /// FLOPs this call would take if each model ran on inputs exactly the size of the
+    /// re-read regions (at the scale the full frame uses) instead of its fixed input sizes:
+    /// what fully convolutional, dynamic-shape exports would cost. Equals `work` for full
+    /// runs and is 0 for unchanged frames.
+    pub exact_size_flops: f64,
+    /// Row offset of a scroll the previous outputs were moved by, if one was found.
+    pub scroll_dy: Option<i32>,
+}
+
+/// Scroll compensation is tried when at least this share of tiles changed.
+const SCROLL_MIN_CHANGED: f32 = 0.05;
+
+fn scroll_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("SIGHT_SCROLL").is_ok_and(|v| v == "0"))
+}
+
+/// Text lines answered from the recognition cache so far (cumulative, process-wide).
+pub fn rec_cache_hits() -> u64 {
+    crate::ocr::REC_CACHE_HITS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Above this share of changed tiles (or of re-read area) a frame is analyzed in full: the
+/// regions then cover most of the frame and cost about as much as a full run. Override with
+/// `SIGHT_INCREMENTAL_MAX` (0.0..=1.0). Incremental analysis is opt-in (`SIGHT_INCREMENTAL=1`):
+/// it cuts later-frame compute by ~59% on the sequence bench but still answers slightly worse
+/// than re-analyzing the whole frame (later frames found_ok -0.6 points, WRONG +0.8).
+pub const DEFAULT_MAX_INCREMENTAL_FRACTION: f32 = 0.35;
+
+fn incremental_limit() -> Option<f32> {
+    static LIMIT: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        if !std::env::var("SIGHT_INCREMENTAL").is_ok_and(|v| v == "1") {
+            return None;
+        }
+        Some(
+            std::env::var("SIGHT_INCREMENTAL_MAX")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+                .filter(|v| (0.0..=1.0).contains(v))
+                .unwrap_or(DEFAULT_MAX_INCREMENTAL_FRACTION),
+        )
+    })
+}
 
 #[derive(Debug)]
 pub enum Tier1Error {
@@ -198,24 +292,240 @@ impl Tier1Engine {
         query: Option<&QueryRequest>,
     ) -> Result<Vec<UiElement>, Tier1Error> {
         let view = frame.as_view();
-        if view.width == 0 || view.height == 0 {
-            return Err(Tier1Error::InvalidFrame(
-                "frame dimensions must be positive".to_string(),
-            ));
+        validate_input(frame, query)?;
+        let search_rois = crate::fallback::search_regions(view, rois);
+        let (onnx_detections, spans) = self.run_models(view, rois, &search_rois)?;
+        Ok(self.fuse(view, rois, onnx_detections, spans, query))
+    }
+
+    /// Analyzes a whole frame, re-reading only what changed since `prev` (see
+    /// [`Tier1Scene`]). Falls back to a full run when there is no previous scene of the same
+    /// size, or when the change covers more than [`DEFAULT_MAX_INCREMENTAL_FRACTION`] of the
+    /// frame. Returns the frame's elements, its scene for the next call, and what was done.
+    pub fn analyze_scene(
+        &self,
+        frame: &Arc<RawFrame>,
+        prev: Option<&Tier1Scene>,
+        query: Option<&QueryRequest>,
+    ) -> Result<(Vec<UiElement>, Tier1Scene, SceneStats), Tier1Error> {
+        validate_input(frame, query)?;
+        let before = cost::snapshot();
+        let hits_before = rec_cache_hits();
+        let view = frame.as_view();
+        let (w, h) = (frame.width, frame.height);
+        let frame_area = w as f32 * h as f32;
+
+        let mut diff = prev.and_then(|p| {
+            crate::incremental::changed_regions(p.frame(), frame).map(|(d, f)| (p, d, f))
+        });
+        let limit = incremental_limit();
+
+        // A scrolled list or page: move the previous outputs with the content, so only the
+        // rows scrolled into view (and whatever else changed) are re-read.
+        let mut scrolled: Option<Tier1Scene> = None;
+        let mut scroll_dy = None;
+        if let (Some((p, d, f)), Some(_)) = (&diff, limit) {
+            if *f >= SCROLL_MIN_CHANGED && scroll_enabled() {
+                if let Some(mut s) = crate::incremental::detect_scroll(p.frame(), frame, d) {
+                    let moved = crate::incremental::scrolled_frame(p.frame(), frame, &mut s);
+                    if let Some((d2, f2)) = crate::incremental::changed_regions(&moved, frame) {
+                        if f2 < *f * 0.7 {
+                            let detections = p
+                                .detections
+                                .iter()
+                                .filter_map(|det| {
+                                    let mut det = det.clone();
+                                    det.bounds = crate::incremental::scroll_box(&det.bounds, &s)?;
+                                    Some(det)
+                                })
+                                .collect();
+                            let spans = p
+                                .spans
+                                .iter()
+                                .filter_map(|sp| {
+                                    let mut sp = sp.clone();
+                                    sp.bounds = crate::incremental::scroll_box(&sp.bounds, &s)?;
+                                    Some(sp)
+                                })
+                                .collect();
+                            scrolled = Some(Tier1Scene { frame: Arc::new(moved), detections, spans });
+                            scroll_dy = Some(s.dy);
+                            diff = diff.map(|(p, _, _)| (p, d2, f2));
+                        }
+                    }
+                }
+            }
         }
-        if let Some(q) = query {
-            q.validate()
-                .map_err(|e| Tier1Error::InvalidConfig(e.to_string()))?;
+        let diff = match (&scrolled, diff) {
+            (Some(sc), Some((_, d, f))) => Some((sc, d, f)),
+            (_, other) => other,
+        };
+
+        let full = |changed_fraction: f32| -> Result<_, Tier1Error> {
+            let search = crate::fallback::search_regions(view, &[]);
+            let (dets, spans) = self.run_models(view, &[], &search)?;
+            let scene = Tier1Scene {
+                frame: Arc::clone(frame),
+                detections: dets.clone(),
+                spans: spans.clone(),
+            };
+            let elements = self.fuse(view, &[], dets, spans, query);
+            let whole: Vec<BoundingBox> =
+                BoundingBox::new(0.0, 0.0, w as f32, h as f32).into_iter().collect();
+            let stats = SceneStats {
+                mode: SceneMode::Full,
+                changed_fraction,
+                processed_fraction: 1.0,
+                dirty: whole.clone(),
+                regions: whole,
+                detector_windows: 0,
+                work: cost::snapshot().since(&before),
+                rec_cache_hits: rec_cache_hits() - hits_before,
+                exact_size_flops: 0.0,
+                scroll_dy: None,
+            };
+            let mut stats = stats;
+            stats.exact_size_flops = stats.work.total_flops as f64;
+            Ok((elements, scene, stats))
+        };
+
+        let (prev, dirty, changed_fraction, limit) = match (diff, limit) {
+            (Some((p, d, f)), Some(limit)) if f <= limit => (p, d, f, limit),
+            (Some((_, _, f)), _) => return full(f),
+            (None, _) => return full(1.0),
+        };
+        if dirty.is_empty() {
+            let scene = Tier1Scene {
+                frame: Arc::clone(frame),
+                detections: prev.detections.clone(),
+                spans: prev.spans.clone(),
+            };
+            let elements = self.fuse(view, &[], scene.detections.clone(), scene.spans.clone(), query);
+            let stats = SceneStats {
+                mode: SceneMode::Unchanged,
+                changed_fraction: 0.0,
+                processed_fraction: 0.0,
+                dirty,
+                regions: Vec::new(),
+                detector_windows: 0,
+                work: cost::snapshot().since(&before),
+                rec_cache_hits: rec_cache_hits() - hits_before,
+                exact_size_flops: 0.0,
+                scroll_dy: None,
+            };
+            return Ok((elements, scene, stats));
         }
 
-        // The UI detector and OCR don't depend on each other, and they usually run on different
-        // devices (detector on CPU, OCR on the GPU, or both queued on the GPU), so run them at
-        // the same time. The fusion step that needs both waits for them.
-        let search_rois = crate::fallback::search_regions(view, rois);
+        let cached_lines: Vec<BoundingBox> = prev.spans.iter().map(|s| s.bounds).collect();
+        let cached_controls: Vec<BoundingBox> = prev.detections.iter().map(|d| d.bounds).collect();
+        let regions =
+            crate::incremental::plan_regions(&dirty, &cached_lines, &cached_controls, scroll_dy.map(|_| crate::incremental::MIN_SCROLLED_CONTROL_SHARE), w, h);
+        let processed_fraction = crate::incremental::total_area(&regions) / frame_area;
+        if processed_fraction > limit {
+            return full(changed_fraction);
+        }
+
+        // The UI detector reads the regions packed into mosaics (one fixed-size run for many
+        // small regions); a region too large for one goes through windows of the frame.
+        // `SIGHT_MOSAIC=0` uses windows for every region.
+        let (mosaics, big_regions) = if self.detector.is_none() {
+            (Vec::new(), Vec::new())
+        } else if mosaic_enabled() {
+            crate::incremental::plan_mosaics(frame, &regions)
+        } else {
+            (Vec::new(), regions.clone())
+        };
+        let mut windows: Vec<BoundingBox> = Vec::new();
+        for r in &big_regions {
+            for win in crate::incremental::detector_windows(r, w, h) {
+                if !windows.iter().any(|a| a.iou(&win) > 0.95) {
+                    windows.push(win);
+                }
+            }
+        }
+        let t = std::time::Instant::now();
+        let (det_result, spans) = std::thread::scope(|scope| {
+            let ocr_job = scope.spawn(|| {
+                crate::fallback::collect_text_spans(view, &regions, self.ocr.as_ref())
+            });
+            let det = match &self.detector {
+                Some(d) => (|| {
+                    let mut all = d.detect_windows(view, &windows)?;
+                    let mut packed = Vec::new();
+                    for m in &mosaics {
+                        let cv = m.canvas.as_view();
+                        let whole = BoundingBox::new(0.0, 0.0, cv.width as f32, cv.height as f32)
+                            .map_err(|e| Tier1Error::InvalidFrame(e.to_string()))?;
+                        packed.extend(m.map_back(d.detect_windows(cv, &[whole])?));
+                    }
+                    // Overlapping pieces of a split region see the same control twice.
+                    all.extend(crate::detector::merge_sahi_detections(
+                        packed,
+                        Tier1Config::default().iou_threshold,
+                    ));
+                    Ok(all)
+                })(),
+                None => Ok(Vec::new()),
+            };
+            (det, ocr_job.join().unwrap_or_default())
+        });
+        let fresh_dets = det_result?;
+        let detections =
+            crate::incremental::merge_detections(&prev.detections, fresh_dets, &dirty, &regions);
+        let spans = crate::incremental::merge_spans(&prev.spans, spans, &dirty, w, h);
+        let scene = Tier1Scene {
+            frame: Arc::clone(frame),
+            detections: detections.clone(),
+            spans: spans.clone(),
+        };
+        let elements = self.fuse(view, &[], detections, spans, query);
+        profile(
+            "incremental",
+            t,
+            format_args!(
+                "changed={:.1}% read={:.1}% regions={} windows={}",
+                changed_fraction * 100.0,
+                processed_fraction * 100.0,
+                regions.len(),
+                windows.len() + mosaics.len()
+            ),
+        );
+        let stats = SceneStats {
+            mode: SceneMode::Incremental,
+            changed_fraction,
+            processed_fraction,
+            dirty,
+            regions,
+            detector_windows: windows.len() + mosaics.len(),
+            work: cost::snapshot().since(&before),
+            rec_cache_hits: rec_cache_hits() - hits_before,
+            exact_size_flops: 0.0,
+            scroll_dy,
+        };
+        let mut stats = stats;
+        stats.exact_size_flops = crate::incremental::exact_size_flops(
+            &stats.regions,
+            w,
+            h,
+            self.detector.is_some(),
+            &stats.work,
+        );
+        Ok((elements, scene, stats))
+    }
+
+    /// Runs the UI detector and the text reader. They don't depend on each other, and they
+    /// usually run on different devices (detector on CPU, OCR on the GPU, or both queued on
+    /// the GPU), so they run at the same time.
+    fn run_models(
+        &self,
+        view: sight_core::RawFrameView<'_>,
+        rois: &[BoundingBox],
+        search_rois: &[BoundingBox],
+    ) -> Result<(Vec<crate::detector::RawDetection>, Vec<TextSpan>), Tier1Error> {
         let (det_result, spans) = std::thread::scope(|scope| {
             let ocr_job = scope.spawn(|| {
                 let t = std::time::Instant::now();
-                let spans = crate::fallback::collect_text_spans(view, &search_rois, self.ocr.as_ref());
+                let spans = crate::fallback::collect_text_spans(view, search_rois, self.ocr.as_ref());
                 profile("ocr-total", t, format_args!("spans={}", spans.len()));
                 spans
             });
@@ -223,21 +533,28 @@ impl Tier1Engine {
             let spans = ocr_job.join().unwrap_or_default();
             (det, spans)
         });
-        let onnx_detections = det_result?;
-        let t_det = std::time::Instant::now();
+        Ok((det_result?, spans))
+    }
 
-        let _ = t_det;
+    fn fuse(
+        &self,
+        view: sight_core::RawFrameView<'_>,
+        rois: &[BoundingBox],
+        detections: Vec<crate::detector::RawDetection>,
+        spans: Vec<TextSpan>,
+        query: Option<&QueryRequest>,
+    ) -> Vec<UiElement> {
         let t_fuse = std::time::Instant::now();
         let out = analyze_structural_and_fuse(
             view,
             rois,
-            onnx_detections,
+            detections,
             self.ocr.as_ref(),
             query,
             Some(spans),
         );
         profile("fuse", t_fuse, format_args!("elements={}", out.len()));
-        Ok(out)
+        out
     }
 
     fn run_detector(
@@ -270,6 +587,44 @@ impl Tier1Engine {
         );
         Ok(onnx_detections)
     }
+}
+
+/// Diagnostic: how the change between two frames looks to incremental analysis (changed
+/// share, dirty boxes, detected scroll and the changed share left after compensating it).
+#[doc(hidden)]
+pub fn explain_change(prev: &RawFrame, cur: &RawFrame) -> String {
+    let Some((dirty, f)) = crate::incremental::changed_regions(prev, cur) else {
+        return String::from("size differs");
+    };
+    let mut out = format!("changed={:.1}% dirty={dirty:?}", f * 100.0);
+    match crate::incremental::detect_scroll(prev, cur, &dirty) {
+        Some(mut s) => {
+            let moved = crate::incremental::scrolled_frame(prev, cur, &mut s);
+            let left = crate::incremental::changed_regions(&moved, cur).map_or(1.0, |(_, f)| f);
+            let n = s.moved_rows.iter().filter(|&&m| m).count();
+            out += &format!(" scroll dy={} band={:?} moved_rows={n} left={:.1}%", s.dy, s.band, left * 100.0);
+        }
+        None => out += " no scroll",
+    }
+    out
+}
+
+fn mosaic_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("SIGHT_MOSAIC").is_ok_and(|v| v == "0"))
+}
+
+fn validate_input(frame: &RawFrame, query: Option<&QueryRequest>) -> Result<(), Tier1Error> {
+    if frame.width == 0 || frame.height == 0 {
+        return Err(Tier1Error::InvalidFrame(
+            "frame dimensions must be positive".to_string(),
+        ));
+    }
+    if let Some(q) = query {
+        q.validate()
+            .map_err(|e| Tier1Error::InvalidConfig(e.to_string()))?;
+    }
+    Ok(())
 }
 
 /// Set `SIGHT_PROFILE=1` to print per-stage Tier 1 timings to stderr.

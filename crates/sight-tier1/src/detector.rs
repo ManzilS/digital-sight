@@ -19,10 +19,10 @@ pub(crate) fn yolo_input_size() -> usize {
             .unwrap_or(YOLO_INPUT_SIZE)
     })
 }
-const SAHI_TRIGGER_DIM: f32 = 960.0;
-const SAHI_TILE_W: f32 = 800.0;
-const SAHI_TILE_H: f32 = 640.0;
-const SAHI_OVERLAP: f32 = 0.20;
+pub(crate) const SAHI_TRIGGER_DIM: f32 = 960.0;
+pub(crate) const SAHI_TILE_W: f32 = 800.0;
+pub(crate) const SAHI_TILE_H: f32 = 640.0;
+pub(crate) const SAHI_OVERLAP: f32 = 0.20;
 
 /// SAHI tile size. `SIGHT_YOLO_TILES=off` keeps only the full-ROI pass; `SIGHT_YOLO_TILES=WxH`
 /// (e.g. `1280x960`) changes the tile size. Default 800x640.
@@ -104,6 +104,28 @@ impl OnnxUiDetector {
 
         let combined = self.detect_tiles(frame, &tiles)?;
         if sahi.is_some() {
+            return Ok(merge_sahi_detections(combined, self.iou_threshold));
+        }
+        Ok(combined)
+    }
+
+    /// Runs the detector on each window (letterboxed to the model input like any tile) and
+    /// merges overlapping results when there is more than one window. Used by incremental
+    /// perception, which picks windows at the same scale as the full-frame tiles.
+    pub fn detect_windows(
+        &self,
+        frame: RawFrameView<'_>,
+        windows: &[BoundingBox],
+    ) -> Result<Vec<RawDetection>, Tier1Error> {
+        let tiles: Vec<BoundingBox> = windows
+            .iter()
+            .filter_map(|w| w.clamp_to_frame(frame.width, frame.height))
+            .collect();
+        if tiles.is_empty() {
+            return Ok(Vec::new());
+        }
+        let combined = self.detect_tiles(frame, &tiles)?;
+        if tiles.len() > 1 {
             return Ok(merge_sahi_detections(combined, self.iou_threshold));
         }
         Ok(combined)

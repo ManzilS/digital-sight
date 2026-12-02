@@ -1,0 +1,178 @@
+Tier 1 warm-up: 36.5 s
+Tier 1: ort-directml(omniparser-yolov8+ppocr-v4) (detector_onnx=true, ocr_onnx=true) | Tier 2: off | max_tier=1 min_conf=0.70 | 12 sequences, 100 frames, 1224 cases | observe=false reference=true
+-- login_flow (12 frames): Sign-in form: hover, type, error line, password, checkbox, spinner, navigate to the app
+    0 open sign-in page                            gflops= 381.2 (ref 366.4) tiles=100.0%  frame=11902.4ms 1st_q=11817.3ms ref= 6659.3ms  ok=3/5 wrong=0 disagree=0
+    1 hover Sign in                                gflops=  73.0 (ref 366.4) tiles= 0.8%  frame= 3815.0ms 1st_q= 3712.5ms ref= 7442.2ms  ok=3/5 wrong=0 disagree=0
+    2 focus Username (caret)                       gflops=  81.0 (ref 370.5) tiles= 0.9%  frame= 1905.6ms 1st_q= 1793.5ms ref= 7229.3ms  ok=3/5 wrong=0 disagree=1
+    3 type 'alex'                                  gflops=  74.4 (ref 367.1) tiles= 0.1%  frame=  960.3ms 1st_q=  837.3ms ref= 7587.3ms  ok=3/5 wrong=1 disagree=0 WRONG:["Username"]
+    4 type '.morgan'                               gflops=  75.1 (ref 367.8) tiles= 0.2%  frame= 1669.7ms 1st_q=   26.2ms ref= 8026.0ms  ok=3/5 wrong=1 disagree=0 WRONG:["Username"]
+    5 submit without password: error line          gflops=  91.2 (ref 381.9) tiles= 4.8%  frame= 1451.5ms 1st_q=   19.6ms ref= 7531.8ms  ok=3/5 wrong=1 disagree=1 WRONG:["Username"]
+    6 type password (dots), error gone             gflops=  79.8 (ref 367.1) tiles= 5.1%  frame= 1580.6ms 1st_q=   27.8ms ref= 6262.2ms  ok=2/5 wrong=2 disagree=0 WRONG:["Username", "Keep me signed in"]
+    7 tick Keep me signed in                       gflops=  75.1 (ref 369.1) tiles= 0.3%  frame=  997.5ms 1st_q=   26.6ms ref= 5561.9ms  ok=3/5 wrong=1 disagree=0 WRONG:["Username"]
+    8 signing in, spinner 0 deg                    gflops=  73.7 (ref 369.8) tiles= 0.2%  frame= 1310.2ms 1st_q=   52.7ms ref= 4770.9ms  ok=3/5 wrong=1 disagree=1 WRONG:["Username"]
+    9 signing in, spinner 120 deg                  gflops=   0.0 (ref 368.5) tiles= 0.0%  frame=  160.0ms 1st_q=   30.5ms ref= 5423.3ms  ok=3/5 wrong=1 disagree=1 WRONG:["Username"]
+   10 signing in, spinner 240 deg                  gflops=   0.0 (ref 368.5) tiles= 0.0%  frame=  110.2ms 1st_q=   20.3ms ref= 5555.1ms  ok=3/5 wrong=1 disagree=1 WRONG:["Username"]
+   11 navigate to inbox (full page change)         gflops= 468.5 (ref 366.4) tiles=18.2%  frame= 6929.3ms 1st_q= 6409.7ms ref= 6044.7ms  ok=15/16 wrong=0 disagree=0
+-- inbox_idle (9 frames): Nothing happens but a clock tick, a blinking caret and a spinner
+    0 inbox, search focused                        gflops= 385.2 (ref 366.4) tiles=100.0%  frame= 4391.6ms 1st_q= 3882.2ms ref= 5515.5ms  ok=15/16 wrong=0 disagree=0
+    1 idle tick 1: clock, caret off                gflops=  79.0 (ref 369.1) tiles= 0.0%  frame= 2661.8ms 1st_q=   28.4ms ref= 4220.8ms  ok=15/16 wrong=0 disagree=0
+    2 idle tick 2: clock, caret on                 gflops=  79.0 (ref 367.8) tiles= 0.0%  frame= 2253.6ms 1st_q=   27.4ms ref= 5387.2ms  ok=14/16 wrong=0 disagree=1
+    3 idle tick 3: clock, caret off                gflops=  77.6 (ref 367.8) tiles= 0.0%  frame= 2544.0ms 1st_q=   27.2ms ref= 1314.4ms  ok=14/16 wrong=0 disagree=1
+    4 idle tick 4: clock, caret on, spinner        gflops=  83.0 (ref 371.8) tiles= 0.3%  frame=  624.1ms 1st_q=  179.0ms ref=  670.8ms  ok=15/16 wrong=0 disagree=0
+    5 idle tick 5: clock, caret off, spinner       gflops=  79.7 (ref 371.8) tiles= 0.0%  frame=  602.8ms 1st_q=   23.1ms ref=  748.5ms  ok=15/16 wrong=0 disagree=0
+    6 idle tick 6: clock, caret on, spinner        gflops=  77.6 (ref 367.8) tiles= 0.0%  frame=  492.2ms 1st_q=   23.3ms ref=  649.7ms  ok=14/16 wrong=0 disagree=1
+    7 idle tick 7: clock, caret off, spinner       gflops=  78.3 (ref 367.8) tiles= 0.0%  frame=  582.3ms 1st_q=   25.9ms ref=  635.1ms  ok=14/16 wrong=0 disagree=1
+    8 idle tick 8: clock, caret on, spinner        gflops=  80.3 (ref 367.8) tiles= 0.0%  frame=  529.7ms 1st_q=   25.4ms ref=  647.0ms  ok=14/16 wrong=0 disagree=1
+-- inbox_select (9 frames): Hover rows, tick checkboxes, hover a button, select all, badge count
+    0 inbox                                        gflops= 366.4 (ref 366.4) tiles=100.0%  frame=  589.7ms 1st_q=  171.2ms ref=  594.1ms  ok=15/16 wrong=0 disagree=0
+    1 hover row 0                                  gflops=  89.1 (ref 372.5) tiles= 0.0%  frame= 1258.6ms 1st_q=   28.5ms ref=  634.9ms  ok=15/16 wrong=0 disagree=0
+    2 hover row 3                                  gflops= 176.1 (ref 372.5) tiles= 0.0%  frame=  635.6ms 1st_q=   18.1ms ref=  660.4ms  ok=14/16 wrong=0 disagree=1
+    3 hover row 6                                  gflops= 172.7 (ref 373.8) tiles= 0.0%  frame=  749.0ms 1st_q=   24.2ms ref=  716.6ms  ok=14/16 wrong=0 disagree=1
+    4 tick row 3                                   gflops= 168.0 (ref 377.2) tiles= 2.8%  frame=  796.0ms 1st_q=  397.9ms ref=  685.9ms  ok=15/16 wrong=0 disagree=0
+    5 tick row 6                                   gflops=  91.6 (ref 373.2) tiles= 2.8%  frame=  647.3ms 1st_q=   24.5ms ref=  707.2ms  ok=15/16 wrong=0 disagree=0
+    6 hover Archive                                gflops=  82.3 (ref 367.8) tiles= 0.0%  frame=  518.0ms 1st_q=   17.6ms ref=  619.0ms  ok=14/16 wrong=0 disagree=1
+    7 Select all (every row highlighted)           gflops= 450.4 (ref 366.4) tiles=60.2%  frame=  921.0ms 1st_q=  514.4ms ref=  567.6ms  ok=15/16 wrong=0 disagree=0
+    8 notification badge 2 -> 3                    gflops=  73.7 (ref 366.4) tiles= 0.0%  frame=  421.9ms 1st_q=   22.8ms ref=  563.9ms  ok=15/16 wrong=0 disagree=0
+-- inbox_scroll (10 frames): Scroll a message list in 90 px steps, jump to the bottom and back
+    0 inbox top                                    gflops= 371.1 (ref 366.4) tiles=100.0%  frame=  552.7ms 1st_q=  173.3ms ref=  533.0ms  ok=15/16 wrong=0 disagree=0
+    1 scroll list +90px (1)                        gflops= 192.2 (ref 440.3) tiles= 3.4%  frame=  840.9ms 1st_q=   34.3ms ref=  781.7ms  ok=14/16 wrong=0 disagree=1
+    2 scroll list +90px (2)                        gflops= 196.8 (ref 443.0) tiles= 5.3%  frame=  924.1ms 1st_q=  433.9ms ref=  914.9ms  ok=15/16 wrong=0 disagree=0
+    3 scroll list +90px (3)                        gflops= 209.4 (ref 441.0) tiles= 5.3%  frame=  973.9ms 1st_q=   24.0ms ref=  813.4ms  ok=14/16 wrong=0 disagree=1
+    4 scroll list +90px (4)                        gflops= 216.1 (ref 445.0) tiles= 4.9%  frame=  896.6ms 1st_q=  486.8ms ref=  784.4ms  ok=15/16 wrong=0 disagree=0
+    5 scroll list +90px (5)                        gflops= 449.7 (ref 366.4) tiles= 5.4%  frame=  909.6ms 1st_q=   26.2ms ref=  586.4ms  ok=15/16 wrong=0 disagree=0
+    6 scroll list +90px (6)                        gflops= 209.4 (ref 443.0) tiles= 7.5%  frame=  923.5ms 1st_q=  505.0ms ref=  778.6ms  ok=15/16 wrong=0 disagree=0
+    7 scroll list +90px (7)                        gflops=   0.0 (ref 366.4) tiles= 0.0%  frame=  460.7ms 1st_q=   28.1ms ref=  585.1ms  ok=15/16 wrong=0 disagree=0
+    8 jump to bottom                               gflops=   0.0 (ref 366.4) tiles= 0.0%  frame=  444.1ms 1st_q=   27.2ms ref=  637.0ms  ok=15/16 wrong=0 disagree=0
+    9 back to top                                  gflops= 366.4 (ref 366.4) tiles= 9.6%  frame=  746.5ms 1st_q=   32.4ms ref=  472.3ms  ok=15/16 wrong=0 disagree=0
+-- tab_switch (6 frames): Switch sidebar tabs: the main pane changes completely each frame
+    0 inbox                                        gflops= 366.4 (ref 366.4) tiles=100.0%  frame=  479.8ms 1st_q=  114.5ms ref=  473.7ms  ok=15/16 wrong=0 disagree=0
+    1 switch to drafts                             gflops= 390.6 (ref 366.4) tiles=14.9%  frame=  509.2ms 1st_q=   25.1ms ref=  283.5ms  ok=7/9 wrong=0 disagree=0
+    2 switch to sent                               gflops= 385.9 (ref 366.4) tiles= 2.2%  frame=  466.2ms 1st_q=   23.3ms ref=  325.5ms  ok=7/10 wrong=0 disagree=0
+    3 switch to settings                           gflops= 379.9 (ref 366.4) tiles= 3.2%  frame=  505.5ms 1st_q=   20.8ms ref=  328.7ms  ok=6/11 wrong=0 disagree=0
+    4 switch to inbox                              gflops= 371.8 (ref 366.4) tiles=15.3%  frame=  650.3ms 1st_q=   25.0ms ref=  503.1ms  ok=15/16 wrong=0 disagree=0
+    5 switch to sent                               gflops= 366.4 (ref 366.4) tiles=14.3%  frame=  398.6ms 1st_q=  149.6ms ref=  327.7ms  ok=7/10 wrong=0 disagree=0
+-- compose_modal (11 frames): Open a compose dialog, type into it, send, toast, reopen, close
+    0 inbox                                        gflops= 366.4 (ref 366.4) tiles=100.0%  frame=  556.7ms 1st_q=  129.6ms ref=  514.6ms  ok=15/16 wrong=0 disagree=0
+    1 hover Compose                                gflops=  73.7 (ref 367.8) tiles= 0.0%  frame=  464.0ms 1st_q=   26.5ms ref=  531.3ms  ok=15/16 wrong=0 disagree=0
+    2 compose dialog opens over a scrim            gflops=   0.0 (ref 449.7) tiles=89.3%  frame=  124.4ms 1st_q=   27.6ms ref=  398.0ms  ok=0/5 wrong=0 disagree=5
+    3 type To                                      gflops= 377.2 (ref 366.4) tiles=91.6%  frame=  333.9ms 1st_q=  232.4ms ref=  226.9ms  ok=4/5 wrong=0 disagree=0
+    4 type Subject                                 gflops=  79.1 (ref 369.8) tiles= 2.5%  frame=  294.9ms 1st_q=  130.9ms ref=  300.9ms  ok=3/5 wrong=0 disagree=0
+    5 type more Subject                            gflops=  80.4 (ref 369.1) tiles= 0.2%  frame=  233.2ms 1st_q=   86.6ms ref=  246.0ms  ok=3/5 wrong=0 disagree=0
+    6 type body                                    gflops=  81.1 (ref 377.9) tiles= 5.5%  frame=  296.9ms 1st_q=  132.4ms ref=  315.6ms  ok=3/5 wrong=0 disagree=0
+    7 send: dialog closes, toast appears           gflops= 377.2 (ref 366.4) tiles=91.0%  frame=  636.4ms 1st_q=   26.5ms ref=  540.2ms  ok=15/17 wrong=0 disagree=0
+    8 toast gone                                   gflops=  73.7 (ref 366.4) tiles= 1.4%  frame=  482.2ms 1st_q=   96.1ms ref=  497.8ms  ok=15/16 wrong=0 disagree=0
+    9 reopen dialog (draft kept)                   gflops=   0.0 (ref 369.1) tiles=89.0%  frame=  178.6ms 1st_q=   26.2ms ref=  272.5ms  ok=0/5 wrong=0 disagree=5
+   10 close with X                                 gflops= 164.7 (ref 366.4) tiles= 0.0%  frame=  563.6ms 1st_q=   32.3ms ref=  489.0ms  ok=15/16 wrong=0 disagree=0
+-- settings (7 frames): Type a name, flip toggles, tick a checkbox, dark theme on and off
+    0 settings                                     gflops= 366.4 (ref 366.4) tiles=100.0%  frame=  369.7ms 1st_q=  147.6ms ref=  314.9ms  ok=6/11 wrong=0 disagree=0
+    1 type display name                            gflops=  82.4 (ref 375.8) tiles= 1.6%  frame=  327.9ms 1st_q=   21.1ms ref=  418.3ms  ok=6/11 wrong=1 disagree=1 WRONG:["Display name"]
+    2 notifications toggle off                     gflops=  81.8 (ref 369.1) tiles= 1.8%  frame=  331.6ms 1st_q=   22.5ms ref=  354.9ms  ok=6/11 wrong=1 disagree=2 WRONG:["Display name"]
+    3 tick Show message previews                   gflops=  77.1 (ref 369.8) tiles= 0.0%  frame=  398.8ms 1st_q=   27.0ms ref=  360.7ms  ok=6/11 wrong=1 disagree=0 WRONG:["Display name"]
+    4 dark mode on (whole theme changes)           gflops= 385.2 (ref 366.4) tiles=99.8%  frame=  650.9ms 1st_q=  247.3ms ref=  351.4ms  ok=5/11 wrong=2 disagree=0 WRONG:["Display name", "Show message previews"]
+    5 save: toast                                  gflops=  82.3 (ref 367.8) tiles= 0.5%  frame=  360.4ms 1st_q=   18.4ms ref=  373.7ms  ok=5/11 wrong=2 disagree=0 WRONG:["Display name", "Show message previews"]
+    6 dark mode off again                          gflops= 367.1 (ref 366.4) tiles=100.0%  frame=  642.3ms 1st_q=  203.2ms ref=  337.0ms  ok=6/11 wrong=1 disagree=0 WRONG:["Display name"]
+-- search_filter (7 frames): Type into search; the list filters live; clear
+    0 search focused                               gflops= 366.4 (ref 366.4) tiles=100.0%  frame=  521.3ms 1st_q=  125.9ms ref=  542.7ms  ok=15/16 wrong=0 disagree=0
+    1 type 'r', list filters                       gflops= 121.1 (ref 386.6) tiles= 1.1%  frame=  636.9ms 1st_q=  261.4ms ref=  554.4ms  ok=15/17 wrong=0 disagree=0
+    2 type 'e', list filters                       gflops= 428.9 (ref 366.4) tiles= 6.5%  frame=  766.3ms 1st_q=  434.5ms ref=  440.3ms  ok=12/14 wrong=0 disagree=1
+    3 type 'p', list filters                       gflops= 383.2 (ref 366.4) tiles= 6.4%  frame=  612.0ms 1st_q=  294.0ms ref=  395.0ms  ok=10/12 wrong=0 disagree=0
+    4 type 'ort'                                   gflops=  86.9 (ref 373.8) tiles= 0.8%  frame=  521.2ms 1st_q=  216.6ms ref=  551.2ms  ok=10/12 wrong=0 disagree=1
+    5 delete back to 'r'                           gflops= 366.4 (ref 366.4) tiles=12.0%  frame=  576.0ms 1st_q=   37.7ms ref=  508.6ms  ok=15/16 wrong=0 disagree=0
+    6 clear search                                 gflops=   0.0 (ref 366.4) tiles= 0.0%  frame=  408.7ms 1st_q=   22.2ms ref=  512.6ms  ok=14/16 wrong=0 disagree=1
+-- docs_reading (9 frames): Scroll a docs page, follow Next (navigation), go back
+    0 docs page 1                                  gflops= 550.2 (ref 366.4) tiles=100.0%  frame=  573.2ms 1st_q=  423.9ms ref=  258.7ms  ok=7/8 wrong=0 disagree=0
+    1 scroll +300px (1)                            gflops= 244.1 (ref 544.1) tiles=34.9%  frame= 1053.2ms 1st_q=   22.7ms ref=  599.0ms  ok=8/8 wrong=0 disagree=0
+    2 scroll +300px (2)                            gflops= 216.5 (ref 546.8) tiles=37.0%  frame=  458.4ms 1st_q=   26.4ms ref=  603.9ms  ok=8/8 wrong=0 disagree=0
+    3 scroll +300px (3)                            gflops= 239.8 (ref 522.6) tiles=35.6%  frame=  690.3ms 1st_q=   26.2ms ref=  630.7ms  ok=7/8 wrong=0 disagree=1
+    4 scroll +300px (4)                            gflops=   0.0 (ref 366.4) tiles= 0.0%  frame=  326.3ms 1st_q=   25.6ms ref=  308.5ms  ok=8/8 wrong=0 disagree=2
+    5 scroll +300px (5)                            gflops=   0.0 (ref 366.4) tiles= 0.0%  frame=  253.2ms 1st_q=   25.1ms ref=  363.3ms  ok=7/8 wrong=0 disagree=2
+    6 follow Next: page 2 (navigation)             gflops= 405.5 (ref 366.4) tiles=35.1%  frame=  449.5ms 1st_q=   25.6ms ref=  279.7ms  ok=7/8 wrong=0 disagree=0
+    7 scroll page 2                                gflops= 396.0 (ref 366.4) tiles= 7.6%  frame=  409.3ms 1st_q=   19.8ms ref=  311.8ms  ok=8/8 wrong=0 disagree=0
+    8 browser back                                 gflops= 366.4 (ref 366.4) tiles=35.6%  frame=  400.5ms 1st_q=   22.2ms ref=  299.5ms  ok=7/8 wrong=0 disagree=1
+-- notifications (6 frames): Toasts stack up, badge increments, dismiss, clock tick
+    0 inbox                                        gflops= 366.4 (ref 366.4) tiles=100.0%  frame=  547.3ms 1st_q=  123.0ms ref=  513.9ms  ok=15/16 wrong=0 disagree=0
+    1 toast 1 stacks, badge 3                      gflops=  80.3 (ref 371.1) tiles= 1.4%  frame=  511.4ms 1st_q=   26.6ms ref=  631.4ms  ok=16/17 wrong=0 disagree=0
+    2 toast 2 stacks, badge 4                      gflops=  86.4 (ref 373.8) tiles= 1.6%  frame=  607.3ms 1st_q=  137.3ms ref=  620.0ms  ok=16/18 wrong=0 disagree=1
+    3 toast 3 stacks, badge 5                      gflops=  91.1 (ref 378.5) tiles= 2.7%  frame=  655.1ms 1st_q=   19.3ms ref=  651.1ms  ok=18/19 wrong=0 disagree=0
+    4 toasts dismissed                             gflops=  75.7 (ref 366.4) tiles= 4.1%  frame=  444.8ms 1st_q=   75.1ms ref=  537.0ms  ok=15/16 wrong=0 disagree=0
+    5 clock minute tick                            gflops=  73.0 (ref 367.8) tiles= 0.0%  frame=  463.1ms 1st_q=   24.0ms ref=  496.1ms  ok=15/16 wrong=0 disagree=0
+-- edge_forms (8 frames): bench/edge forms page: type into fields, tick, toggle, slider, hover
+    0 forms page                                   gflops= 388.6 (ref 366.4) tiles=100.0%  frame=  528.1ms 1st_q=  274.6ms ref=  376.8ms  ok=5/12 wrong=1 disagree=0 WRONG:["Country"]
+    1 type first name                              gflops= 172.2 (ref 383.2) tiles= 1.7%  frame=  477.8ms 1st_q=  228.2ms ref=  478.8ms  ok=5/12 wrong=2 disagree=0 WRONG:["First name", "Country"]
+    2 type email                                   gflops=  77.1 (ref 372.5) tiles= 3.4%  frame=  423.8ms 1st_q=   20.5ms ref=  475.7ms  ok=4/12 wrong=2 disagree=0 WRONG:["First name", "Country"]
+    3 type password                                gflops=  79.1 (ref 369.1) tiles= 3.4%  frame=  451.8ms 1st_q=   24.6ms ref=  388.9ms  ok=3/12 wrong=2 disagree=0 WRONG:["First name", "Country"]
+    4 tick I agree                                 gflops=  72.4 (ref 369.8) tiles= 0.1%  frame=  403.3ms 1st_q=   21.7ms ref=  383.8ms  ok=2/12 wrong=2 disagree=1 WRONG:["First name", "Country"]
+    5 notifications toggle on                      gflops=  75.1 (ref 366.4) tiles= 0.2%  frame=  491.1ms 1st_q=   19.3ms ref=  360.9ms  ok=2/12 wrong=3 disagree=2 WRONG:["First name", "Dark mode toggle", "Country"]
+    6 volume slider to 20                          gflops=  79.7 (ref 367.8) tiles= 0.3%  frame=  546.0ms 1st_q=   18.8ms ref=  453.7ms  ok=2/12 wrong=3 disagree=2 WRONG:["First name", "Dark mode toggle", "Country"]
+    7 hover Create account                         gflops=   0.0 (ref 366.4) tiles= 0.0%  frame=  454.4ms 1st_q=   19.8ms ref=  429.0ms  ok=2/12 wrong=3 disagree=2 WRONG:["First name", "Dark mode toggle", "Country"]
+-- edge_toolbar (6 frames): bench/edge dark IDE: menu hover highlights, toolbar hover, status bar
+    0 IDE window                                   gflops= 409.4 (ref 366.4) tiles=100.0%  frame=  652.8ms 1st_q=  385.3ms ref=  459.3ms  ok=4/12 wrong=2 disagree=0 WRONG:["Edit", "Edit configuration"]
+    1 menu hover File                              gflops=  90.5 (ref 373.2) tiles= 0.0%  frame=  495.0ms 1st_q=   23.1ms ref=  514.8ms  ok=3/12 wrong=3 disagree=6 WRONG:["Help", "Run", "Edit configuration"]
+    2 menu hover Edit                              gflops=  81.8 (ref 372.5) tiles= 0.0%  frame=  390.5ms 1st_q=   28.1ms ref=  511.0ms  ok=4/12 wrong=4 disagree=6 WRONG:["Edit", "Help", "Run", "Edit configuration"]
+    3 menu hover Help                              gflops=  95.8 (ref 375.2) tiles= 0.1%  frame=  379.8ms 1st_q=   22.8ms ref=  471.4ms  ok=5/12 wrong=2 disagree=4 WRONG:["Edit", "Edit configuration"]
+    4 hover Save                                   gflops=  99.9 (ref 369.1) tiles= 0.1%  frame=  506.8ms 1st_q=   19.5ms ref=  480.8ms  ok=6/12 wrong=2 disagree=5 WRONG:["Edit", "Edit configuration"]
+    5 status bar text changes                      gflops=  90.4 (ref 371.8) tiles= 0.2%  frame=  450.5ms 1st_q=   28.8ms ref=  527.8ms  ok=6/12 wrong=2 disagree=6 WRONG:["Edit", "Edit configuration"]
+
+== incremental (one warm session per sequence) ==
+all frames                 n=1224  found_ok= 77.5% WRONG=  4.1% abstain= 18.5%
+first frame of sequence    n=160   found_ok= 81.2% WRONG=  1.9% abstain= 16.9%
+later frames               n=1064  found_ok= 76.9% WRONG=  4.4% abstain= 18.7%
+  compose_modal            n=111   found_ok= 79.3% WRONG=  0.0% abstain= 20.7%
+  docs_reading             n=72    found_ok= 93.1% WRONG=  0.0% abstain=  6.9%
+  edge_forms               n=96    found_ok= 26.0% WRONG= 18.8% abstain= 55.2%
+  edge_toolbar             n=72    found_ok= 38.9% WRONG= 20.8% abstain= 40.3%
+  inbox_idle               n=144   found_ok= 90.3% WRONG=  0.0% abstain=  9.7%
+  inbox_scroll             n=160   found_ok= 92.5% WRONG=  0.0% abstain=  7.5%
+  inbox_select             n=144   found_ok= 91.7% WRONG=  0.0% abstain=  8.3%
+  login_flow               n=71    found_ok= 66.2% WRONG= 12.7% abstain= 21.1%
+  notifications            n=102   found_ok= 93.1% WRONG=  0.0% abstain=  6.9%
+  search_filter            n=103   found_ok= 88.3% WRONG=  0.0% abstain= 11.7%
+  settings                 n=77    found_ok= 51.9% WRONG= 10.4% abstain= 37.7%
+  tab_switch               n=72    found_ok= 79.2% WRONG=  0.0% abstain= 20.8%
+GFLOPs/frame, first        n=12   mean=  390.37 p50=  371.15 p95=  409.44 GFLOPs  (ESP32-S3 mean 234.6 s)
+GFLOPs/frame, later        n=88   mean=  157.08 p50=   83.01 p95=  405.46 GFLOPs  (ESP32-S3 mean 94.4 s)
+frame total, first         n=12   mean=  1805.4ms p50=   556.7ms p95=  4391.6ms max= 11902.4ms
+frame total, later         n=88   mean=   782.0ms p50=   521.2ms p95=  2253.6ms max=  6929.3ms
+1st query, first frame     n=12   mean=  1480.7ms p50=   173.3ms p95=  3882.2ms max= 11817.3ms
+1st query, later frames    n=88   mean=   224.8ms p50=    26.6ms p95=   514.4ms max=  6409.7ms
+any query, later frames    n=1064 mean=    63.8ms p50=    25.1ms p95=   163.1ms max=  6409.7ms
+
+== reference (full cold analysis of every frame) ==
+all frames                 n=1224  found_ok= 78.0% WRONG=  4.5% abstain= 17.5%
+first frame of sequence    n=160   found_ok= 81.2% WRONG=  1.9% abstain= 16.9%
+later frames               n=1064  found_ok= 77.5% WRONG=  4.9% abstain= 17.6%
+  compose_modal            n=111   found_ok= 86.5% WRONG=  0.0% abstain= 13.5%
+  docs_reading             n=72    found_ok= 86.1% WRONG=  0.0% abstain= 13.9%
+  edge_forms               n=96    found_ok= 30.2% WRONG= 15.6% abstain= 54.2%
+  edge_toolbar             n=72    found_ok= 37.5% WRONG= 16.7% abstain= 45.8%
+  inbox_idle               n=144   found_ok= 93.8% WRONG=  0.0% abstain=  6.2%
+  inbox_scroll             n=160   found_ok= 93.8% WRONG=  0.0% abstain=  6.2%
+  inbox_select             n=144   found_ok= 93.8% WRONG=  0.0% abstain=  6.2%
+  login_flow               n=71    found_ok= 56.3% WRONG= 23.9% abstain= 19.7%
+  notifications            n=102   found_ok= 94.1% WRONG=  0.0% abstain=  5.9%
+  search_filter            n=103   found_ok= 87.4% WRONG=  0.0% abstain= 12.6%
+  settings                 n=77    found_ok= 49.4% WRONG= 14.3% abstain= 36.4%
+  tab_switch               n=72    found_ok= 79.2% WRONG=  0.0% abstain= 20.8%
+GFLOPs/frame, first        n=12   mean=  366.45 p50=  366.45 p95=  366.45 GFLOPs  (ESP32-S3 mean 220.2 s)
+GFLOPs/frame, later        n=88   mean=  380.30 p50=  368.46 p95=  445.01 GFLOPs  (ESP32-S3 mean 228.5 s)
+frame total, first         n=12   mean=  1396.4ms p50=   514.6ms p95=  5515.5ms max=  6659.3ms
+frame total, later         n=88   mean=  1361.0ms p50=   540.2ms p95=  7229.3ms max=  8026.0ms
+1st query, first frame     n=12   mean=  1082.1ms p50=   131.7ms p95=  5053.7ms max=  6543.1ms
+1st query, later frames    n=88   mean=  1078.4ms p50=   208.9ms p95=  7107.3ms max=  7888.8ms
+any query, later frames    n=1064 mean=   111.7ms p50=    24.2ms p95=   169.3ms max=  7888.8ms
+
+== incremental vs full: 1152/1224 answers equal (94.1%); OK only in full: 34, OK only incremental: 27 ==
+  compose_modal            101/111
+  docs_reading             66/72
+  edge_forms               89/96
+  edge_toolbar             45/72
+  inbox_idle               139/144
+  inbox_scroll             158/160
+  inbox_select             141/144
+  login_flow               66/71
+  notifications            101/102
+  search_filter            100/103
+  settings                 74/77
+  tab_switch               72/72
+incremental marks: {"OK": 948, "WRONG": 50, "abstain": 226}
+wrote C:/Users/user/AppData/Local/Temp/claude/ab72ca8d90164191/a5ad88fe-56bb-49dd-bbb4-be861dc84798/scratchpad/incr/seq_v9.json
