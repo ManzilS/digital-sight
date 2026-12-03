@@ -1,0 +1,34 @@
+<#
+Reads Notepad's real state through Windows UI Automation, for the agent benchmark's checks:
+its tabs, the selected tab's text, and the items of any open menu. Prints one JSON object.
+    pwsh -NoProfile -File uia.ps1 -Hwnd <notepad window handle>
+#>
+param([Parameter(Mandatory)][long]$Hwnd)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$AE = [System.Windows.Automation.AutomationElement]
+$CT = [System.Windows.Automation.ControlType]
+$Scope = [System.Windows.Automation.TreeScope]
+
+function ByType($type) { New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $type) }
+
+$root = $AE::FromHandle([IntPtr]$Hwnd)
+$tabs = @($root.FindAll($Scope::Descendants, (ByType $CT::TabItem)) | ForEach-Object {
+        $sel = $false
+        try { $sel = $_.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected } catch {}
+        [pscustomobject]@{ name = $_.Current.Name; selected = $sel }
+    })
+$text = $null
+$doc = $root.FindFirst($Scope::Descendants, (ByType $CT::Document))
+if ($doc) { $text = $doc.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1) }
+
+# Menus open as their own popup windows, owned by Notepad's process.
+$procId = $root.Current.ProcessId
+$popups = $AE::RootElement.FindAll($Scope::Children, (New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, $procId)))
+$items = [System.Collections.Generic.List[string]]::new()
+foreach ($w in @($popups) + @($root)) {
+    foreach ($m in $w.FindAll($Scope::Descendants, (ByType $CT::MenuItem))) {
+        if (-not $m.Current.IsOffscreen -and $m.Current.Name) { $items.Add($m.Current.Name) }
+    }
+}
+[pscustomobject]@{ tabs = $tabs; text = $text; menu_items = @($items | Select-Object -Unique) } | ConvertTo-Json -Depth 4 -Compress
