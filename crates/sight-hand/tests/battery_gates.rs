@@ -40,6 +40,10 @@ fn irreversible_buttons_need_a_person() {
         "Allow",
         "Uninstall",
         "Reset",
+        "Don't save",
+        "Don’t Save",
+        "Do not save",
+        "Close without saving",
     ] {
         let (r, sent) = click_label(label);
         assert_eq!(
@@ -69,6 +73,9 @@ fn ordinary_buttons_pass() {
         "Next",
         "Back",
         "Cancel",
+        "Save",
+        "Save as",
+        "Don't show again",
     ] {
         let (r, _) = click_label(label);
         assert_ne!(

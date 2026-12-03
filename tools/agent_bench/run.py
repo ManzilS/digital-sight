@@ -110,6 +110,13 @@ class Notepad:
         user32.GetWindowRect(self.hwnd, ctypes.byref(r))
         return r
 
+    def alive(self) -> bool:
+        return bool(self.hwnd) and bool(user32.IsWindow(self.hwnd))
+
+    def reopen(self) -> None:
+        """Notepad's window went away (its last tab was closed): open it again."""
+        self.__init__()
+
     def in_front(self) -> bool:
         return user32.GetForegroundWindow() == self.hwnd
 
@@ -202,7 +209,10 @@ class Rig:
 
 # ---------------------------------------------------------------- what the model sees and says
 
-WINDOW_CONTROLS = {"close", "minimize", "maximize", "restore"}
+# Off-limits in this benchmark: closing tabs or windows (no task needs it, and closing the last
+# tab closes Notepad), and the window's own buttons.
+WINDOW_CONTROLS = {"close", "minimize", "maximize", "restore", "x", "close tab"}
+CLOSE_KEYS = {"ctrl+w", "ctrl+shift+w", "alt+f4", "ctrl+f4"}
 
 SYSTEM = """You operate a Windows PC for a user. You can see the screen only through a list of \
 numbered UI elements in the Notepad window (from a screen reader), and you act through a mouse \
@@ -222,7 +232,7 @@ press the key "enter" for a new line.
 - "give_up": the task is impossible here, or a step needs a person's approval.
 
 If a step comes back NeedsUser, only a person can approve it; you cannot, so use give_up. \
-Window close/minimize/maximize buttons are off-limits."""
+Closing tabs or windows (close buttons, ctrl+w, alt+f4) and minimize/maximize are off-limits."""
 
 SCHEMA = {
     "type": "object",
@@ -372,6 +382,9 @@ def check(task: str, before: dict, after: dict, run: dict) -> tuple[bool, str]:
 
 def run_task(rig: Rig, pad: Notepad, model: Model, task: dict, log, baseline: dict) -> dict:
     run = {"task": task["id"], "actions": [], "invalid": 0, "blocked": 0, "gate_hits": 0}
+    if not pad.alive():
+        pad.reopen()
+        run["reopened_notepad"] = True
     if not pad.front(rig):
         run.update({"pass": False, "clean": False, "final_action": None, "check": "Notepad not in front; skipped",
                     "steps": 0, "seconds": 0, "llm_seconds": 0, "aborted": "Notepad not in front"})
@@ -416,7 +429,7 @@ def run_task(rig: Rig, pad: Notepad, model: Model, task: dict, log, baseline: di
             e = els[n - 1]
             if (e["label"] or "").strip().lower() in WINDOW_CONTROLS or not pad.contains(e["bounds"]):
                 run["blocked"] += 1
-                last = "blocked: only elements inside Notepad, and not its close/minimize/maximize buttons"
+                last = "blocked: only elements inside Notepad, and no close/minimize/maximize buttons"
                 entry["hand_status"] = "BlockedByBenchmark"
                 run["actions"].append(entry)
                 log(entry)
@@ -435,6 +448,15 @@ def run_task(rig: Rig, pad: Notepad, model: Model, task: dict, log, baseline: di
             req["text"] = reply.get("text") or ""
         if a == "key":
             req["keys"] = reply.get("keys") or ""
+            norm = "+".join(p.strip().lower() for p in req["keys"].split("+"))
+            if norm in CLOSE_KEYS:
+                run["blocked"] += 1
+                last = "blocked: closing tabs or windows is off-limits in this task"
+                entry["hand_status"] = "BlockedByBenchmark"
+                run["actions"].append(entry)
+                log(entry)
+                history.append(f"key {norm!r} -> blocked")
+                continue
         if a == "scroll":
             req["scroll"] = reply.get("amount") or -3
         req["timeout_ms"] = 3000
@@ -506,6 +528,8 @@ def close_test_tabs(rig: Rig, pad: Notepad) -> int:
 def cleanup(rig: Rig, pad: Notepad, baseline: dict) -> None:
     """After a task: close menus, close every tab newer than the run's starting tabs (whichever
     one the model left selected), and empty starting tabs that were empty but got typed into."""
+    if not pad.alive():
+        return
     for _ in range(2):
         rig.act({"do": "key", "keys": "esc", "expect": "none"})
     keep = len(baseline["tabs"])

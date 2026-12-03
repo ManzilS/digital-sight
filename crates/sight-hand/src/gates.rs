@@ -37,6 +37,16 @@ const GATED_WORDS: &[&str] = &[
     "reset",
 ];
 
+/// Phrases (as normalized labels read them) that throw work away or commit to something.
+/// "don t save" is how "Don't save" normalizes; a model clicked it live, discarding a tab.
+const GATED_PHRASES: &[&str] = &[
+    "place order",
+    "don t save",
+    "dont save",
+    "do not save",
+    "close without saving",
+];
+
 /// Key combos that send or submit in common apps.
 const GATED_COMBOS: &[&[&str]] = &[&["ctrl", "enter"], &["alt", "s"]];
 
@@ -90,9 +100,7 @@ pub fn check(req: &ActRequest, element: Option<&UiElement>) -> GateCheck {
                 .iter()
                 .find(|g| words.contains(g))
                 .copied()
-                .or_else(|| {
-                    (words.contains(&"place") && words.contains(&"order")).then_some("place order")
-                });
+                .or_else(|| GATED_PHRASES.iter().find(|p| label.contains(*p)).copied());
             if let Some(word) = hit {
                 return GateCheck::NeedsUser {
                     key: format!("click|{label}"),
