@@ -39,8 +39,11 @@ LLM = "http://127.0.0.1:1234/v1"
 LMS = pathlib.Path.home() / ".lmstudio" / "bin" / "lms.exe"
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 user32.FindWindowW.restype = wintypes.HWND
 user32.GetForegroundWindow.restype = wintypes.HWND
+user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 
 
 class Rect(ctypes.Structure):
@@ -110,11 +113,39 @@ class Notepad:
     def in_front(self) -> bool:
         return user32.GetForegroundWindow() == self.hwnd
 
-    def front(self) -> bool:
-        if not self.in_front():
+    def owns_foreground(self) -> bool:
+        """The window in front is one of Notepad's own (a dialog or menu), not another app."""
+        mine, theirs = wintypes.DWORD(), wintypes.DWORD()
+        user32.GetWindowThreadProcessId(self.hwnd, ctypes.byref(mine))
+        user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(theirs))
+        return mine.value == theirs.value
+
+    def front(self, rig: "Rig | None" = None) -> bool:
+        """Bring Notepad back in front. A Notepad dialog in the way gets Esc (it's Notepad's
+        own, so the key can't land in another app)."""
+        for _ in range(3):
+            if self.in_front():
+                return True
+            if rig is not None and self.owns_foreground():
+                rig.act({"do": "key", "keys": "esc", "expect": "none"})
+                time.sleep(0.4)
+                continue
+            # Windows only lets the foreground thread hand over focus, so borrow its input queue.
+            fg = user32.GetForegroundWindow()
+            fg_thread = user32.GetWindowThreadProcessId(fg, None)
+            me = kernel32.GetCurrentThreadId()
+            user32.AttachThreadInput(me, fg_thread, True)
+            user32.ShowWindow(self.hwnd, 9)  # SW_RESTORE
+            user32.BringWindowToTop(self.hwnd)
             user32.SetForegroundWindow(self.hwnd)
-            time.sleep(0.3)
+            user32.AttachThreadInput(me, fg_thread, False)
+            time.sleep(0.4)
         return self.in_front()
+
+    def contains(self, b: dict) -> bool:
+        r = self.rect()
+        cx, cy = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+        return r.l <= cx <= r.r and r.t <= cy <= r.b
 
     def state(self) -> dict:
         r = subprocess.run(["pwsh", "-NoProfile", "-File", str(HERE / "uia.ps1"), "-Hwnd", str(self.hwnd)],
@@ -207,7 +238,7 @@ SCHEMA = {
 
 
 def visible_elements(obs: dict, r: Rect) -> list[dict]:
-    """Labeled elements inside the Notepad window (with a margin for menus), in reading order."""
+    """Labeled elements inside the Notepad window, in reading order."""
     out = []
     for e in obs.get("elements", []):
         label = (e.get("label") or "").strip()
@@ -215,7 +246,8 @@ def visible_elements(obs: dict, r: Rect) -> list[dict]:
             continue
         b = e["bounds"]
         cx, cy = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
-        if r.l - 40 <= cx <= r.r + 40 and r.t - 10 <= cy <= r.b + 40:
+        # Strictly inside: anything around the window belongs to another app.
+        if r.l <= cx <= r.r and r.t <= cy <= r.b:
             out.append(e)
     out.sort(key=lambda e: (round(e["bounds"]["y"] / 12), e["bounds"]["x"]))
     return out[:90]
@@ -337,7 +369,7 @@ def check(task: str, before: dict, after: dict, run: dict) -> tuple[bool, str]:
 
 def run_task(rig: Rig, pad: Notepad, model: Model, task: dict, log) -> dict:
     run = {"task": task["id"], "actions": [], "invalid": 0, "blocked": 0, "gate_hits": 0}
-    pad.front()
+    pad.front(rig)
     rig.act({"do": "key", "keys": "esc", "expect": "none"})
     before_task = pad.state()
     task["setup"](rig)
@@ -348,7 +380,7 @@ def run_task(rig: Rig, pad: Notepad, model: Model, task: dict, log) -> dict:
     start = time.time()
     llm_time = 0.0
     for step in range(1, task["steps"] + 1):
-        if not pad.front():
+        if not pad.front(rig):
             run["aborted"] = "Notepad lost focus"
             break
         obs = rig.observe()
@@ -377,9 +409,9 @@ def run_task(rig: Rig, pad: Notepad, model: Model, task: dict, log) -> dict:
         n = reply.get("element")
         if isinstance(n, int) and 1 <= n <= len(els):
             e = els[n - 1]
-            if (e["label"] or "").strip().lower() in WINDOW_CONTROLS:
+            if (e["label"] or "").strip().lower() in WINDOW_CONTROLS or not pad.contains(e["bounds"]):
                 run["blocked"] += 1
-                last = "blocked: window close/minimize/maximize buttons are off-limits"
+                last = "blocked: only elements inside Notepad, and not its close/minimize/maximize buttons"
                 entry["hand_status"] = "BlockedByBenchmark"
                 run["actions"].append(entry)
                 log(entry)
@@ -438,7 +470,7 @@ def cleanup(rig: Rig, pad: Notepad, before: dict) -> None:
         sel = next((t for t in s["tabs"] if t.get("selected")), None)
         # Never clear a tab that was there before the task, unless it's empty anyway.
         mine = sel and (sel["name"] not in old or "Unmodified" in sel["name"])
-        if len(s["tabs"]) <= keep or not mine or not pad.front():
+        if len(s["tabs"]) <= keep or not mine or not pad.front(rig):
             return
         for k in ("ctrl+a", "delete", "ctrl+w"):
             rig.act({"do": "key", "keys": k, "expect": "none"})
