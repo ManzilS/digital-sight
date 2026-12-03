@@ -5,6 +5,7 @@ its tabs, the selected tab's text, and the items of any open menu. Prints one JS
 #>
 param([Parameter(Mandatory)][long]$Hwnd)
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $AE = [System.Windows.Automation.AutomationElement]
 $CT = [System.Windows.Automation.ControlType]

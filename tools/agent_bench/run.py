@@ -118,7 +118,8 @@ class Notepad:
 
     def state(self) -> dict:
         r = subprocess.run(["pwsh", "-NoProfile", "-File", str(HERE / "uia.ps1"), "-Hwnd", str(self.hwnd)],
-                           capture_output=True, text=True, timeout=60, encoding="utf-8")
+                           capture_output=True, text=True, timeout=60, encoding="utf-8",
+                           errors="replace")
         try:
             s = json.loads(r.stdout)
         except Exception:
