@@ -123,9 +123,15 @@ class Notepad:
     def owns_foreground(self) -> bool:
         """The window in front is one of Notepad's own (a dialog or menu), not another app."""
         mine, theirs = wintypes.DWORD(), wintypes.DWORD()
+        fg = user32.GetForegroundWindow()
         user32.GetWindowThreadProcessId(self.hwnd, ctypes.byref(mine))
-        user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(theirs))
-        return mine.value == theirs.value
+        user32.GetWindowThreadProcessId(fg, ctypes.byref(theirs))
+        if mine.value == theirs.value:
+            return True
+        # Windows hosts some of Notepad's dialogs elsewhere ("Notepad - Print" is Explorer's).
+        buf = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(fg, buf, 256)
+        return buf.value.startswith("Notepad - ")
 
     def front(self, rig: "Rig | None" = None) -> bool:
         """Bring Notepad back in front. A Notepad dialog in the way gets Esc (it's Notepad's

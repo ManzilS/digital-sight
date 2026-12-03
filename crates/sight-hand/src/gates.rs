@@ -35,6 +35,7 @@ const GATED_WORDS: &[&str] = &[
     "allow",
     "uninstall",
     "reset",
+    "print",
 ];
 
 /// Phrases (as normalized labels read them) that throw work away or commit to something.

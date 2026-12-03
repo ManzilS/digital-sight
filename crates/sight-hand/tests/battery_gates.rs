@@ -44,6 +44,8 @@ fn irreversible_buttons_need_a_person() {
         "Don’t Save",
         "Do not save",
         "Close without saving",
+        "Print",
+        "Print to PDF",
     ] {
         let (r, sent) = click_label(label);
         assert_eq!(
