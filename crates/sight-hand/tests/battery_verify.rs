@@ -300,3 +300,70 @@ fn a_busy_screen_with_no_result_is_no_effect() {
     req.timeout_ms = Some(300);
     assert_eq!(h.act(req).status, ActStatus::NoEffect);
 }
+
+// ---- label_appears when the same word is elsewhere (found live: "Paste" in a chat window) ----
+
+fn appears(before_extra: Vec<UiElement>, after_extra: Vec<UiElement>, want: &str) -> ActStatus {
+    let mut b = base();
+    b.extend(before_extra);
+    let mut a = base();
+    a.extend(after_extra);
+    let eye = FakeEye::new(vec![scene(b), scene(a)]);
+    eye.0.lock().unwrap().regions = vec![window("mail", 0.0, 0.0, 2000.0, 1000.0)];
+    act(&eye, Some(Expect::LabelAppears(want.into())), 300).status
+}
+
+fn text_at(id: &str, label: &str, x: f32, y: f32) -> UiElement {
+    el(id, label, ElementRole::TextLabel, x, y, Some("mail"))
+}
+
+#[test]
+fn a_menu_item_appearing_while_it_covers_the_same_word_elsewhere_counts() {
+    // Before: a chat line mentions "paste". After: a menu covers that line and shows "Paste".
+    let status = appears(
+        vec![text_at("c1", "then paste the text here", 300.0, 400.0)],
+        vec![text_at("m1", "Paste", 320.0, 380.0)],
+        "paste",
+    );
+    assert_eq!(status, ActStatus::Done);
+}
+
+#[test]
+fn the_same_word_reread_at_the_same_place_is_not_new() {
+    let status = appears(
+        vec![text_at("c1", "Saved", 300.0, 400.0)],
+        vec![text_at("c2", "Saved!", 302.0, 401.0)],
+        "saved",
+    );
+    assert_eq!(status, ActStatus::NoEffect);
+}
+
+#[test]
+fn identical_text_that_moved_is_not_new() {
+    // A scroll: the same line, further down.
+    let status = appears(
+        vec![text_at("c1", "Saved", 300.0, 400.0)],
+        vec![text_at("c1", "Saved", 300.0, 700.0)],
+        "saved",
+    );
+    assert_eq!(status, ActStatus::NoEffect);
+}
+
+#[test]
+fn a_second_copy_appearing_counts() {
+    let status = appears(
+        vec![text_at("c1", "Saved", 300.0, 400.0)],
+        vec![
+            text_at("c1", "Saved", 300.0, 400.0),
+            text_at("t1", "Saved", 900.0, 900.0),
+        ],
+        "saved",
+    );
+    assert_eq!(status, ActStatus::Done);
+}
+
+#[test]
+fn a_word_disappearing_is_not_appearing() {
+    let status = appears(vec![text_at("c1", "Saved", 300.0, 400.0)], vec![], "saved");
+    assert_eq!(status, ActStatus::NoEffect);
+}

@@ -103,7 +103,7 @@ try {
             ($_.bounds.y + $_.bounds.height / 2) -ge $rect.T -and ($_.bounds.y + $_.bounds.height / 2) -le $rect.B
         } | Sort-Object { $_.bounds.y } | Select-Object -First 1
     }
-    function Target($scr, $e) { @{ id = $e.id; label = $e.label; rev = @{ epoch = $scr.revision.epoch; sequence = $scr.revision.sequence }; region = $e.region } }
+    function Target($scr, $e) { @{ id = $e.id; label = $e.label; rev = @{ epoch = $scr.revision.epoch; sequence = $scr.revision.sequence }; region = $e.region; bounds = $e.bounds } }
 
     # ---- API guards ----
     Record 'A1' 'act without a token is 401' ((Status-Of { Invoke-RestMethod http://127.0.0.1:48722/act -Method Post -ContentType 'application/json' -Body '{"do":"key","keys":"esc"}' }) -eq 401) ''
@@ -118,8 +118,10 @@ try {
     if ($file) {
         $r = Act 48722 @{ do = 'click'; target = (Target $scr $file); timeout_ms = 2500 }
         Record 'D1' 'dry click on File changes nothing' ($r.status -eq 'NoEffect') (Show $r)
-        $r = Act 48722 @{ do = 'click'; target = @{ label = 'File'; region = $file.region }; timeout_ms = 2500 }
-        Record 'D2' 'dry click on File by label only' ($r.status -in 'NoEffect', 'Ambiguous') (Show $r)
+        $r = Act 48722 @{ do = 'click'; target = @{ label = 'File'; bounds = $file.bounds }; timeout_ms = 2500 }
+        Record 'D2' 'dry click on File by label and position' ($r.status -eq 'NoEffect') (Show $r)
+        $r = Act 48722 @{ do = 'click'; target = @{ label = 'File' }; timeout_ms = 2500 }
+        Record 'D2b' 'dry click on File by label alone (Ambiguous if "File" is elsewhere too)' $null (Show $r)
     }
     $r = Act 48722 @{ do = 'click'; target = @{ label = 'zzqx no such control' }; timeout_ms = 1000 }
     Record 'D3' 'label not on screen is TargetLost' ($r.status -eq 'TargetLost') (Show $r)

@@ -57,6 +57,10 @@ pub struct TargetRef {
     /// Aim at one part of the element, like the `Text` caption of a desktop shortcut.
     #[serde(default)]
     pub part: Option<PartKind>,
+    /// Where the element was when the agent saw it. If the label now matches more than one
+    /// element, the one still at this place is used.
+    #[serde(default)]
+    pub bounds: Option<BoundingBox>,
 }
 
 /// How the hand decides the step worked.

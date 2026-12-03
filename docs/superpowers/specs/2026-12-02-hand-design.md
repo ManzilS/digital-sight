@@ -99,8 +99,13 @@ deferred: Win32 screen capture leaves the cursor out of frames, so the eye can't
   after that as the baseline, so the hover highlight is part of "before". That look isn't
   counted as churn; otherwise the highlight would mask the target and hide a real tick.
   With a camera eye, the pointer itself is in the frame; where it left from isn't masked yet.
-- `label_appears` compares how many elements carry the label before and after, so a label that
-  was already on screen doesn't satisfy it.
+- `label_appears` pairs each match after the step with one before: at the same place first,
+  then identical text elsewhere (a move). An unpaired match is new. Counting failed live: a
+  context menu's "Paste" covered the word "paste" in a chat window, so the count stayed equal.
+- Targets can carry `bounds`. When a lookup returns several matches, the ones still within
+  24 px of where the agent saw the element win, and matches whose boxes sit on each other (one
+  control found twice) collapse to the most confident. Found live: the Claude window behind
+  Notepad showed the word "File", and element ids changed between looks while it streamed.
 - The hand polls `observe` with `if_sequence` / `if_epoch` (cheap 304s) instead of holding the
   SSE watch stream; the eye only publishes when someone observes, so polling is what drives it.
 - Hand server: `127.0.0.1:48722`, bearer token like the eye's (`HAND_TOKEN`).

@@ -292,6 +292,27 @@ impl Hand {
         if let Some(region) = &t.region {
             candidates.retain(|c| c.region.as_deref() == Some(region.as_str()));
         }
+        if candidates.len() > 1 {
+            // The same label elsewhere on screen: keep the ones still where the agent saw it.
+            if let Some(b) = t.bounds {
+                let near: Vec<UiElement> = candidates
+                    .iter()
+                    .filter(|c| center_in(&c.bounds, &grow(&b, SAME_PLACE)))
+                    .cloned()
+                    .collect();
+                if !near.is_empty() {
+                    candidates = near;
+                }
+            }
+            // One control the eye found twice (an icon and its text, say): any will do.
+            if candidates
+                .iter()
+                .all(|a| candidates.iter().all(|b| same_spot(&a.bounds, &b.bounds)))
+            {
+                candidates.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
+                candidates.truncate(1);
+            }
+        }
 
         match answer.status {
             QueryStatus::FrameUnstable => {
@@ -379,8 +400,8 @@ impl Hand {
             Expect::LabelAppears(text) => gates::normalize(text),
             _ => String::new(),
         };
-        // A label only "appears" if there are more of it than before the step.
-        let before_count = count_labels(baseline, &want);
+        // A label "appears" when there's one where there wasn't before (see `label_is_new`).
+        let before_labels = matching(baseline, &want);
         let mut last = rev_of(baseline);
         // Where pixels changed since the step, added up over every new observation (each
         // observation's dirty regions only compare it with the frame before).
@@ -401,7 +422,9 @@ impl Hand {
                         // aren't trusted: re-reading the same text can differ by a letter.
                         let met = match expect {
                             Expect::Change => !changed_areas.is_empty(),
-                            Expect::LabelAppears(_) => count_labels(&env, &want) > before_count,
+                            Expect::LabelAppears(_) => {
+                                label_is_new(&before_labels, &matching(&env, &want))
+                            }
                             Expect::None => true,
                         };
                         if met {
@@ -571,6 +594,8 @@ const BUSY_MARGIN: f32 = 8.0;
 const TILE: f32 = 32.0;
 /// How close a change has to be to an already-changing spot to be in doubt.
 const NEAR_BUSY: f32 = 64.0;
+/// How far an element may have shifted and still count as the one the agent saw.
+const SAME_PLACE: f32 = 24.0;
 
 /// The part of the screen a step on `el` is expected to change: its window, or the area around
 /// it when the eye didn't find its window.
@@ -602,18 +627,59 @@ fn overlaps(a: &BoundingBox, b: &BoundingBox) -> bool {
     a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 }
 
-fn count_labels(env: &ObservationEnvelope, want: &str) -> usize {
+/// Elements whose label contains `want`: (full normalized label, box).
+fn matching(env: &ObservationEnvelope, want: &str) -> Vec<(String, BoundingBox)> {
     if want.is_empty() {
-        return 0;
+        return Vec::new();
     }
     env.elements
         .iter()
-        .filter(|e| {
-            e.label
-                .as_deref()
-                .is_some_and(|l| gates::normalize(l).contains(want))
+        .filter_map(|e| {
+            let l = gates::normalize(e.label.as_deref()?);
+            l.contains(want).then_some((l, e.bounds))
         })
-        .count()
+        .collect()
+}
+
+/// Whether a matching label shows up somewhere it wasn't. Each one after the step is paired
+/// with one from before: first at the same place (whatever the eye read there this time), then
+/// one with the identical text elsewhere (it moved, as in a scroll). Any left unpaired is new.
+/// Counting alone fails when the same word is also elsewhere on screen and something covers it.
+fn label_is_new(before: &[(String, BoundingBox)], after: &[(String, BoundingBox)]) -> bool {
+    let mut used = vec![false; before.len()];
+    let mut unpaired: Vec<&(String, BoundingBox)> = Vec::new();
+    for a in after {
+        let at_same_place = before
+            .iter()
+            .enumerate()
+            .find(|(i, b)| !used[*i] && center_in(&a.1, &grow(&b.1, BUSY_MARGIN)));
+        match at_same_place {
+            Some((i, _)) => used[i] = true,
+            None => unpaired.push(a),
+        }
+    }
+    unpaired.into_iter().any(|a| {
+        let moved_from = before
+            .iter()
+            .enumerate()
+            .find(|(i, b)| !used[*i] && b.0 == a.0);
+        match moved_from {
+            Some((i, _)) => {
+                used[i] = true;
+                false
+            }
+            None => true,
+        }
+    })
+}
+
+fn center_in(b: &BoundingBox, area: &BoundingBox) -> bool {
+    contains(area, b.x + b.width / 2.0, b.y + b.height / 2.0)
+}
+
+/// Two boxes that mark the same thing: one's middle is inside the other.
+fn same_spot(a: &BoundingBox, b: &BoundingBox) -> bool {
+    center_in(a, b) || center_in(b, a)
 }
 
 type Sig = HashMap<String, (usize, BoundingBox)>;

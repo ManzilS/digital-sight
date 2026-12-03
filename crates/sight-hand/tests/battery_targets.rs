@@ -329,3 +329,106 @@ fn the_pointer_moves_to_the_same_point_it_clicks() {
     };
     assert_eq!(moved, clicked);
 }
+
+// ---- the same label elsewhere on screen (found live: a chat window showing the word "File") ----
+
+fn file_twice() -> FakeEye {
+    let mut chat = el("t1:50", "File", ElementRole::TextLabel, 1500.0, 600.0, None);
+    chat.confidence = 0.95;
+    one(vec![
+        el("t1:2", "File", ElementRole::Icon, 204.0, 190.0, None),
+        chat,
+    ])
+}
+
+fn file_by_label(bounds: Option<BoundingBox>) -> ActRequest {
+    let mut req = step(ActionKind::Click);
+    req.target = Some(TargetRef {
+        bounds,
+        ..by_label("File")
+    });
+    req
+}
+
+#[test]
+fn same_label_elsewhere_is_ambiguous_without_a_position() {
+    let (r, sent, _) = act_on(&file_twice(), file_by_label(None));
+    assert_eq!(r.status, ActStatus::Ambiguous);
+    assert!(sent.is_empty());
+}
+
+#[test]
+fn same_label_elsewhere_picks_the_one_where_the_agent_saw_it() {
+    // The id changed between looks (the screen was busy), so the lookup runs; the position
+    // the agent passed picks the right "File".
+    let mut req = file_by_label(Some(BoundingBox::new(204.0, 190.0, 100.0, 20.0).unwrap()));
+    req.target.as_mut().unwrap().id = Some("t1:999".into());
+    let (r, sent, _) = act_on(&file_twice(), req);
+    assert_eq!(r.point, Some(Point { x: 254.0, y: 200.0 }), "{}", r.detail);
+    assert_eq!(sent.len(), 1);
+}
+
+#[test]
+fn a_small_shift_still_counts_as_the_same_place() {
+    let req = file_by_label(Some(BoundingBox::new(190.0, 180.0, 100.0, 20.0).unwrap()));
+    let (r, _, _) = act_on(&file_twice(), req);
+    assert_eq!(r.point, Some(Point { x: 254.0, y: 200.0 }), "{}", r.detail);
+}
+
+#[test]
+fn a_position_where_neither_is_now_stays_ambiguous() {
+    let req = file_by_label(Some(BoundingBox::new(800.0, 800.0, 100.0, 20.0).unwrap()));
+    let (r, sent, _) = act_on(&file_twice(), req);
+    assert_eq!(r.status, ActStatus::Ambiguous);
+    assert!(sent.is_empty());
+}
+
+#[test]
+fn two_neighbours_with_the_same_label_are_not_merged() {
+    // Two separate "OK" buttons side by side: a position near both doesn't pick one.
+    let eye = one(vec![
+        button("t1:1", "OK", 100.0, 100.0),
+        button("t1:2", "OK", 210.0, 100.0),
+    ]);
+    let (r, sent, _) = act_on(
+        &eye,
+        file_by_label(None).tap_label(
+            "OK",
+            Some(BoundingBox::new(150.0, 100.0, 100.0, 20.0).unwrap()),
+        ),
+    );
+    assert_eq!(r.status, ActStatus::Ambiguous, "{}", r.detail);
+    assert!(sent.is_empty());
+}
+
+#[test]
+fn one_control_found_twice_is_one_target() {
+    // The eye reports an icon and its text for the same control, overlapping.
+    let mut text = el("t1:3", "File", ElementRole::TextLabel, 210.0, 195.0, None);
+    text.confidence = 0.95;
+    let mut icon = el("t1:2", "File", ElementRole::Icon, 204.0, 190.0, None);
+    icon.confidence = 0.6;
+    let eye = one(vec![icon, text]);
+    let (r, sent, _) = act_on(&eye, file_by_label(None));
+    assert_eq!(
+        r.point,
+        Some(Point { x: 260.0, y: 205.0 }),
+        "the more confident one: {}",
+        r.detail
+    );
+    assert_eq!(sent.len(), 1);
+}
+
+trait TapLabel {
+    fn tap_label(self, label: &str, bounds: Option<BoundingBox>) -> Self;
+}
+
+impl TapLabel for ActRequest {
+    fn tap_label(mut self, label: &str, bounds: Option<BoundingBox>) -> Self {
+        self.target = Some(TargetRef {
+            bounds,
+            ..by_label(label)
+        });
+        self
+    }
+}
