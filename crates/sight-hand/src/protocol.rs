@@ -162,6 +162,10 @@ pub struct ActResult {
     pub changes: Option<ChangeSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approval_id: Option<String>,
+    /// True when the screen was already changing near the target before the step, so a
+    /// `Done` from `expect: change` may not be this step's doing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uncertain: bool,
     /// True when the backend only recorded the input and sent nothing.
     pub dry_run: bool,
     pub elapsed_ms: u64,
@@ -179,6 +183,7 @@ impl ActResult {
             after: None,
             changes: None,
             approval_id: None,
+            uncertain: false,
             dry_run: false,
             elapsed_ms: 0,
         }

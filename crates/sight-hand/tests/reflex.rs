@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sight_core::{
-    BoundingBox, CalibratedTarget, CoordinateSpace, ElementRole, FrameHealth, ObservationEnvelope,
+    BoundingBox, CalibratedTarget, Region, RegionKind, CoordinateSpace, ElementRole, FrameHealth, ObservationEnvelope,
     QueryResult, QueryStatus, SafePoint, SessionRevision, TierLevel, UiElement,
 };
 use sight_hand::backend::{BackendError, Button, DryRun, InputAction, InputBackend};
@@ -42,6 +42,9 @@ struct Script {
     /// Observations served so far, which makes each frame's sequence number.
     seq: Vec<u64>,
     queries: usize,
+    /// Each observe moves on one frame until this index: a screen changing on its own.
+    auto_until: usize,
+    regions: Vec<Region>,
 }
 
 #[derive(Clone)]
@@ -55,6 +58,8 @@ impl FakeEye {
             idx: 0,
             seq: (1..=n as u64).collect(),
             queries: 0,
+            auto_until: 0,
+            regions: Vec::new(),
         })))
     }
 
@@ -85,15 +90,18 @@ impl FakeEye {
             elements,
             dirty_regions: Vec::new(),
             groups: Vec::new(),
-            regions: Vec::new(),
+            regions: s.regions.clone(),
         }
     }
 }
 
 impl EyeApi for FakeEye {
     fn observe(&self, since: Option<RevRef>) -> Result<ObserveOutcome, EyeError> {
-        let s = self.0.lock().unwrap();
+        let mut s = self.0.lock().unwrap();
         let env = Self::envelope(&s);
+        if s.idx < s.auto_until {
+            s.idx += 1;
+        }
         if since == Some(RevRef { epoch: 1, sequence: env.revision.sequence }) {
             return Ok(ObserveOutcome::Unchanged);
         }
@@ -447,4 +455,99 @@ fn request_json_reads_naturally() {
     assert_eq!(req.expect(), Expect::LabelAppears("Reply".into()));
     let t: ActRequest = serde_json::from_str(r#"{"do":"type","text":"hi","expect":"change"}"#).unwrap();
     assert_eq!(t.expect(), Expect::Change);
+}
+
+fn window(id: &str, x: f32, y: f32, w: f32, h: f32) -> Region {
+    Region { id: id.into(), kind: RegionKind::Window, label: None, bounds: BoundingBox::new(x, y, w, h).unwrap() }
+}
+
+/// Two windows side by side: the mail window (left) and a chat window (right) that streams.
+fn two_windows(eye: &FakeEye) {
+    let mut s = eye.0.lock().unwrap();
+    s.regions = vec![window("mail", 0.0, 0.0, 1000.0, 1000.0), window("chat", 1200.0, 0.0, 1000.0, 1000.0)];
+}
+
+fn chat_line(n: usize) -> UiElement {
+    el(&format!("c{n}"), &format!("streamed line {n}"), ElementRole::TextLabel, 1300.0, 100.0 + 30.0 * n as f32, Some("chat"))
+}
+
+fn mail_screen(chat_lines: usize) -> Vec<UiElement> {
+    let mut v = vec![el("t1:1", "Compose", ElementRole::Button, 10.0, 10.0, Some("mail"))];
+    v.extend((0..chat_lines).map(chat_line));
+    v
+}
+
+#[test]
+fn changes_in_another_window_do_not_count() {
+    // The chat window keeps streaming; the click on Compose does nothing.
+    let frames = (0..40).map(|n| scene(mail_screen(n))).collect();
+    let eye = FakeEye::new(frames);
+    two_windows(&eye);
+    eye.0.lock().unwrap().auto_until = 39;
+    let (mut h, log, _) = hand(&eye, false);
+
+    let r = h.act(click("t1:1", "Compose"));
+
+    assert_eq!(r.status, ActStatus::NoEffect, "{}", r.detail);
+    assert_eq!(log.recorded().len(), 1);
+}
+
+#[test]
+fn changes_in_the_target_window_still_count() {
+    let mut opened = mail_screen(0);
+    opened.push(el("t1:5", "New message", ElementRole::TextLabel, 300.0, 300.0, Some("mail")));
+    let eye = FakeEye::new(vec![scene(mail_screen(0)), scene(opened)]);
+    two_windows(&eye);
+    let (mut h, _, _) = hand(&eye, true);
+
+    let r = h.act(click("t1:1", "Compose"));
+
+    assert_eq!(r.status, ActStatus::Done, "{}", r.detail);
+    assert!(!r.uncertain);
+    assert_eq!(r.changes.map(|c| c.added), Some(1));
+}
+
+#[test]
+fn a_window_already_changing_makes_done_uncertain() {
+    // Streaming text in the same window as the target.
+    let busy = |n: usize| {
+        let mut v = vec![el("t1:1", "Memory", ElementRole::Button, 10.0, 10.0, Some("mail"))];
+        v.extend((0..n).map(|i| el(&format!("s{i}"), &format!("token {i}"), ElementRole::TextLabel, 300.0, 100.0 + 30.0 * i as f32, Some("mail"))));
+        v
+    };
+    let frames = (0..40).map(|n| scene(busy(n))).collect();
+    let eye = FakeEye::new(frames);
+    two_windows(&eye);
+    eye.0.lock().unwrap().auto_until = 39;
+    let (mut h, _, _) = hand(&eye, false);
+
+    let r = h.act(click("t1:1", "Memory"));
+
+    // It may still see "a change", but it must say it can't tell whose.
+    if r.status == ActStatus::Done {
+        assert!(r.uncertain, "streaming in the target's window must make Done uncertain");
+    } else {
+        assert_eq!(r.status, ActStatus::NoEffect, "{}", r.detail);
+    }
+}
+
+#[test]
+fn label_already_on_screen_does_not_count_as_appearing() {
+    let mut screen = mail_screen(0);
+    screen.push(el("t1:2", "Save", ElementRole::Button, 500.0, 10.0, Some("mail")));
+    let mut menu = screen.clone();
+    menu.push(el("t1:3", "Save as", ElementRole::TextLabel, 20.0, 60.0, Some("mail")));
+
+    // Nothing happens: "Save" was already there, so this is NoEffect.
+    let eye = FakeEye::new(vec![scene(screen.clone())]);
+    let (mut h, _, _) = hand(&eye, false);
+    let mut req = click("t1:1", "Compose");
+    req.expect = Some(Expect::LabelAppears("save".into()));
+    assert_eq!(h.act(req.clone()).status, ActStatus::NoEffect);
+
+    // A new "Save as" shows up: that counts.
+    let eye = FakeEye::new(vec![scene(screen), scene(menu)]);
+    let (mut h, _, _) = hand(&eye, true);
+    let r = h.act(req);
+    assert_eq!(r.status, ActStatus::Done, "{}", r.detail);
 }

@@ -78,6 +78,13 @@ deferred: Win32 screen capture leaves the cursor out of frames, so the eye can't
 
 - Change detection compares element signatures (role, label, rounded box) between
   observations, not raw frames, so a blinking caret doesn't count as "something happened".
+- Change detection only looks at the target's window (from the eye's regions), grown by 24 px
+  for menus that hang off it, or 400 px around the target when no window was found. Before
+  acting, the hand takes three observations and masks out elements that changed on their own.
+  If any of those were inside the watched area, `Done` is marked `uncertain`. (Found on a live
+  test: a streaming chat window made a click that was never sent report `Done`.)
+- `label_appears` compares how many elements carry the label before and after, so a label that
+  was already on screen doesn't satisfy it.
 - The hand polls `observe` with `if_sequence` / `if_epoch` (cheap 304s) instead of holding the
   SSE watch stream; the eye only publishes when someone observes, so polling is what drives it.
 - Hand server: `127.0.0.1:48722`, bearer token like the eye's (`HAND_TOKEN`).
