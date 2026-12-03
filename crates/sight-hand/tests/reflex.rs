@@ -45,8 +45,9 @@ struct Script {
     /// Each observe moves on one frame until this index: a screen changing on its own.
     auto_until: usize,
     regions: Vec<Region>,
-    /// Dirty regions reported with frame `i` (vs the frame before it).
-    dirty: Vec<Vec<BoundingBox>>,
+    /// Dirty regions reported with frame `i` (vs the frame before it). `None`: worked out from
+    /// which elements differ from the frame before, like pixels would.
+    dirty: Vec<Option<Vec<BoundingBox>>>,
 }
 
 #[derive(Clone)]
@@ -62,7 +63,7 @@ impl FakeEye {
             queries: 0,
             auto_until: 0,
             regions: Vec::new(),
-            dirty: vec![Vec::new(); n],
+            dirty: vec![None; n],
         })))
     }
 
@@ -91,7 +92,19 @@ impl FakeEye {
             frame_height: 1080,
             health,
             elements,
-            dirty_regions: s.dirty[s.idx].clone(),
+            dirty_regions: s.dirty[s.idx].clone().unwrap_or_else(|| {
+                if s.idx == 0 {
+                    return Vec::new();
+                }
+                let (prev, cur) = (&s.frames[s.idx - 1].0, &s.frames[s.idx].0);
+                let same =
+                    |a: &UiElement, b: &UiElement| a.label == b.label && a.bounds == b.bounds;
+                cur.iter()
+                    .filter(|e| !prev.iter().any(|p| same(p, e)))
+                    .chain(prev.iter().filter(|p| !cur.iter().any(|e| same(p, e))))
+                    .map(|e| e.bounds)
+                    .collect()
+            }),
             groups: Vec::new(),
             regions: s.regions.clone(),
         }
@@ -780,13 +793,14 @@ fn a_change_with_no_new_text_still_counts() {
     // Ticking a checkbox: the element list is identical, only pixels inside its box change.
     let eye = FakeEye::new(vec![scene(checkbox_screen()), scene(checkbox_screen())]);
     two_windows(&eye);
-    eye.0.lock().unwrap().dirty[1] = vec![bb(96.0, 96.0, 32.0, 32.0)];
+    eye.0.lock().unwrap().dirty[1] = Some(vec![bb(96.0, 96.0, 32.0, 32.0)]);
     let (mut h, _, _) = hand(&eye, true);
 
     let r = h.act(click("t1:1", "Remember me"));
 
     assert_eq!(r.status, ActStatus::Done, "{}", r.detail);
     assert_eq!(r.changed_areas, vec![bb(96.0, 96.0, 32.0, 32.0)]);
+    assert!(r.target_only, "only the checkbox itself changed");
     assert_eq!(r.changes.map(|c| c.added + c.removed), Some(0));
 }
 
@@ -811,7 +825,7 @@ fn hover_highlight_is_not_mistaken_for_the_result() {
     let s = checkbox_screen();
     let eye = FakeEye::new(vec![scene(s.clone()), scene(s.clone()), scene(s)]);
     two_windows(&eye);
-    eye.0.lock().unwrap().dirty[1] = vec![bb(96.0, 96.0, 128.0, 32.0)];
+    eye.0.lock().unwrap().dirty[1] = Some(vec![bb(96.0, 96.0, 128.0, 32.0)]);
     let (mut h, log) = hover_hand(&eye);
 
     let r = h.act(click("t1:1", "Remember me"));
@@ -831,8 +845,8 @@ fn a_tick_after_a_hover_still_counts() {
     two_windows(&eye);
     {
         let mut st = eye.0.lock().unwrap();
-        st.dirty[1] = vec![bb(96.0, 96.0, 128.0, 32.0)];
-        st.dirty[2] = vec![bb(96.0, 96.0, 32.0, 32.0)];
+        st.dirty[1] = Some(vec![bb(96.0, 96.0, 128.0, 32.0)]);
+        st.dirty[2] = Some(vec![bb(96.0, 96.0, 32.0, 32.0)]);
     }
     let (mut h, _) = hover_hand(&eye);
 
@@ -846,7 +860,7 @@ fn a_tick_after_a_hover_still_counts() {
 fn pixels_changing_in_another_window_do_not_count() {
     let eye = FakeEye::new(vec![scene(checkbox_screen()), scene(checkbox_screen())]);
     two_windows(&eye);
-    eye.0.lock().unwrap().dirty[1] = vec![bb(1500.0, 500.0, 64.0, 32.0)];
+    eye.0.lock().unwrap().dirty[1] = Some(vec![bb(1500.0, 500.0, 64.0, 32.0)]);
     let (mut h, _, _) = hand(&eye, true);
 
     let r = h.act(click("t1:1", "Remember me"));
@@ -865,7 +879,7 @@ fn pixels_already_changing_before_the_click_are_masked() {
         let mut st = eye.0.lock().unwrap();
         st.auto_until = 39;
         for d in st.dirty.iter_mut().skip(1) {
-            *d = vec![bb(600.0, 600.0, 32.0, 32.0)];
+            *d = Some(vec![bb(600.0, 600.0, 32.0, 32.0)]);
         }
     }
     let (mut h, _, _) = hand(&eye, false);
@@ -873,4 +887,69 @@ fn pixels_already_changing_before_the_click_are_masked() {
     let r = h.act(click("t1:1", "Remember me"));
 
     assert_eq!(r.status, ActStatus::NoEffect, "{}", r.detail);
+}
+
+#[test]
+fn text_read_differently_without_pixel_changes_is_no_effect() {
+    // The eye re-reads a label one letter differently, but no pixels changed.
+    let mut reread = checkbox_screen();
+    reread[0].label = Some("Rernember me".into());
+    let eye = FakeEye::new(vec![scene(checkbox_screen()), scene(reread)]);
+    two_windows(&eye);
+    eye.0.lock().unwrap().dirty[1] = Some(Vec::new());
+    let (mut h, _, _) = hand(&eye, true);
+
+    let r = h.act(click("t1:1", "Remember me"));
+
+    assert_eq!(r.status, ActStatus::NoEffect, "{}", r.detail);
+}
+
+#[test]
+fn a_spinner_far_away_does_not_make_a_real_result_uncertain() {
+    // A spinner at (600, 600) changes on every frame. The click opens a menu at (100, 300).
+    let s = checkbox_screen();
+    let eye = FakeEye::new((0..5).map(|_| scene(s.clone())).collect());
+    two_windows(&eye);
+    {
+        let mut st = eye.0.lock().unwrap();
+        st.auto_until = 3;
+        for i in 1..=3 {
+            st.dirty[i] = Some(vec![bb(600.0, 600.0, 32.0, 32.0)]);
+        }
+        st.dirty[4] = Some(vec![
+            bb(600.0, 600.0, 32.0, 32.0),
+            bb(96.0, 288.0, 224.0, 160.0),
+        ]);
+    }
+    let (mut h, _, _) = hand(&eye, true);
+
+    let r = h.act(click("t1:1", "Remember me"));
+
+    assert_eq!(r.status, ActStatus::Done, "{}", r.detail);
+    assert!(!r.uncertain, "{}", r.detail);
+    assert!(!r.target_only);
+    assert_eq!(r.changed_areas, vec![bb(96.0, 288.0, 224.0, 160.0)]);
+}
+
+#[test]
+fn a_change_right_next_to_a_busy_spot_is_uncertain() {
+    // Streaming text: lines appear one under another, so the next line lands right below the
+    // ones that were already changing.
+    let s = checkbox_screen();
+    let eye = FakeEye::new((0..5).map(|_| scene(s.clone())).collect());
+    two_windows(&eye);
+    {
+        let mut st = eye.0.lock().unwrap();
+        st.auto_until = 3;
+        for i in 1..=3 {
+            st.dirty[i] = Some(vec![bb(300.0, 300.0 + 32.0 * i as f32, 400.0, 32.0)]);
+        }
+        st.dirty[4] = Some(vec![bb(300.0, 448.0, 400.0, 32.0)]);
+    }
+    let (mut h, _, _) = hand(&eye, true);
+
+    let r = h.act(click("t1:1", "Remember me"));
+
+    assert_eq!(r.status, ActStatus::Done, "{}", r.detail);
+    assert!(r.uncertain, "{}", r.detail);
 }

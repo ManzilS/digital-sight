@@ -83,8 +83,13 @@ deferred: Win32 screen capture leaves the cursor out of frames, so the eye can't
   acting, the hand takes three observations and masks out elements that changed on their own.
   If any of those were inside the watched area, `Done` is marked `uncertain`. (Found on a live
   test: a streaming chat window made a click that was never sent report `Done`.)
-- `change` is decided by the eye's `dirty_regions` (pixel changes from the Tier 0 tile diff),
-  added up over each new observation after the step, or by elements appearing/disappearing.
+- `change` is decided only by the eye's `dirty_regions` (pixel changes from the Tier 0 tile
+  diff), added up over each new observation after the step. Element differences alone don't
+  count: on a live test, OCR re-reading a static screen produced `+1/-1` and a false `Done`.
+- `uncertain` is set when a change lands within 64 px of an already-changing spot, not merely
+  when something in the window was busy (a live File-menu click was wrongly marked uncertain).
+- `target_only` is set when every changed pixel is on the target (within a 32 px tile): a
+  live click on an already-selected tab changed only the tab's own look.
   Pixel changes catch results with no new text (a checkbox tick, a control graying out).
   Dirty regions seen while sampling before the step are masked as already-changing spots.
 - Hover: the hand moves the pointer to the target, waits 150 ms, and takes the first look

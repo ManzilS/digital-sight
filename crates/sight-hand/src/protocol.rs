@@ -170,6 +170,10 @@ pub struct ActResult {
     /// `Done` from `expect: change` may not be this step's doing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uncertain: bool,
+    /// True when the only pixels that changed are on the target itself: a pressed look, a
+    /// highlight, or a real result like a checkbox tick. The hand can't tell which.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub target_only: bool,
     /// True when the backend only recorded the input and sent nothing.
     pub dry_run: bool,
     pub elapsed_ms: u64,
@@ -189,6 +193,7 @@ impl ActResult {
             changed_areas: Vec::new(),
             approval_id: None,
             uncertain: false,
+            target_only: false,
             dry_run: false,
             elapsed_ms: 0,
         }

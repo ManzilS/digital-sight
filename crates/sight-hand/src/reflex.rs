@@ -194,7 +194,11 @@ impl Hand {
                 }
             }
         }
-        let watch = Watch { area, busy };
+        let watch = Watch {
+            area,
+            busy,
+            target: element.as_ref().map(|e| e.bounds),
+        };
 
         // 5. Act.
         let actions = build_actions(req, point)?;
@@ -371,7 +375,6 @@ impl Hand {
         if *expect == Expect::None {
             return ActResult::new(ActStatus::Done, "input sent");
         }
-        let before_sig = signature(baseline, watch);
         let want = match expect {
             Expect::LabelAppears(text) => gates::normalize(text),
             _ => String::new(),
@@ -394,21 +397,29 @@ impl Hand {
                                 changed_areas.push(*b);
                             }
                         }
-                        let changes = diff(&before_sig, &signature(&env, watch));
+                        // Only pixels count as "something changed". Element lists alone
+                        // aren't trusted: re-reading the same text can differ by a letter.
                         let met = match expect {
-                            Expect::Change => {
-                                !changed_areas.is_empty() || changes.added + changes.removed > 0
-                            }
+                            Expect::Change => !changed_areas.is_empty(),
                             Expect::LabelAppears(_) => count_labels(&env, &want) > before_count,
                             Expect::None => true,
                         };
                         if met {
+                            // What appeared or disappeared where the pixels changed.
+                            let changes = diff(
+                                &signature_in(baseline, &changed_areas),
+                                &signature_in(&env, &changed_areas),
+                            );
                             let mut r = ActResult::new(ActStatus::Done, "expected result seen");
-                            // Parts of the watched area were already changing before the
-                            // step, so this change may not be ours.
-                            if *expect == Expect::Change && watch.busy_in_area() {
+                            if *expect == Expect::Change && watch.target_only(&changed_areas) {
+                                r.target_only = true;
+                                r.detail = "only the target itself changed (a pressed look, a tick or a highlight); observe if that matters".into();
+                            }
+                            // The change sits next to a spot that was already changing, so it
+                            // may not be ours.
+                            if *expect == Expect::Change && watch.near_busy(&changed_areas) {
                                 r.uncertain = true;
-                                r.detail = "something changed, but parts of the window were already changing before the step; check with label_appears or observe again".into();
+                                r.detail = "something changed next to a spot that was already changing before the step, so it may not be this step; check with label_appears or observe again".into();
                             }
                             r.after = Some(last);
                             r.changes = Some(changes);
@@ -508,6 +519,8 @@ pub fn labels_match(seen: Option<&str>, wanted: &str) -> bool {
 pub struct Watch {
     pub area: Option<BoundingBox>,
     pub busy: Vec<BoundingBox>,
+    /// The target's own box.
+    pub target: Option<BoundingBox>,
 }
 
 impl Watch {
@@ -525,10 +538,26 @@ impl Watch {
         touches && !self.busy.iter().any(|z| contains(z, cx, cy))
     }
 
-    fn busy_in_area(&self) -> bool {
-        self.busy
-            .iter()
-            .any(|z| self.area.is_none_or(|a| overlaps(&a, z)))
+    /// Any changed box near (within two tiles of) a spot that was already changing.
+    fn near_busy(&self, changed: &[BoundingBox]) -> bool {
+        changed.iter().any(|c| {
+            let near = grow(c, NEAR_BUSY);
+            self.busy.iter().any(|z| overlaps(&near, z))
+        })
+    }
+
+    /// Every changed box sits on the target itself (within a tile, since the eye diffs in
+    /// 32 px tiles).
+    fn target_only(&self, changed: &[BoundingBox]) -> bool {
+        let Some(t) = self.target else { return false };
+        let t = grow(&t, TILE);
+        !changed.is_empty()
+            && changed.iter().all(|c| {
+                c.x >= t.x
+                    && c.y >= t.y
+                    && c.x + c.width <= t.x + t.width
+                    && c.y + c.height <= t.y + t.height
+            })
     }
 }
 
@@ -538,6 +567,10 @@ const WINDOW_MARGIN: f32 = 24.0;
 const TARGET_REACH: f32 = 400.0;
 /// Margin around a spot that was changing on its own.
 const BUSY_MARGIN: f32 = 8.0;
+/// The eye's tile size: dirty regions snap to it.
+const TILE: f32 = 32.0;
+/// How close a change has to be to an already-changing spot to be in doubt.
+const NEAR_BUSY: f32 = 64.0;
 
 /// The part of the screen a step on `el` is expected to change: its window, or the area around
 /// it when the eye didn't find its window.
@@ -608,6 +641,19 @@ fn signature(env: &ObservationEnvelope, watch: &Watch) -> Sig {
     sig
 }
 
+/// Elements overlapping any of `areas`.
+fn signature_in(env: &ObservationEnvelope, areas: &[BoundingBox]) -> Sig {
+    let mut sig: Sig = HashMap::new();
+    for e in env
+        .elements
+        .iter()
+        .filter(|e| areas.iter().any(|a| overlaps(a, &e.bounds)))
+    {
+        sig.entry(sig_key(e)).or_insert((0, e.bounds)).0 += 1;
+    }
+    sig
+}
+
 fn diff(before: &Sig, after: &Sig) -> ChangeSummary {
     let mut added = 0;
     let mut removed = 0;
@@ -625,6 +671,7 @@ fn changed_boxes(a: &ObservationEnvelope, b: &ObservationEnvelope) -> Vec<Boundi
     let everything = Watch {
         area: None,
         busy: Vec::new(),
+        target: None,
     };
     let (sa, sb) = (signature(a, &everything), signature(b, &everything));
     let mut out = Vec::new();
