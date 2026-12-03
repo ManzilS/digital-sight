@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use sight_core::{ElementRole, UiElement};
+use sight_core::UiElement;
 
 use crate::backend::parse_combo;
 use crate::protocol::{ActRequest, ActionKind};
@@ -15,6 +15,7 @@ use crate::protocol::{ActRequest, ActionKind};
 /// Words that mark a control whose click can't be undone.
 const GATED_WORDS: &[&str] = &[
     "send",
+    "resend",
     "submit",
     "delete",
     "remove",
@@ -29,6 +30,11 @@ const GATED_WORDS: &[&str] = &[
     "post",
     "transfer",
     "unsubscribe",
+    "accept",
+    "agree",
+    "allow",
+    "uninstall",
+    "reset",
 ];
 
 /// Key combos that send or submit in common apps.
@@ -44,8 +50,8 @@ pub fn normalize(text: &str) -> String {
 
 pub fn is_password_field(el: &UiElement) -> bool {
     let label = el.label.as_deref().map(normalize).unwrap_or_default();
-    let looks_like = label.split(' ').any(|w| w == "password" || w == "passcode");
-    looks_like && matches!(el.role, ElementRole::TextBox | ElementRole::Unknown)
+    // Any role: clicking a "Password" label usually focuses its field.
+    label.split(' ').any(|w| w == "password" || w == "passcode")
 }
 
 /// What a gate decided about a step.
@@ -68,11 +74,11 @@ pub fn check(req: &ActRequest, element: Option<&UiElement>) -> GateCheck {
                 );
             }
         }
-        // Typing ends in Enter on a single line can submit a form.
-        if req.text.as_deref().is_some_and(|t| t.ends_with('\n')) {
+        // Enter anywhere in the text can submit a form (or send a chat message mid-way).
+        if req.text.as_deref().is_some_and(|t| t.contains('\n')) {
             return GateCheck::NeedsUser {
                 key: format!("type-enter|{}", req.text.as_deref().unwrap_or_default()),
-                reason: "typing that ends with Enter can submit".into(),
+                reason: "the text contains Enter, which can submit or send".into(),
             };
         }
     }
@@ -223,6 +229,9 @@ impl Approvals {
     pub fn handle_console_line(&self, line: &str) -> Option<String> {
         let mut parts = line.split_whitespace();
         let verb = parts.next()?.to_ascii_lowercase();
+        if !matches!(verb.as_str(), "y" | "yes" | "n" | "no") {
+            return None;
+        }
         let id = match parts.next() {
             Some(id) => id.to_string(),
             None => {

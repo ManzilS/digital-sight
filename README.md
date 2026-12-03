@@ -213,7 +213,22 @@ For each step the hand waits for a `Clear` frame, uses the element if the same i
 
 `expect` is `"change"`, `"none"` or `{"label_appears": "Sent"}`. `change` is judged only from the eye's `dirty_regions` (where pixels changed), added up over every observation after the step, so a checkbox tick or a button graying out counts even with no new text. Element lists alone don't count, because the eye can read the same text a letter differently from one frame to the next; `changes` only summarizes what appeared or disappeared where pixels changed. It only looks at the target's window (or the area around the target when the eye didn't find its window), and ignores spots that were already changing before the step, like streaming text or a clock. Before clicking, the hand moves the pointer onto the target and waits for hover effects to settle, so a button lighting up under the pointer isn't taken for the result. The answer lists `changed_areas`: where pixels changed. If a change lands within 64 px of a spot that was already changing (like the next line of streaming text), `Done` comes with `"uncertain": true`, because it may not be this step's; use `label_appears` there. If the only pixels that changed are on the target itself, `Done` comes with `"target_only": true`: that's either a real result (a tick) or just a pressed look, and the hand can't tell which. `label_appears` only counts a label that wasn't already on screen as often before the step. Answers have a `status`: `Done`, `NoEffect`, `TargetLost`, `Ambiguous`, `FrameUnstable`, `NeedsUser`, `Stale`, `Rejected` or `Error`.
 
-**Safety gates.** Clicking a control labeled send, submit, delete, remove, trash, discard, buy, pay, purchase, checkout, confirm, publish, post, transfer, unsubscribe or "place order", pressing `ctrl+enter` or `alt+s`, and typing text that ends in Enter return `NeedsUser` with an `approval_id`. A person approves it by typing `y <id>` in the hand's console; then the agent retries with the `approval_id`. Approvals are single use, cover only that step, and expire after 5 minutes. The hand never types into a password field. The gates read labels, so they catch the common cases, not every one.
+**Safety gates.** Clicking a control labeled send, resend, submit, delete, remove, trash, discard, buy, pay, purchase, checkout, confirm, publish, post, transfer, unsubscribe, accept, agree, allow, uninstall, reset or "place order", pressing `ctrl+enter` or `alt+s`, and typing text that contains Enter return `NeedsUser` with an `approval_id`. A person approves it by typing `y <id>` in the hand's console; then the agent retries with the `approval_id`. Approvals are single use, cover only that step, and expire after 5 minutes. The hand never types into anything labeled password or passcode. The gates read English labels, so they catch the common cases, not every one: known gaps are pinned as `known_gap_*` tests in `tests/battery_gates.rs`.
+
+**Tests.** `cargo test -p sight-hand` runs 133 tests:
+
+| File | What it covers |
+|---|---|
+| `tests/reflex.rs` | The core loop against a scripted fake eye. |
+| `tests/battery_targets.rs` | Finding the target: labels, ids and revisions, lookups, parts, points, monitor offsets. |
+| `tests/battery_actions.rs` | Every kind of step, malformed steps and JSON, timeouts. |
+| `tests/battery_gates.rs` | Gated words, password fields, Enter in text, shortcuts, approvals and the console. |
+| `tests/battery_failures.rs` | The eye going away before, during and after a step; bad frames; input that fails. |
+| `tests/battery_verify.rs` | Deciding whether a step worked: timing, window edges, busy screens, `label_appears`. |
+| `tests/server_http.rs` | The HTTP API: tokens, loopback hosts, web-page origins, approvals, one step at a time. |
+| `tests/e2e_eye.rs` | The hand against the real eye over HTTP with `test-set/` images (dry run). |
+
+`tools/hand_live_battery.ps1` runs the eye and two hands on Windows against a Notepad window: API guards, dry runs on the live screen, then real input (new tab, typing read back, menus, right-click, scroll, held Enter). Real input only goes to Notepad; the script checks Notepad is in front before each real step and stops real input if it isn't. `-DryRunOnly` skips real input.
 
 | Setting | Default | |
 |---|---|---|

@@ -47,13 +47,16 @@ frame, and confirming the action changed something.
 
 Hard-coded, in the hand:
 
-- Targets whose label reads as send, submit, delete, remove, buy, pay, purchase, checkout,
-  confirm, publish or post, and text fields that look like password fields, return `NeedsUser`
-  with an approval id.
+- Targets whose label reads as send, resend, submit, delete, remove, trash, discard, buy, pay,
+  purchase, checkout, confirm, publish, post, transfer, unsubscribe, accept, agree, allow,
+  uninstall, reset or "place order"; `ctrl+enter` and `alt+s`; and typed text containing Enter
+  return `NeedsUser` with an approval id. (The test battery found that Enter mid-text, "Resend"
+  and terms buttons slipped through; fixed.)
 - Approval comes from a person at the hand's own console (`y` to the printed prompt). The agent
   cannot approve over the API; it can only retry the step with the approval id after a person
   said yes. Approvals are single use and expire.
-- Typing into a password field is always refused.
+- Typing into anything labeled password or passcode is always refused, whatever its role (a
+  "Password" label usually focuses its field).
 
 ## Input backends
 

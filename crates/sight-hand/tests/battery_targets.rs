@@ -1,0 +1,331 @@
+//! Battery: finding the target and turning it into a point.
+
+mod common;
+
+use common::*;
+use sight_core::{ElementPart, PartKind};
+
+fn act_on(eye: &FakeEye, req: ActRequest) -> (ActResult, Vec<InputAction>, usize) {
+    let (mut h, log, _) = hand(eye, false);
+    let r = h.act(req);
+    (r, sent(&log), eye.queries())
+}
+
+// ---- normal use ----
+
+#[test]
+fn normal_click_by_id_and_label() {
+    let eye = one(vec![button("t1:1", "Compose", 10.0, 10.0)]);
+    let (r, sent, queries) = act_on(&eye, click("t1:1", "Compose"));
+    assert_eq!(r.point, Some(Point { x: 60.0, y: 20.0 }));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(queries, 0);
+}
+
+#[test]
+fn normal_click_by_label_only() {
+    let eye = one(vec![button("t1:1", "Compose", 10.0, 10.0)]);
+    let mut req = step(ActionKind::Click);
+    req.target = Some(by_label("Compose"));
+    let (r, sent, queries) = act_on(&eye, req);
+    assert_eq!(r.point, Some(Point { x: 60.0, y: 20.0 }));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(queries, 1);
+}
+
+// ---- labels ----
+
+#[test]
+fn label_match_ignores_case_spacing_and_punctuation() {
+    let eye = one(vec![button("t1:1", "Compose", 10.0, 10.0)]);
+    let (r, _, queries) = act_on(&eye, click("t1:1", "  COMPOSE!! "));
+    assert!(r.point.is_some(), "{}", r.detail);
+    assert_eq!(queries, 0, "should match on the fast path");
+}
+
+#[test]
+fn unicode_labels_match() {
+    let eye = one(vec![button("t1:1", "Envoyer → Ünïcode", 10.0, 10.0)]);
+    let (r, _, queries) = act_on(&eye, click("t1:1", "envoyer ÜNÏCODE"));
+    assert!(r.point.is_some(), "{}", r.detail);
+    assert_eq!(queries, 0);
+}
+
+#[test]
+fn a_one_letter_misread_is_not_a_match() {
+    // Exact match after normalizing: the eye reading "Cornpose" isn't trusted as "Compose".
+    let eye = one(vec![button("t1:1", "Cornpose", 10.0, 10.0)]);
+    let (r, sent, _) = act_on(&eye, click("t1:1", "Compose"));
+    assert_eq!(r.status, ActStatus::TargetLost, "{}", r.detail);
+    assert!(sent.is_empty());
+}
+
+#[test]
+fn blank_label_and_no_id_is_stale() {
+    let eye = one(vec![button("t1:1", "Compose", 10.0, 10.0)]);
+    let mut req = step(ActionKind::Click);
+    req.target = Some(by_label("   "));
+    let (r, sent, _) = act_on(&eye, req);
+    assert_eq!(r.status, ActStatus::Stale);
+    assert!(sent.is_empty());
+}
+
+#[test]
+fn label_not_on_screen_is_target_lost() {
+    let eye = one(vec![button("t1:1", "Compose", 10.0, 10.0)]);
+    let mut req = step(ActionKind::Click);
+    req.target = Some(by_label("Inbox"));
+    let (r, sent, _) = act_on(&eye, req);
+    assert_eq!(r.status, ActStatus::TargetLost);
+    assert!(sent.is_empty());
+}
+
+// ---- ids and revisions ----
+
+#[test]
+fn id_alone_is_trusted_on_the_same_frame() {
+    let eye = one(vec![button("t1:1", "Compose", 10.0, 10.0)]);
+    let mut req = click("t1:1", "x");
+    req.target.as_mut().unwrap().label = None; // rev (1, 1) is the current frame
+    let (r, sent, _) = act_on(&eye, req);
+    assert_ne!(r.status, ActStatus::Stale, "{}", r.detail);
+    assert_eq!(sent.len(), 1);
+}
+
+#[test]
+fn id_alone_without_a_rev_is_stale() {
+    let eye = one(vec![button("t1:1", "Compose", 10.0, 10.0)]);
+    let mut req = click("t1:1", "x");
+    let t = req.target.as_mut().unwrap();
+    t.label = None;
+    t.rev = None;
+    let (r, sent, _) = act_on(&eye, req);
+    assert_eq!(r.status, ActStatus::Stale);
+    assert!(sent.is_empty());
+}
+
+#[test]
+fn id_gone_but_label_present_is_found_again() {
+    let eye = one(vec![button("t1:9", "Compose", 400.0, 10.0)]);
+    let (r, _, queries) = act_on(&eye, click("t1:1", "Compose"));
+    assert_eq!(r.point, Some(Point { x: 450.0, y: 20.0 }));
+    assert_eq!(queries, 1);
+}
+
+// ---- lookups ----
+
+#[test]
+fn region_filter_that_removes_everything_is_target_lost() {
+    let eye = one(vec![el(
+        "t1:1",
+        "Compose",
+        ElementRole::Button,
+        10.0,
+        10.0,
+        Some("mail"),
+    )]);
+    let mut req = step(ActionKind::Click);
+    req.target = Some(TargetRef {
+        region: Some("chat".into()),
+        ..by_label("Compose")
+    });
+    let (r, sent, _) = act_on(&eye, req);
+    assert_eq!(r.status, ActStatus::TargetLost);
+    assert!(sent.is_empty());
+}
+
+#[test]
+fn eye_says_found_with_several_candidates_takes_its_first() {
+    let eye = one(vec![
+        button("t1:1", "Compose", 10.0, 10.0),
+        button("t1:2", "Compose", 500.0, 10.0),
+    ]);
+    eye.0.lock().unwrap().query_status = Some(QueryStatus::Found);
+    let mut req = step(ActionKind::Click);
+    req.target = Some(by_label("Compose"));
+    let (r, _, _) = act_on(&eye, req);
+    assert_eq!(r.point, Some(Point { x: 60.0, y: 20.0 }));
+}
+
+#[test]
+fn eye_says_ambiguous_returns_every_candidate() {
+    let eye = one(vec![
+        button("t1:1", "OK", 10.0, 10.0),
+        button("t1:2", "OK", 500.0, 10.0),
+        button("t1:3", "OK", 900.0, 10.0),
+    ]);
+    let mut req = step(ActionKind::Click);
+    req.target = Some(by_label("OK"));
+    let (r, sent, _) = act_on(&eye, req);
+    assert_eq!(r.status, ActStatus::Ambiguous);
+    assert_eq!(r.candidates.len(), 3);
+    assert!(sent.is_empty());
+}
+
+#[test]
+fn lookup_during_an_unstable_frame_is_frame_unstable() {
+    let eye = one(vec![button("t1:1", "Compose", 10.0, 10.0)]);
+    eye.0.lock().unwrap().query_status = Some(QueryStatus::FrameUnstable);
+    let mut req = step(ActionKind::Click);
+    req.target = Some(by_label("Compose"));
+    let (r, sent, _) = act_on(&eye, req);
+    assert_eq!(r.status, ActStatus::FrameUnstable);
+    assert!(sent.is_empty());
+}
+
+#[test]
+fn lookup_on_a_stale_eye_is_stale() {
+    let eye = one(vec![button("t1:1", "Compose", 10.0, 10.0)]);
+    eye.0.lock().unwrap().query_status = Some(QueryStatus::Stale);
+    let mut req = step(ActionKind::Click);
+    req.target = Some(by_label("Compose"));
+    let (r, sent, _) = act_on(&eye, req);
+    assert_eq!(r.status, ActStatus::Stale);
+    assert!(sent.is_empty());
+}
+
+#[test]
+fn many_elements_still_take_the_fast_path() {
+    let mut els: Vec<UiElement> = (0..2000)
+        .map(|i| {
+            button(
+                &format!("t1:{i}"),
+                &format!("row {i}"),
+                (i % 20) as f32 * 100.0,
+                (i / 20) as f32 * 25.0,
+            )
+        })
+        .collect();
+    els.push(button("t1:target", "Compose", 5.0, 5.0));
+    let eye = one(els);
+    let (r, _, queries) = act_on(&eye, click("t1:target", "Compose"));
+    assert_eq!(r.point, Some(Point { x: 55.0, y: 15.0 }));
+    assert_eq!(queries, 0);
+}
+
+// ---- parts ----
+
+fn shortcut() -> UiElement {
+    let mut e = el("t1:1", "Recycle Bin", ElementRole::Icon, 0.0, 0.0, None);
+    e.bounds = BoundingBox::new(0.0, 0.0, 70.0, 70.0).unwrap();
+    e.safe_point = Some(SafePoint::new(35.0, 25.0, 2.0).unwrap());
+    e.parts = vec![
+        ElementPart::new(
+            PartKind::Icon,
+            None,
+            BoundingBox::new(0.0, 0.0, 70.0, 50.0).unwrap(),
+        ),
+        ElementPart::new(
+            PartKind::Text,
+            Some("Recycle Bin".into()),
+            BoundingBox::new(2.0, 52.0, 66.0, 16.0).unwrap(),
+        ),
+    ];
+    e
+}
+
+#[test]
+fn part_text_aims_at_the_caption() {
+    let eye = one(vec![shortcut()]);
+    let mut req = click("t1:1", "Recycle Bin");
+    req.target.as_mut().unwrap().part = Some(PartKind::Text);
+    let (r, _, _) = act_on(&eye, req);
+    let p = r.point.unwrap();
+    assert!(
+        p.y >= 52.0 && p.y <= 68.0,
+        "should click the caption, got {p:?}"
+    );
+}
+
+#[test]
+fn asking_for_a_part_the_element_lacks_keeps_the_element() {
+    let eye = one(vec![button("t1:1", "Compose", 10.0, 10.0)]);
+    let mut req = click("t1:1", "Compose");
+    req.target.as_mut().unwrap().part = Some(PartKind::Text);
+    let (r, _, _) = act_on(&eye, req);
+    assert_eq!(r.point, Some(Point { x: 60.0, y: 20.0 }));
+}
+
+// ---- points ----
+
+#[test]
+fn no_safe_point_uses_the_box_center() {
+    let mut b = button("t1:1", "Compose", 10.0, 10.0);
+    b.safe_point = None;
+    let eye = one(vec![b]);
+    let (r, _, _) = act_on(&eye, click("t1:1", "Compose"));
+    assert_eq!(r.point, Some(Point { x: 60.0, y: 20.0 }));
+}
+
+#[test]
+fn a_safe_point_outside_its_box_is_pulled_inside() {
+    let mut b = button("t1:1", "Compose", 10.0, 10.0);
+    b.safe_point = Some(SafePoint::new(5000.0, -50.0, 0.0).unwrap());
+    let eye = one(vec![b]);
+    let (r, _, _) = act_on(&eye, click("t1:1", "Compose"));
+    assert_eq!(r.point, Some(Point { x: 109.0, y: 10.0 }));
+}
+
+#[test]
+fn raw_pixels_turned_off_refuses_uncalibrated_targets() {
+    let eye = one(vec![button("t1:1", "Compose", 10.0, 10.0)]);
+    let log = DryRun::quiet();
+    let cfg = HandConfig {
+        allow_raw_pixels: false,
+        ..fast_cfg()
+    };
+    let (mut h, _) = hand_with(&eye, Box::new(log.clone()), cfg);
+    let r = h.act(click("t1:1", "Compose"));
+    assert_eq!(r.status, ActStatus::Rejected);
+    assert!(log.recorded().is_empty(), "not even a pointer move");
+}
+
+#[test]
+fn calibrated_in_raw_space_uses_the_safe_point() {
+    let mut b = button("t1:1", "Compose", 10.0, 10.0);
+    b.calibrated = Some(CalibratedTarget {
+        target_x: 9999.0,
+        target_y: 9999.0,
+        space: CoordinateSpace::RawFramePixels,
+        reprojection_error: 0.0,
+        transform_version: 1,
+        calibrated_bounds: None,
+    });
+    let eye = one(vec![b]);
+    let (r, _, _) = act_on(&eye, click("t1:1", "Compose"));
+    assert_eq!(r.point, Some(Point { x: 60.0, y: 20.0 }));
+}
+
+#[test]
+fn a_monitor_left_of_the_main_one_gives_negative_points() {
+    let eye = one(vec![button("t1:1", "Compose", 10.0, 10.0)]);
+    let cfg = HandConfig {
+        origin: (-2560.0, -97.0),
+        ..fast_cfg()
+    };
+    let (mut h, _) = hand_with(&eye, Box::new(DryRun::quiet()), cfg);
+    let r = h.act(click("t1:1", "Compose"));
+    assert_eq!(
+        r.point,
+        Some(Point {
+            x: -2500.0,
+            y: -77.0
+        })
+    );
+}
+
+#[test]
+fn the_pointer_moves_to_the_same_point_it_clicks() {
+    let eye = one(vec![button("t1:1", "Compose", 10.0, 10.0)]);
+    let (mut h, log, _) = hand(&eye, false);
+    h.act(click("t1:1", "Compose"));
+    let rec = log.recorded();
+    assert_eq!(rec.len(), 2);
+    let InputAction::Move { at: moved } = rec[0] else {
+        panic!("first should be a move: {rec:?}")
+    };
+    let InputAction::Click { at: clicked, .. } = rec[1] else {
+        panic!("second should be a click: {rec:?}")
+    };
+    assert_eq!(moved, clicked);
+}
