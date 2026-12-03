@@ -20,6 +20,10 @@ if ($Select -ge 0) {
     if ($Select -lt $all.Count) {
         $all[$Select].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
         Start-Sleep -Milliseconds 300
+        # Selecting a tab leaves the keyboard on the tab strip; put it in the tab's text.
+        $shown = @($root.FindAll($Scope::Descendants, (ByType $CT::Document)) |
+                Where-Object { -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 0 }) | Select-Object -First 1
+        if ($shown) { $shown.SetFocus(); Start-Sleep -Milliseconds 150 }
     }
 }
 $tabs = @($root.FindAll($Scope::Descendants, (ByType $CT::TabItem)) | ForEach-Object {

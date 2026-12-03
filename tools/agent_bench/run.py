@@ -488,7 +488,7 @@ def run_task(rig: Rig, pad: Notepad, model: Model, task: dict, log, baseline: di
 
 
 # Text this project's tests and benchmarks put in Notepad.
-TEST_MARKERS = ("sight hand battery", "sight 9999", "hello from sight-hand", "Ça va", "Meeting moved", "old draft text",
+TEST_MARKERS = ("sight hand battery", "abc fff", "sight y", "old draft text", "right click me", "Add", "sight 9999", "hello from sight-hand", "Ça va", "Meeting moved", "old draft text",
                 "final version", "quarterly numbers", "right click me", "alpha", "beta", "hello", "cleanup probe",
                 "The quick brown fox", "abc def", "aaa bbb", "emoji", "symbols", "日本語", "tabs\tand", "tab\there",
                 "hello world 123456")
