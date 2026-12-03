@@ -1,5 +1,6 @@
-/target/
-/models/
+target/
+/eye/models/
+/eye/models_*/
 /trash/
 *.rs.bk
 .vs/
@@ -8,7 +9,6 @@
 *.suo
 
 # bench: the latest run is regenerated on every run
-/bench/results/latest.json
-/bench/results/seq_latest.json
+/eye/bench/results/latest.json
+/eye/bench/results/seq_latest.json
 .claude/launch.json
-/models_*/

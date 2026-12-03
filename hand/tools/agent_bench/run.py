@@ -6,12 +6,14 @@ the eye reports inside the Notepad window, and replies with one JSON action, whi
 carries out. Results are checked against Notepad's real state through UI Automation, not the
 model's word.
 
-Windows only. Needs the release builds of sight-server and sight-hand, LM Studio with its
+Windows only. Needs the release builds of sight-server (in ../eye) and sight-hand, LM Studio with its
 `lms` command, and a Notepad window. Real input goes to Notepad only: the benchmark offers the
 model nothing outside the Notepad window, checks Notepad is in front before every step, and
 refuses Notepad's own close/minimize/maximize buttons.
 
-    python tools/agent_bench/run.py --models qwen3-0.6b google/gemma-3-4b
+    cd eye && cargo build --release -p sight-server
+    cd hand && cargo build --release
+    python hand/tools/agent_bench/run.py --models qwen3-0.6b google/gemma-3-4b
 """
 
 from __future__ import annotations
@@ -31,7 +33,8 @@ import urllib.error
 import urllib.request
 from ctypes import wintypes
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
+ROOT = pathlib.Path(__file__).resolve().parents[2]  # hand/
+EYE_DIR = ROOT.parent / "eye"  # the eye runs from its own folder (it finds models/ there)
 HERE = pathlib.Path(__file__).resolve().parent
 EYE = "http://127.0.0.1:48721"
 HAND = "http://127.0.0.1:48723"
@@ -190,9 +193,8 @@ class Rig:
     def __init__(self, logdir: pathlib.Path) -> None:
         self.eye_tok = secrets.token_hex(16)
         self.hand_tok = secrets.token_hex(16)
-        rel = ROOT / "target" / "release"
         env = {**os.environ, "SIGHT_TOKEN": self.eye_tok}
-        self.eye = subprocess.Popen([str(rel / "sight-server.exe")], cwd=ROOT, env=env,
+        self.eye = subprocess.Popen([str(EYE_DIR / "target" / "release" / "sight-server.exe")], cwd=EYE_DIR, env=env,
                                     stdout=open(logdir / "eye.log", "w"), stderr=subprocess.STDOUT)
         wait_up(f"{EYE}/health")
         _, s = http("POST", f"{EYE}/sessions", {"mode": "screen"}, self.eye_tok)
@@ -201,7 +203,7 @@ class Rig:
                "HAND_BACKEND": "win32", "HAND_EYE_SESSION": self.session,
                # The hand refuses every input unless Notepad is the window in front.
                "HAND_WINDOW": "Notepad"}
-        self.hand = subprocess.Popen([str(rel / "sight-hand.exe")], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+        self.hand = subprocess.Popen([str(ROOT / "target" / "release" / "sight-hand.exe")], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                                      stdout=open(logdir / "hand.log", "w"), stderr=subprocess.STDOUT)
         wait_up(f"{HAND}/health")
         self.backend = http("GET", f"{EYE}/health")[1]["tier1"]["backend_name"]

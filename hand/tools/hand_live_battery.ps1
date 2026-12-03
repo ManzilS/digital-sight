@@ -6,22 +6,26 @@ Real input only ever goes to Notepad: before each real step the script checks th
 the window in front, and skips every remaining real step if it isn't. Keys that could send or
 submit are only tried through the gate (they come back NeedsUser and are never pressed).
 
-Usage (from the repo root, after `cargo build --release -p sight-server -p sight-hand`):
-    pwsh -File tools/hand_live_battery.ps1
-    pwsh -File tools/hand_live_battery.ps1 -DryRunOnly     # no real input at all
+Usage, after building both (`cargo build --release -p sight-server` in eye/, `cargo build --release` in hand/):
+    pwsh -File hand/tools/hand_live_battery.ps1
+    pwsh -File hand/tools/hand_live_battery.ps1 -DryRunOnly     # no real input at all
 
 Leaves one Notepad tab with the battery's text in it (unsaved), so nothing of yours is closed.
 #>
 param(
-    [string]$Repo = (Split-Path -Parent $PSScriptRoot),
+    [string]$Hand = (Split-Path -Parent $PSScriptRoot),
+    [string]$Eye = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'eye'),
     [switch]$DryRunOnly,
     [switch]$KeepRunning
 )
 
 $ErrorActionPreference = 'Stop'
-$exe = Join-Path $Repo 'target\release'
-foreach ($bin in 'sight-server.exe', 'sight-hand.exe') {
-    if (-not (Test-Path (Join-Path $exe $bin))) { throw "missing $bin; run: cargo build --release -p sight-server -p sight-hand" }
+$bins = @{
+    'sight-server.exe' = @{ dir = $Eye; exe = (Join-Path $Eye 'target\release\sight-server.exe'); build = 'cargo build --release -p sight-server (in eye/)' }
+    'sight-hand.exe'   = @{ dir = $Hand; exe = (Join-Path $Hand 'target\release\sight-hand.exe'); build = 'cargo build --release (in hand/)' }
+}
+foreach ($b in $bins.GetEnumerator()) {
+    if (-not (Test-Path $b.Value.exe)) { throw "missing $($b.Key); run: $($b.Value.build)" }
 }
 foreach ($port in 48721, 48722, 48723) {
     if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) { throw "port $port is in use; stop the running eye/hand first" }
@@ -44,7 +48,8 @@ public class HB { [StructLayout(LayoutKind.Sequential)] public struct R { public
 
 function Start-Bg($name, $envs, $bin) {
     $sets = ($envs.GetEnumerator() | ForEach-Object { "set $($_.Key)=$($_.Value)&&" }) -join ' '
-    Start-Process cmd -ArgumentList '/c', "cd /d `"$Repo`" && $sets `"$exe\$bin`" > `"$log\$name.log`" 2>&1 < NUL" -WindowStyle Hidden
+    $b = $bins[$bin]
+    Start-Process cmd -ArgumentList '/c', "cd /d `"$($b.dir)`" && $sets `"$($b.exe)`" > `"$log\$name.log`" 2>&1 < NUL" -WindowStyle Hidden
 }
 
 function Record($id, $name, $ok, $detail) {

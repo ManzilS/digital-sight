@@ -9,7 +9,7 @@ description = "The hand for AgentDigitalSight: turns one agent step into mouse a
 axum = "0.8"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-sight-core = { path = "../sight-core" }
+sight-core = { path = "../../../eye/crates/sight-core" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal"] }
 ureq = { version = "3", default-features = false, features = ["json"] }
 uuid = { version = "1", features = ["v4"] }
@@ -24,6 +24,6 @@ windows-sys = { version = "0.59", features = [
 
 [dev-dependencies]
 http-body-util = "0.1"
-sight-server = { path = "../sight-server" }
-sight-tier1 = { path = "../sight-tier1" }
+sight-server = { path = "../../../eye/crates/sight-server" }
+sight-tier1 = { path = "../../../eye/crates/sight-tier1" }
 tower = { version = "0.5", features = ["util"] }

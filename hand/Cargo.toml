@@ -1,0 +1,10 @@
+# The hand: its own workspace. It shares the eye's message types (sight-core) from ../eye,
+# and its end-to-end tests run the real eye (sight-server) from there too.
+[workspace]
+resolver = "2"
+members = ["crates/sight-hand"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"

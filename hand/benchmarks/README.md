@@ -11,4 +11,4 @@ Automation). One folder per run:
 - `transcripts/<model>.jsonl`: what the model saw and replied at every step.
 - `eye.log`, `hand.log`: the eye and hand's output for the run.
 
-Run it with `python tools/agent_bench/run.py --models <LM Studio model keys, smallest first>`.
+Run it with `python hand/tools/agent_bench/run.py --models <LM Studio model keys, smallest first>` from the repo root, after building the eye (`cargo build --release -p sight-server` in `eye/`) and the hand (`cargo build --release` in `hand/`).
