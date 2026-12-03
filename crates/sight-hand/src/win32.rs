@@ -7,7 +7,7 @@ use windows_sys::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+    GetKeyState, VkKeyScanW, VK_CAPITAL, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
     KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN,
     MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
     MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, VK_BACK, VK_CONTROL, VK_DELETE,
@@ -22,8 +22,10 @@ use crate::backend::{parse_combo, BackendError, Button, InputAction, InputBacken
 use crate::protocol::Point;
 
 const WHEEL_DELTA: i32 = 120;
-/// Pause between typed characters.
-const CHAR_DELAY: std::time::Duration = std::time::Duration::from_millis(12);
+/// Pause after a typed character sent as a key press.
+const CHAR_DELAY: std::time::Duration = std::time::Duration::from_millis(10);
+/// Pause after one sent as a Unicode packet, which apps handle more slowly.
+const PACKET_DELAY: std::time::Duration = std::time::Duration::from_millis(40);
 
 pub struct Win32Input;
 
@@ -163,6 +165,49 @@ fn vk_for(name: &str) -> Option<(u16, bool)> {
     Some(vk)
 }
 
+/// The input events that type `ch`: its key (with Shift) when the keyboard layout has it,
+/// otherwise a Unicode packet.
+fn key_presses(ch: char, caps_lock: bool) -> Vec<INPUT> {
+    if ch == '\n' {
+        return vec![key(VK_RETURN, 0, 0), key(VK_RETURN, 0, KEYEVENTF_KEYUP)];
+    }
+    let mut buf = [0u16; 2];
+    let units = ch.encode_utf16(&mut buf);
+    if units.len() == 1 {
+        let scan = unsafe { VkKeyScanW(units[0]) };
+        if scan != -1 {
+            let vk = (scan & 0xff) as u16;
+            let mods = ((scan >> 8) & 0xff) as u8;
+            // Ctrl or Alt needed (AltGr characters): a packet is safer than faking AltGr.
+            if mods & 0b110 == 0 && vk != 0 {
+                let mut shift = mods & 1 == 1;
+                // Caps Lock flips the case of letters typed without Shift, and back with it.
+                if caps_lock && ch.is_alphabetic() {
+                    shift = !shift;
+                }
+                let mut v = Vec::with_capacity(4);
+                if shift {
+                    v.push(key(VK_SHIFT, 0, 0));
+                }
+                v.push(key(vk, 0, 0));
+                v.push(key(vk, 0, KEYEVENTF_KEYUP));
+                if shift {
+                    v.push(key(VK_SHIFT, 0, KEYEVENTF_KEYUP));
+                }
+                return v;
+            }
+        }
+    }
+    let mut v = Vec::with_capacity(4);
+    for unit in ch.encode_utf16(&mut buf) {
+        v.push(key(0, *unit, KEYEVENTF_UNICODE));
+    }
+    for unit in ch.encode_utf16(&mut buf) {
+        v.push(key(0, *unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+    }
+    v
+}
+
 impl InputBackend for Win32Input {
     fn name(&self) -> &'static str {
         "win32"
@@ -188,25 +233,16 @@ impl InputBackend for Win32Input {
                 send(&inputs)
             }
             InputAction::Type { text } => {
-                // One character per SendInput call, with a short pause. Sent as one burst,
-                // some apps (Notepad on Windows 11, seen live) drop or repeat characters:
-                // "abc def" arrived as "abc fff".
+                // Characters on the keyboard layout go as real key presses (with Shift when
+                // needed); only the rest (accents the layout lacks, emoji, CJK) go as Unicode
+                // packets. Some apps (Notepad on Windows 11, seen live) read packet characters
+                // late when busy and type the wrong ones ("version" came out "nnnnnnn").
+                let caps = unsafe { GetKeyState(VK_CAPITAL as i32) } & 1 == 1;
                 for ch in text.chars() {
-                    let mut inputs = Vec::with_capacity(4);
-                    if ch == '\n' {
-                        inputs.push(key(VK_RETURN, 0, 0));
-                        inputs.push(key(VK_RETURN, 0, KEYEVENTF_KEYUP));
-                    } else {
-                        let mut buf = [0u16; 2];
-                        for unit in ch.encode_utf16(&mut buf) {
-                            inputs.push(key(0, *unit, KEYEVENTF_UNICODE));
-                        }
-                        for unit in ch.encode_utf16(&mut buf) {
-                            inputs.push(key(0, *unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
-                        }
-                    }
+                    let inputs = key_presses(ch, caps);
+                    let packet = inputs.first().is_some_and(|i| unsafe { i.Anonymous.ki.wVk } == 0);
                     send(&inputs)?;
-                    std::thread::sleep(CHAR_DELAY);
+                    std::thread::sleep(if packet { PACKET_DELAY } else { CHAR_DELAY });
                 }
                 Ok(())
             }

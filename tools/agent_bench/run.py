@@ -474,11 +474,14 @@ def clear_and_close(rig: Rig) -> None:
 
 
 def close_test_tabs(rig: Rig, pad: Notepad) -> int:
-    """Before a run: close tabs holding only this project's test text, or nothing at all.
-    Never the last tab (that would close the window)."""
+    """Before a run: open a fresh empty tab, then close the other tabs that hold only this
+    project's test text or nothing at all."""
     closed = 0
+    # A fresh empty tab first: it becomes the one tab every task starts from.
+    rig.act({"do": "key", "keys": "ctrl+t", "expect": "none"})
+    time.sleep(0.6)
     n = len(pad.state()["tabs"])
-    for i in range(n - 1, -1, -1):
+    for i in range(n - 2, -1, -1):
         s = pad.state(select=i)
         if len(s["tabs"]) <= 1 or not pad.front(rig):
             break
