@@ -27,8 +27,10 @@ $tabs = @($root.FindAll($Scope::Descendants, (ByType $CT::TabItem)) | ForEach-Ob
         try { $sel = $_.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected } catch {}
         [pscustomobject]@{ name = $_.Current.Name; selected = $sel }
     })
+# Every tab keeps its own text box; the selected tab's is the one on screen.
 $text = $null
-$doc = $root.FindFirst($Scope::Descendants, (ByType $CT::Document))
+$doc = @($root.FindAll($Scope::Descendants, (ByType $CT::Document)) |
+        Where-Object { -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 0 }) | Select-Object -First 1
 if ($doc) { $text = $doc.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1) }
 
 # Menus open as their own popup windows, owned by Notepad's process.

@@ -99,7 +99,9 @@ try {
     function NotepadText {
         $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
         $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document)
-        $doc = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+        # Every tab keeps its own text box; the selected tab's is the one on screen.
+        $doc = @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond) |
+                Where-Object { -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 0 }) | Select-Object -First 1
         if (-not $doc) { return $null }
         $doc.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
     }
