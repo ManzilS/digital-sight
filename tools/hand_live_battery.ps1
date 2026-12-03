@@ -94,6 +94,15 @@ try {
     $rect = New-Object HB+R; [HB]::GetWindowRect($hwnd, [ref]$rect) | Out-Null
 
     function NotepadInFront { [HB]::GetForegroundWindow() -eq $hwnd }
+    # What's actually in Notepad's text box, through UI Automation (not the screen).
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    function NotepadText {
+        $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+        $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document)
+        $doc = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+        if (-not $doc) { return $null }
+        $doc.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+    }
     function Observe { Invoke-RestMethod "http://127.0.0.1:48721/sessions/$sid/observe" -Headers $eyeH -TimeoutSec 90 }
     # An element whose label matches, inside the Notepad window.
     function InNotepad($scr, $pattern) {
@@ -145,7 +154,20 @@ try {
             @{ id = 'R6'; name = 'Esc closes the context menu'; run = { Act 48723 @{ do = 'key'; keys = 'esc'; expect = 'change'; timeout_ms = 4000 } }; ok = { param($r) $r.status -eq 'Done' } },
             @{ id = 'R7'; name = 'click on the current tab (look only)'; run = { $e = Observe; $t = InNotepad $e '^sight'; if (-not $t) { $t = InNotepad $e 'Untitled' }; Act 48723 @{ do = 'click'; target = (Target $e $t); timeout_ms = 3000 } }; ok = { param($r) $null } },
             @{ id = 'R8'; name = 'scroll in the text'; run = { $e = Observe; $t = InNotepad $e 'sight hand battery'; Act 48723 @{ do = 'scroll'; scroll = -3; target = (Target $e $t) } }; ok = { param($r) $r.status -eq 'Done' } },
-            @{ id = 'R9'; name = 'typing with Enter is held, not typed'; run = { Act 48723 @{ do = 'type'; text = "should not appear`n" } }; ok = { param($r) $r.status -eq 'NeedsUser' } }
+            @{ id = 'R9'; name = 'typing is exact (accents, emoji, CJK, symbols, tabs)'; run = {
+                    $script:samples = @('Ça va? très bien', 'emoji 👍 ok', '日本語のテキスト', 'symbols !@#$%^&*()_+-=[]{};:,./<>?|~', "tab`there  two  spaces", 'The quick brown fox jumps over the lazy dog 0123456789')
+                    Act 48723 @{ do = 'key'; keys = 'ctrl+t'; expect = 'none' } | Out-Null; Start-Sleep -Milliseconds 600
+                    $last = $null
+                    for ($k = 0; $k -lt $samples.Count; $k++) {
+                        if ($k -gt 0) { Act 48723 @{ do = 'key'; keys = 'enter' } | Out-Null }
+                        $last = Act 48723 @{ do = 'type'; text = $samples[$k] }
+                    }
+                    Start-Sleep -Milliseconds 400
+                    $got = @((NotepadText) -split "`r`n|`r|`n" | Where-Object { $_ -ne '' })
+                    $bad = @(for ($k = 0; $k -lt $samples.Count; $k++) { if ($got[$k] -cne $samples[$k]) { "line $($k + 1): sent '$($samples[$k])' got '$($got[$k])'" } })
+                    [pscustomobject]@{ status = $(if ($bad.Count -eq 0) { 'Done' } else { 'Mismatch' }); elapsed_ms = $last.elapsed_ms; detail = $(if ($bad) { $bad -join '; ' } else { "$($samples.Count) lines typed exactly" }) }
+                }; ok = { param($r) $r.status -eq 'Done' } },
+            @{ id = 'R9b'; name = 'typing with Enter is held, not typed'; run = { Act 48723 @{ do = 'type'; text = "should not appear`n" } }; ok = { param($r) $r.status -eq 'NeedsUser' } }
         )
         $stopped = $false
         foreach ($s in $steps) {
