@@ -22,6 +22,8 @@ use crate::backend::{parse_combo, BackendError, Button, InputAction, InputBacken
 use crate::protocol::Point;
 
 const WHEEL_DELTA: i32 = 120;
+/// Pause between typed characters.
+const CHAR_DELAY: std::time::Duration = std::time::Duration::from_millis(12);
 
 pub struct Win32Input;
 
@@ -186,23 +188,27 @@ impl InputBackend for Win32Input {
                 send(&inputs)
             }
             InputAction::Type { text } => {
-                let mut inputs = Vec::with_capacity(text.len() * 2);
+                // One character per SendInput call, with a short pause. Sent as one burst,
+                // some apps (Notepad on Windows 11, seen live) drop or repeat characters:
+                // "abc def" arrived as "abc fff".
                 for ch in text.chars() {
+                    let mut inputs = Vec::with_capacity(4);
                     if ch == '\n' {
                         inputs.push(key(VK_RETURN, 0, 0));
                         inputs.push(key(VK_RETURN, 0, KEYEVENTF_KEYUP));
-                        continue;
+                    } else {
+                        let mut buf = [0u16; 2];
+                        for unit in ch.encode_utf16(&mut buf) {
+                            inputs.push(key(0, *unit, KEYEVENTF_UNICODE));
+                        }
+                        for unit in ch.encode_utf16(&mut buf) {
+                            inputs.push(key(0, *unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+                        }
                     }
-                    let mut buf = [0u16; 2];
-                    for unit in ch.encode_utf16(&mut buf) {
-                        inputs.push(key(0, *unit, KEYEVENTF_UNICODE));
-                        inputs.push(key(0, *unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
-                    }
+                    send(&inputs)?;
+                    std::thread::sleep(CHAR_DELAY);
                 }
-                if inputs.is_empty() {
-                    return Ok(());
-                }
-                send(&inputs)
+                Ok(())
             }
             InputAction::Key { combo } => {
                 let parts = parse_combo(combo)?;
