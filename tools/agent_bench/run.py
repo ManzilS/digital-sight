@@ -443,6 +443,7 @@ def cleanup(rig: Rig, pad: Notepad, before: dict) -> None:
 
 
 def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", nargs="+", required=True, help="LM Studio model keys, smallest first")
     ap.add_argument("--tasks", nargs="*", help="task ids (default: all)")
