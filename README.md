@@ -185,4 +185,45 @@ Not covered yet:
 
 `GET /sessions/{id}/observe?if_sequence=N&if_epoch=E` returns `304 Not Modified` only when the current frame is the one that observation `E:N` described. The frame is always captured first. Pass `if_epoch` too: sequence numbers restart after a reset, so without it a 304 is only possible before the first reset. A repeat observe of an unchanged frame returns the cached observation without re-running Tier 1.
 
+## The hand (`sight-hand`)
+
+The eye only observes. `crates/sight-hand` is the part that acts: the agent sends it one step, and it turns that step into mouse and keyboard input, checking with the eye before and after. It talks to the eye only over the HTTP API, so the two can run on different machines later. Design: [docs/superpowers/specs/2026-12-02-hand-design.md](docs/superpowers/specs/2026-12-02-hand-design.md).
+
+```sh
+cargo run -p sight-server                      # the eye, on :48721
+SIGHT_TOKEN=<eye token> cargo run -p sight-hand # the hand, on :48722 (dry run)
+```
+
+Input is a **dry run by default**: the hand logs what it would do and sends nothing. `HAND_BACKEND=win32` turns on real input on Windows.
+
+```sh
+curl -H "Authorization: Bearer <HAND_TOKEN>" -H "content-type: application/json" \
+  -d '{"do":"click","target":{"id":"t1:31","label":"James Carter","rev":{"epoch":3,"sequence":118}}}' \
+  http://127.0.0.1:48722/act
+```
+
+For each step the hand waits for a `Clear` frame, uses the element if the same id still has the same label, and otherwise looks it up again by label (inside `region` if given). Then it sends the input and watches the eye until the screen changes (`expect`). It never guesses: two matches come back as `Ambiguous` with the candidates.
+
+| `do` | Fields | Default `expect` |
+|---|---|---|
+| `click`, `double_click`, `right_click` | `target` | `change` |
+| `type` | `text`, optional `target` (clicked first to focus it) | `none` |
+| `key` | `keys`, like `"ctrl+a"` or `"enter"` | `none` |
+| `scroll` | `scroll` notches (positive is up), optional `target` | `none` |
+
+`expect` is `"change"`, `"none"` or `{"label_appears": "Sent"}`. Answers have a `status`: `Done`, `NoEffect`, `TargetLost`, `Ambiguous`, `FrameUnstable`, `NeedsUser`, `Stale`, `Rejected` or `Error`.
+
+**Safety gates.** Clicking a control labeled send, submit, delete, remove, trash, discard, buy, pay, purchase, checkout, confirm, publish, post, transfer, unsubscribe or "place order", pressing `ctrl+enter` or `alt+s`, and typing text that ends in Enter return `NeedsUser` with an `approval_id`. A person approves it by typing `y <id>` in the hand's console; then the agent retries with the `approval_id`. Approvals are single use, cover only that step, and expire after 5 minutes. The hand never types into a password field. The gates read labels, so they catch the common cases, not every one.
+
+| Setting | Default | |
+|---|---|---|
+| `SIGHT_EYE_URL` | `http://127.0.0.1:48721` | The eye. |
+| `SIGHT_TOKEN` | | The eye's token. |
+| `HAND_EYE_SESSION` | new screen session | Eye session to use. |
+| `HAND_BACKEND` | `dry_run` | `dry_run` or `win32`. |
+| `HAND_TOKEN` | random, printed | Bearer token for the hand. `none` turns auth off. |
+| `HAND_PORT` | `48722` | |
+| `HAND_ORIGIN` | `0,0` | Where the captured monitor sits on the virtual desktop, added to every point. |
+| `HAND_RAW_PIXELS` | `1` | `0` refuses elements that only have raw frame pixels (use with an uncalibrated camera). |
+
 > **Note:** Legacy .NET prototype files have been archived under `trash/legacy-dotnet/` (ignored by git).

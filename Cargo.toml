@@ -6,6 +6,7 @@ members = [
     "crates/sight-tier1",
     "crates/sight-tier2",
     "crates/sight-server",
+    "crates/sight-hand",
 ]
 
 [workspace.package]

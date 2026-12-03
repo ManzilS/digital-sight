@@ -1,0 +1,27 @@
+[package]
+name = "sight-hand"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The hand for AgentDigitalSight: turns one agent step into mouse and keyboard input, with a reflex loop against the eye"
+
+[dependencies]
+axum = "0.8"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sight-core = { path = "../sight-core" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal"] }
+ureq = { version = "3", default-features = false, features = ["json"] }
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
