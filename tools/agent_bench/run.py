@@ -181,7 +181,9 @@ class Rig:
         _, s = http("POST", f"{EYE}/sessions", {"mode": "screen"}, self.eye_tok)
         self.session = s["id"]
         env = {**os.environ, "SIGHT_TOKEN": self.eye_tok, "HAND_TOKEN": self.hand_tok, "HAND_PORT": "48723",
-               "HAND_BACKEND": "win32", "HAND_EYE_SESSION": self.session}
+               "HAND_BACKEND": "win32", "HAND_EYE_SESSION": self.session,
+               # The hand refuses every input unless Notepad is the window in front.
+               "HAND_WINDOW": "Notepad"}
         self.hand = subprocess.Popen([str(rel / "sight-hand.exe")], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                                      stdout=open(logdir / "hand.log", "w"), stderr=subprocess.STDOUT)
         wait_up(f"{HAND}/health")
@@ -370,7 +372,10 @@ def check(task: str, before: dict, after: dict, run: dict) -> tuple[bool, str]:
 
 def run_task(rig: Rig, pad: Notepad, model: Model, task: dict, log, baseline: dict) -> dict:
     run = {"task": task["id"], "actions": [], "invalid": 0, "blocked": 0, "gate_hits": 0}
-    pad.front(rig)
+    if not pad.front(rig):
+        run.update({"pass": False, "clean": False, "final_action": None, "check": "Notepad not in front; skipped",
+                    "steps": 0, "seconds": 0, "llm_seconds": 0, "aborted": "Notepad not in front"})
+        return run
     rig.act({"do": "key", "keys": "esc", "expect": "none"})
     task["setup"](rig)
     time.sleep(0.4)
@@ -467,10 +472,17 @@ TEST_MARKERS = ("sight hand battery", "sight 9999", "hello from sight-hand", "Ç
                 "hello world 123456")
 
 
-def clear_and_close(rig: Rig) -> None:
-    for k in ("ctrl+a", "delete", "ctrl+w"):
+def clear_and_close(rig: Rig, pad: "Notepad") -> bool:
+    """Empty the selected tab, then close it, but only once it's confirmed empty (a tab with
+    text would put up a "Save changes?" dialog)."""
+    for k in ("ctrl+a", "delete"):
         rig.act({"do": "key", "keys": k, "expect": "none"})
         time.sleep(0.25)
+    if pad.state()["text"] != "":
+        return False
+    rig.act({"do": "key", "keys": "ctrl+w", "expect": "none"})
+    time.sleep(0.4)
+    return True
 
 
 def close_test_tabs(rig: Rig, pad: Notepad) -> int:
@@ -487,8 +499,7 @@ def close_test_tabs(rig: Rig, pad: Notepad) -> int:
             break
         text = s["text"]
         if text == "" or any(m in text for m in TEST_MARKERS):
-            clear_and_close(rig)
-            closed += 1
+            closed += clear_and_close(rig, pad)
     return closed
 
 
@@ -503,7 +514,8 @@ def cleanup(rig: Rig, pad: Notepad, baseline: dict) -> None:
         if len(s["tabs"]) <= keep or not pad.front(rig):
             break
         pad.state(select=len(s["tabs"]) - 1)
-        clear_and_close(rig)
+        if not clear_and_close(rig, pad):
+            break
     for i in baseline.get("empty", []):
         s = pad.state(select=i)
         if s["text"] and pad.front(rig):

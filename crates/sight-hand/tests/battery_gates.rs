@@ -321,3 +321,161 @@ fn an_approval_is_tied_to_the_exact_text_typed() {
     assert_eq!(h.act(req).status, ActStatus::NeedsUser);
     assert!(sent(&log).is_empty());
 }
+
+// ---- window guard (found live: typing went to the window behind Notepad) ----
+
+fn guarded(
+    title: Option<&str>,
+    required: Option<&str>,
+    req: ActRequest,
+) -> (ActResult, Vec<InputAction>) {
+    let eye = one(vec![
+        button("t1:1", "Compose", 10.0, 10.0),
+        el(
+            "t1:2",
+            "Message body",
+            ElementRole::TextBox,
+            10.0,
+            100.0,
+            None,
+        ),
+    ]);
+    let log = DryRun::quiet();
+    log.set_title(title);
+    let cfg = HandConfig {
+        required_window: required.map(String::from),
+        ..fast_cfg()
+    };
+    let (mut h, _) = hand_with(&eye, Box::new(log.clone()), cfg);
+    let r = h.act(req);
+    (r, log.recorded())
+}
+
+fn typing(text: &str) -> ActRequest {
+    let mut r = step(ActionKind::Type);
+    r.text = Some(text.into());
+    r
+}
+
+#[test]
+fn typing_is_refused_when_another_window_is_in_front() {
+    let (r, rec) = guarded(Some("Claude"), Some("Notepad"), typing("quarterly numbers"));
+    assert_eq!(r.status, ActStatus::Rejected, "{}", r.detail);
+    assert!(r.detail.contains("Claude"), "{}", r.detail);
+    assert!(rec.is_empty(), "nothing may be sent: {rec:?}");
+}
+
+#[test]
+fn typing_goes_through_when_the_right_window_is_in_front() {
+    let (r, rec) = guarded(Some("*old draft - Notepad"), Some("notepad"), typing("ok"));
+    assert_eq!(r.status, ActStatus::Done, "{}", r.detail);
+    assert_eq!(rec.len(), 1);
+}
+
+#[test]
+fn a_step_can_name_its_own_window() {
+    let mut req = typing("ok");
+    req.window = Some("Notepad".into());
+    let (r, rec) = guarded(Some("Inbox - Mail"), None, req);
+    assert_eq!(r.status, ActStatus::Rejected);
+    assert!(rec.is_empty());
+}
+
+#[test]
+fn clicks_and_keys_are_guarded_too() {
+    let mut key = step(ActionKind::Key);
+    key.keys = Some("ctrl+a".into());
+    for req in [click("t1:1", "Compose"), key] {
+        let (r, rec) = guarded(Some("Claude"), Some("Notepad"), req);
+        assert_eq!(r.status, ActStatus::Rejected);
+        assert!(rec.is_empty(), "not even a pointer move: {rec:?}");
+    }
+}
+
+#[test]
+fn no_guard_means_no_check() {
+    let (r, rec) = guarded(Some("Claude"), None, typing("ok"));
+    assert_eq!(r.status, ActStatus::Done);
+    assert_eq!(rec.len(), 1);
+}
+
+/// A backend that changes the window in front after its first input, like a click that lands
+/// on another app.
+struct FocusThief {
+    log: DryRun,
+}
+
+impl InputBackend for FocusThief {
+    fn name(&self) -> &'static str {
+        "focus-thief"
+    }
+    fn is_dry_run(&self) -> bool {
+        false
+    }
+    fn foreground_title(&self) -> Option<String> {
+        self.log.foreground_title()
+    }
+    fn send(&mut self, action: &InputAction) -> Result<(), BackendError> {
+        self.log.send(action)?;
+        if matches!(action, InputAction::Click { .. }) {
+            self.log.set_title(Some("Claude"));
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn focus_lost_between_the_focus_click_and_typing_stops_the_typing() {
+    let eye = one(vec![el(
+        "t1:2",
+        "Message body",
+        ElementRole::TextBox,
+        10.0,
+        100.0,
+        None,
+    )]);
+    let log = DryRun::quiet();
+    log.set_title(Some("Notepad"));
+    let cfg = HandConfig {
+        required_window: Some("Notepad".into()),
+        ..fast_cfg()
+    };
+    let (mut h, _) = hand_with(&eye, Box::new(FocusThief { log: log.clone() }), cfg);
+    let mut req = click("t1:2", "Message body");
+    req.action = ActionKind::Type;
+    req.text = Some("secret plans".into());
+    let r = h.act(req);
+    assert_eq!(r.status, ActStatus::Error, "{}", r.detail);
+    let rec = log.recorded();
+    assert!(rec.iter().any(|a| matches!(a, InputAction::Click { .. })));
+    assert!(
+        !rec.iter().any(|a| matches!(a, InputAction::Type { .. })),
+        "typing must not go out: {rec:?}"
+    );
+}
+
+#[test]
+fn real_input_that_cannot_see_the_window_is_refused() {
+    struct Blind(DryRun);
+    impl InputBackend for Blind {
+        fn name(&self) -> &'static str {
+            "blind"
+        }
+        fn is_dry_run(&self) -> bool {
+            false
+        }
+        fn send(&mut self, action: &InputAction) -> Result<(), BackendError> {
+            self.0.send(action)
+        }
+    }
+    let eye = one(vec![button("t1:1", "Compose", 10.0, 10.0)]);
+    let log = DryRun::quiet();
+    let cfg = HandConfig {
+        required_window: Some("Notepad".into()),
+        ..fast_cfg()
+    };
+    let (mut h, _) = hand_with(&eye, Box::new(Blind(log.clone())), cfg);
+    let r = h.act(typing("x"));
+    assert_eq!(r.status, ActStatus::Rejected, "{}", r.detail);
+    assert!(log.recorded().is_empty());
+}

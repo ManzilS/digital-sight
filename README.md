@@ -215,7 +215,7 @@ For each step the hand waits for a `Clear` frame, uses the element if the same i
 
 **Safety gates.** Clicking a control labeled send, resend, submit, delete, remove, trash, discard, buy, pay, purchase, checkout, confirm, publish, post, transfer, unsubscribe, accept, agree, allow, uninstall, reset or "place order", pressing `ctrl+enter` or `alt+s`, and typing text that contains Enter return `NeedsUser` with an `approval_id`. A person approves it by typing `y <id>` in the hand's console; then the agent retries with the `approval_id`. Approvals are single use, cover only that step, and expire after 5 minutes. The hand never types into anything labeled password or passcode. The gates read English labels, so they catch the common cases, not every one: known gaps are pinned as `known_gap_*` tests in `tests/battery_gates.rs`.
 
-**Tests.** `cargo test -p sight-hand` runs 144 tests:
+**Tests.** `cargo test -p sight-hand` runs 151 tests:
 
 | File | What it covers |
 |---|---|
@@ -240,5 +240,6 @@ For each step the hand waits for a `Clear` frame, uses the element if the same i
 | `HAND_PORT` | `48722` | |
 | `HAND_ORIGIN` | `0,0` | Where the captured monitor sits on the virtual desktop, added to every point. |
 | `HAND_RAW_PIXELS` | `1` | `0` refuses elements that only have raw frame pixels (use with an uncalibrated camera). |
+| `HAND_WINDOW` | | Only send input while the window in front has this in its title, e.g. `Notepad`. Checked before every input; a step can add its own with `"window"`. |
 
 > **Note:** Legacy .NET prototype files have been archived under `trash/legacy-dotnet/` (ignored by git).

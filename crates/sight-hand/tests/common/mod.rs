@@ -274,6 +274,7 @@ pub fn click(id: &str, label: &str) -> ActRequest {
         expect: None,
         timeout_ms: None,
         approval_id: None,
+        window: None,
     }
 }
 
@@ -434,6 +435,7 @@ pub fn step(action: ActionKind) -> ActRequest {
         expect: None,
         timeout_ms: None,
         approval_id: None,
+        window: None,
     }
 }
 

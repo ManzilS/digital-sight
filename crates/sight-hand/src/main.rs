@@ -72,7 +72,9 @@ async fn main() {
     if env("HAND_RAW_PIXELS").as_deref() == Some("0") {
         cfg.allow_raw_pixels = false;
     }
+    cfg.required_window = env("HAND_WINDOW");
 
+    let cfg_window = cfg.required_window.clone();
     let approvals = Arc::new(Approvals::new(Duration::from_secs(300), true));
     let backend = backend_from_env();
     let (backend_name, dry_run) = (backend.name(), backend.is_dry_run());
@@ -112,6 +114,9 @@ async fn main() {
         (Some(t), true) => println!("  Token: {t} (set HAND_TOKEN to choose one)"),
         (Some(_), false) => println!("  Auth: bearer token (HAND_TOKEN)"),
         (None, _) => println!("  Auth: OFF (HAND_TOKEN=none). Any local process can drive input."),
+    }
+    if let Some(w) = &cfg_window {
+        println!("  Window guard: input only while '{w}' is in front (HAND_WINDOW)");
     }
     println!("  Approvals: type `y <id>` or `n <id>` here when a step needs one.");
 

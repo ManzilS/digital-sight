@@ -170,6 +170,7 @@ fn click_of(e: &UiElement, env: &ObservationEnvelope, timeout_ms: u64) -> ActReq
         expect: None,
         timeout_ms: Some(timeout_ms),
         approval_id: None,
+        window: None,
     }
 }
 
@@ -267,6 +268,7 @@ fn e2e_typing_and_keys_go_through() {
         expect: None,
         timeout_ms: Some(500),
         approval_id: None,
+        window: None,
     };
     assert_eq!(rig.hand.act(t.clone()).status, ActStatus::Done);
     t.action = ActionKind::Key;
@@ -355,6 +357,7 @@ fn e2e_eye_not_running_is_an_error() {
         expect: None,
         timeout_ms: Some(300),
         approval_id: None,
+        window: None,
     };
     let r = hand.act(req.clone());
     assert_eq!(r.status, ActStatus::Error);
@@ -386,6 +389,7 @@ fn e2e_unknown_session_is_an_error() {
         expect: None,
         timeout_ms: Some(300),
         approval_id: None,
+        window: None,
     });
     assert_eq!(r.status, ActStatus::Error);
     assert!(r.detail.contains("404"), "{}", r.detail);

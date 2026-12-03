@@ -55,6 +55,10 @@ pub trait InputBackend: Send {
     /// True when the backend only records input and sends nothing.
     fn is_dry_run(&self) -> bool;
     fn send(&mut self, action: &InputAction) -> Result<(), BackendError>;
+    /// Title of the window that would receive input now, if the backend can tell.
+    fn foreground_title(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Records and logs input without sending it. The default, so nothing on the machine moves
@@ -63,6 +67,8 @@ pub trait InputBackend: Send {
 pub struct DryRun {
     log: Arc<Mutex<Vec<InputAction>>>,
     quiet: bool,
+    /// The window title to pretend is in front (for tests); `None`: unknown.
+    title: Arc<Mutex<Option<String>>>,
 }
 
 impl DryRun {
@@ -75,6 +81,13 @@ impl DryRun {
         Self {
             quiet: true,
             ..Self::default()
+        }
+    }
+
+    /// Pretend this window is in front. Clones share it.
+    pub fn set_title(&self, title: Option<&str>) {
+        if let Ok(mut t) = self.title.lock() {
+            *t = title.map(str::to_string);
         }
     }
 
@@ -91,6 +104,10 @@ impl InputBackend for DryRun {
 
     fn is_dry_run(&self) -> bool {
         true
+    }
+
+    fn foreground_title(&self) -> Option<String> {
+        self.title.lock().ok().and_then(|t| t.clone())
     }
 
     fn send(&mut self, action: &InputAction) -> Result<(), BackendError> {

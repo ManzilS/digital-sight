@@ -35,6 +35,8 @@ pub struct HandConfig {
     pub churn_samples: usize,
     /// Wait after moving the pointer onto the target, before taking the baseline.
     pub hover_settle: Duration,
+    /// Only send input while the window in front has this in its title (`HAND_WINDOW`).
+    pub required_window: Option<String>,
 }
 
 impl Default for HandConfig {
@@ -48,6 +50,7 @@ impl Default for HandConfig {
             max_timeout: Duration::from_millis(30_000),
             churn_samples: 3,
             hover_settle: Duration::from_millis(150),
+            required_window: None,
         }
     }
 }
@@ -160,6 +163,11 @@ impl Hand {
 
         // Put the pointer on the target first and let hover effects settle, so a button
         // lighting up under the pointer is part of the "before" picture, not the result.
+        if let Err(why) = self.check_window(req) {
+            let mut r = early(ActStatus::Rejected, why, element);
+            r.point = point;
+            return Err(r);
+        }
         if let Some(at) = point {
             if let Err(e) = self.backend.send(&InputAction::Move { at }) {
                 let mut r = early(ActStatus::Error, format!("input failed: {e}"), element);
@@ -203,6 +211,17 @@ impl Hand {
         // 5. Act.
         let actions = build_actions(req, point)?;
         for (i, action) in actions.iter().enumerate() {
+            // Again before every input: a click can move the focus somewhere else.
+            if let Err(why) = self.check_window(req) {
+                let status = if i == 0 {
+                    ActStatus::Rejected
+                } else {
+                    ActStatus::Error
+                };
+                let mut r = early(status, why, element);
+                r.point = point;
+                return Err(r);
+            }
             if let Err(e) = self.backend.send(action) {
                 let mut r = early(ActStatus::Error, format!("input failed: {e}"), element);
                 r.point = point;
@@ -219,6 +238,32 @@ impl Hand {
         r.element = element;
         r.before = Some(rev_of(&baseline));
         Ok(Box::new(r))
+    }
+
+    /// Refuses when the window in front isn't the one the step (or the hand) requires. Real
+    /// input that can't tell which window is in front is refused too.
+    fn check_window(&self, req: &ActRequest) -> Result<(), String> {
+        let wanted: Vec<&str> = [self.cfg.required_window.as_deref(), req.window.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter(|w| !w.trim().is_empty())
+            .collect();
+        if wanted.is_empty() {
+            return Ok(());
+        }
+        match self.backend.foreground_title() {
+            Some(title) => {
+                let t = title.to_lowercase();
+                match wanted.iter().find(|w| !t.contains(&w.to_lowercase())) {
+                    Some(w) => Err(format!(
+                        "the window in front is '{title}', not '{w}'; nothing more was sent"
+                    )),
+                    None => Ok(()),
+                }
+            }
+            None if self.backend.is_dry_run() => Ok(()),
+            None => Err("can't tell which window is in front; nothing more was sent".into()),
+        }
     }
 
     fn observe_full(&self) -> Result<ObservationEnvelope, Early> {

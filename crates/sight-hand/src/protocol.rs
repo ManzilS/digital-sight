@@ -100,6 +100,10 @@ pub struct ActRequest {
     /// The id from an earlier `NeedsUser` answer, after a person approved it at the hand.
     #[serde(default)]
     pub approval_id: Option<String>,
+    /// Only send input while the window in front has this in its title (case ignored). Checked
+    /// before every input of the step. Adds to the hand's own `HAND_WINDOW`, if set.
+    #[serde(default)]
+    pub window: Option<String>,
 }
 
 impl ActRequest {
