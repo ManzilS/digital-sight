@@ -22,7 +22,11 @@ struct AppState {
     token: Option<Arc<str>>,
 }
 
-pub fn build_router(hand: Arc<Mutex<Hand>>, approvals: Arc<Approvals>, token: Option<String>) -> Router {
+pub fn build_router(
+    hand: Arc<Mutex<Hand>>,
+    approvals: Arc<Approvals>,
+    token: Option<String>,
+) -> Router {
     let state = AppState {
         hand,
         approvals,
@@ -50,7 +54,8 @@ async fn guard(State(state): State<AppState>, req: Request, next: Next) -> Respo
     }
     if req.uri().path() != "/health" {
         if let Some(expected) = &state.token {
-            let ok = bearer(req.headers()).is_some_and(|got| constant_time_eq(got.as_bytes(), expected.as_bytes()));
+            let ok = bearer(req.headers())
+                .is_some_and(|got| constant_time_eq(got.as_bytes(), expected.as_bytes()));
             if !ok {
                 return (
                     StatusCode::UNAUTHORIZED,
@@ -64,7 +69,11 @@ async fn guard(State(state): State<AppState>, req: Request, next: Next) -> Respo
 }
 
 fn forbidden(detail: &str) -> Response {
-    (StatusCode::FORBIDDEN, Json(json!({"error": "forbidden", "detail": detail}))).into_response()
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({"error": "forbidden", "detail": detail})),
+    )
+        .into_response()
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {
@@ -117,7 +126,10 @@ async fn act(State(state): State<AppState>, Json(req): Json<ActRequest>) -> impl
     // One step at a time: the lock makes concurrent requests queue.
     let result = tokio::task::spawn_blocking(move || match hand.lock() {
         Ok(mut h) => h.act(req),
-        Err(_) => ActResult::new(ActStatus::Error, "the hand failed during an earlier step; restart it"),
+        Err(_) => ActResult::new(
+            ActStatus::Error,
+            "the hand failed during an earlier step; restart it",
+        ),
     })
     .await
     .unwrap_or_else(|e| ActResult::new(ActStatus::Error, format!("act task failed: {e}")));

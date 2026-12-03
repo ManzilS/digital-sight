@@ -1,7 +1,7 @@
 //! What the agent sends the hand, and what it gets back.
 
 use serde::{Deserialize, Serialize};
-use sight_core::{PartKind, SessionRevision, UiElement};
+use sight_core::{BoundingBox, PartKind, SessionRevision, UiElement};
 
 /// What to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,6 +160,10 @@ pub struct ActResult {
     pub after: Option<RevRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changes: Option<ChangeSummary>,
+    /// Where pixels changed after the step (eye frame pixels), leaving out spots that were
+    /// already changing before it.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub changed_areas: Vec<BoundingBox>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approval_id: Option<String>,
     /// True when the screen was already changing near the target before the step, so a
@@ -182,6 +186,7 @@ impl ActResult {
             before: None,
             after: None,
             changes: None,
+            changed_areas: Vec::new(),
             approval_id: None,
             uncertain: false,
             dry_run: false,

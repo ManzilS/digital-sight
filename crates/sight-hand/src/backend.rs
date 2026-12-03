@@ -18,10 +18,25 @@ pub enum Button {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum InputAction {
-    Click { at: Point, button: Button, count: u8 },
-    Type { text: String },
-    Key { combo: String },
-    Scroll { at: Option<Point>, notches: i32 },
+    /// Move the pointer without clicking (so hover effects settle before a baseline is taken).
+    Move {
+        at: Point,
+    },
+    Click {
+        at: Point,
+        button: Button,
+        count: u8,
+    },
+    Type {
+        text: String,
+    },
+    Key {
+        combo: String,
+    },
+    Scroll {
+        at: Option<Point>,
+        notches: i32,
+    },
 }
 
 #[derive(Debug)]

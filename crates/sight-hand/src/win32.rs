@@ -15,8 +15,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN,
+    GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
 use crate::backend::{parse_combo, BackendError, Button, InputAction, InputBackend};
@@ -173,6 +172,7 @@ impl InputBackend for Win32Input {
 
     fn send(&mut self, action: &InputAction) -> Result<(), BackendError> {
         match action {
+            InputAction::Move { at } => send(&[move_to(*at)?]),
             InputAction::Click { at, button, count } => {
                 let (down, up) = match button {
                     Button::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),

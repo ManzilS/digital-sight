@@ -14,8 +14,21 @@ use crate::protocol::{ActRequest, ActionKind};
 
 /// Words that mark a control whose click can't be undone.
 const GATED_WORDS: &[&str] = &[
-    "send", "submit", "delete", "remove", "trash", "discard", "buy", "pay", "purchase",
-    "checkout", "confirm", "publish", "post", "transfer", "unsubscribe",
+    "send",
+    "submit",
+    "delete",
+    "remove",
+    "trash",
+    "discard",
+    "buy",
+    "pay",
+    "purchase",
+    "checkout",
+    "confirm",
+    "publish",
+    "post",
+    "transfer",
+    "unsubscribe",
 ];
 
 /// Key combos that send or submit in common apps.
@@ -39,7 +52,10 @@ pub fn is_password_field(el: &UiElement) -> bool {
 pub enum GateCheck {
     Pass,
     /// Needs a person's yes. `key` identifies the step so an approval only covers it.
-    NeedsUser { key: String, reason: String },
+    NeedsUser {
+        key: String,
+        reason: String,
+    },
     Refuse(String),
 }
 
@@ -64,13 +80,20 @@ pub fn check(req: &ActRequest, element: Option<&UiElement>) -> GateCheck {
         if let Some(el) = element {
             let label = el.label.as_deref().map(normalize).unwrap_or_default();
             let words: Vec<&str> = label.split(' ').collect();
-            let hit = GATED_WORDS.iter().find(|g| words.contains(g)).copied().or_else(|| {
-                (words.contains(&"place") && words.contains(&"order")).then_some("place order")
-            });
+            let hit = GATED_WORDS
+                .iter()
+                .find(|g| words.contains(g))
+                .copied()
+                .or_else(|| {
+                    (words.contains(&"place") && words.contains(&"order")).then_some("place order")
+                });
             if let Some(word) = hit {
                 return GateCheck::NeedsUser {
                     key: format!("click|{label}"),
-                    reason: format!("clicking '{}' ({word}) can't be undone", el.label.as_deref().unwrap_or("")),
+                    reason: format!(
+                        "clicking '{}' ({word}) can't be undone",
+                        el.label.as_deref().unwrap_or("")
+                    ),
                 };
             }
         }
@@ -162,7 +185,11 @@ impl Approvals {
     }
 
     pub fn refuse(&self, id: &str) -> bool {
-        self.inner.lock().expect("approvals lock").remove(id).is_some()
+        self.inner
+            .lock()
+            .expect("approvals lock")
+            .remove(id)
+            .is_some()
     }
 
     /// Uses up an approval for this exact step. False if it isn't approved, has expired, or

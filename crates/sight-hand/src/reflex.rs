@@ -33,6 +33,8 @@ pub struct HandConfig {
     /// Observations taken before a step that expects a change, to spot parts of the screen
     /// that are already changing on their own. 1 means just the latest frame.
     pub churn_samples: usize,
+    /// Wait after moving the pointer onto the target, before taking the baseline.
+    pub hover_settle: Duration,
 }
 
 impl Default for HandConfig {
@@ -45,6 +47,7 @@ impl Default for HandConfig {
             default_timeout: Duration::from_millis(3000),
             max_timeout: Duration::from_millis(30_000),
             churn_samples: 3,
+            hover_settle: Duration::from_millis(150),
         }
     }
 }
@@ -142,7 +145,10 @@ impl Hand {
 
         // 4. Where.
         let point = match &element {
-            Some(el) => Some(self.point_for(el).map_err(|why| early(ActStatus::Rejected, why, element.clone()))?),
+            Some(el) => Some(
+                self.point_for(el)
+                    .map_err(|why| early(ActStatus::Rejected, why, element.clone()))?,
+            ),
             None => None,
         };
 
@@ -151,16 +157,39 @@ impl Hand {
         // those changes aren't mistaken for the result of this step.
         let expect = req.expect();
         let area = element.as_ref().map(|el| watch_area(el, &before));
+
+        // Put the pointer on the target first and let hover effects settle, so a button
+        // lighting up under the pointer is part of the "before" picture, not the result.
+        if let Some(at) = point {
+            if let Err(e) = self.backend.send(&InputAction::Move { at }) {
+                let mut r = early(ActStatus::Error, format!("input failed: {e}"), element);
+                r.point = point;
+                return Err(r);
+            }
+            thread::sleep(self.cfg.hover_settle);
+        }
+
         let mut baseline = before;
         let mut busy: Vec<BoundingBox> = Vec::new();
-        let samples = if expect == Expect::Change { self.cfg.churn_samples } else { 1 };
+        let samples = if expect == Expect::Change {
+            self.cfg.churn_samples
+        } else {
+            1
+        };
         for i in 0..samples {
             if i > 0 {
                 thread::sleep(self.cfg.poll_interval);
             }
             if let Ok(ObserveOutcome::Changed(env)) = self.eye.observe(Some(rev_of(&baseline))) {
                 if env.health.is_clear() {
-                    busy.extend(changed_boxes(&baseline, &env));
+                    // Pixels the eye saw change, plus elements that changed: both are spots
+                    // that move on their own. Except the first look after moving the pointer:
+                    // what changed there is the hover effect, which is ours, not churn.
+                    let hover_look = point.is_some() && i == 0;
+                    if !hover_look {
+                        busy.extend(env.dirty_regions.iter().map(|b| grow(b, BUSY_MARGIN)));
+                        busy.extend(changed_boxes(&baseline, &env));
+                    }
                     baseline = *env;
                 }
             }
@@ -262,7 +291,11 @@ impl Hand {
 
         match answer.status {
             QueryStatus::FrameUnstable => {
-                return Err(early(ActStatus::FrameUnstable, "frame unstable during lookup", None))
+                return Err(early(
+                    ActStatus::FrameUnstable,
+                    "frame unstable during lookup",
+                    None,
+                ))
             }
             QueryStatus::Stale => {
                 return Err(early(ActStatus::Stale, "eye's observation is stale", None))
@@ -346,6 +379,9 @@ impl Hand {
         // A label only "appears" if there are more of it than before the step.
         let before_count = count_labels(baseline, &want);
         let mut last = rev_of(baseline);
+        // Where pixels changed since the step, added up over every new observation (each
+        // observation's dirty regions only compare it with the frame before).
+        let mut changed_areas: Vec<BoundingBox> = Vec::new();
         loop {
             thread::sleep(self.cfg.poll_interval);
             match self.eye.observe(Some(last)) {
@@ -353,9 +389,16 @@ impl Hand {
                 Ok(ObserveOutcome::Changed(env)) => {
                     last = rev_of(&env);
                     if env.health.is_clear() {
+                        for b in &env.dirty_regions {
+                            if watch.counts_area(b) && !changed_areas.contains(b) {
+                                changed_areas.push(*b);
+                            }
+                        }
                         let changes = diff(&before_sig, &signature(&env, watch));
                         let met = match expect {
-                            Expect::Change => changes.added + changes.removed > 0,
+                            Expect::Change => {
+                                !changed_areas.is_empty() || changes.added + changes.removed > 0
+                            }
                             Expect::LabelAppears(_) => count_labels(&env, &want) > before_count,
                             Expect::None => true,
                         };
@@ -369,6 +412,7 @@ impl Hand {
                             }
                             r.after = Some(last);
                             r.changes = Some(changes);
+                            r.changed_areas = changed_areas;
                             return r;
                         }
                     }
@@ -387,7 +431,10 @@ impl Hand {
                     Expect::LabelAppears(t) => format!("'{t}' didn't appear"),
                     _ => "nothing on screen changed".into(),
                 };
-                let mut r = ActResult::new(ActStatus::NoEffect, format!("input sent, but {what} in time"));
+                let mut r = ActResult::new(
+                    ActStatus::NoEffect,
+                    format!("input sent, but {what} in time"),
+                );
                 r.after = Some(last);
                 return r;
             }
@@ -470,6 +517,14 @@ impl Watch {
         in_area && !self.busy.iter().any(|z| contains(z, cx, cy))
     }
 
+    /// A changed box counts when it touches the watched area and its middle isn't in a spot
+    /// that was already changing.
+    fn counts_area(&self, b: &BoundingBox) -> bool {
+        let (cx, cy) = (b.x + b.width / 2.0, b.y + b.height / 2.0);
+        let touches = self.area.is_none_or(|a| overlaps(&a, b));
+        touches && !self.busy.iter().any(|z| contains(z, cx, cy))
+    }
+
     fn busy_in_area(&self) -> bool {
         self.busy
             .iter()
@@ -520,7 +575,11 @@ fn count_labels(env: &ObservationEnvelope, want: &str) -> usize {
     }
     env.elements
         .iter()
-        .filter(|e| e.label.as_deref().is_some_and(|l| gates::normalize(l).contains(want)))
+        .filter(|e| {
+            e.label
+                .as_deref()
+                .is_some_and(|l| gates::normalize(l).contains(want))
+        })
         .count()
 }
 
@@ -563,7 +622,10 @@ fn diff(before: &Sig, after: &Sig) -> ChangeSummary {
 
 /// Boxes of elements that differ between two observations, grown a little.
 fn changed_boxes(a: &ObservationEnvelope, b: &ObservationEnvelope) -> Vec<BoundingBox> {
-    let everything = Watch { area: None, busy: Vec::new() };
+    let everything = Watch {
+        area: None,
+        busy: Vec::new(),
+    };
     let (sa, sb) = (signature(a, &everything), signature(b, &everything));
     let mut out = Vec::new();
     for (k, (n, bounds)) in &sa {

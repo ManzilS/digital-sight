@@ -83,6 +83,14 @@ deferred: Win32 screen capture leaves the cursor out of frames, so the eye can't
   acting, the hand takes three observations and masks out elements that changed on their own.
   If any of those were inside the watched area, `Done` is marked `uncertain`. (Found on a live
   test: a streaming chat window made a click that was never sent report `Done`.)
+- `change` is decided by the eye's `dirty_regions` (pixel changes from the Tier 0 tile diff),
+  added up over each new observation after the step, or by elements appearing/disappearing.
+  Pixel changes catch results with no new text (a checkbox tick, a control graying out).
+  Dirty regions seen while sampling before the step are masked as already-changing spots.
+- Hover: the hand moves the pointer to the target, waits 150 ms, and takes the first look
+  after that as the baseline, so the hover highlight is part of "before". That look isn't
+  counted as churn; otherwise the highlight would mask the target and hide a real tick.
+  With a camera eye, the pointer itself is in the frame; where it left from isn't masked yet.
 - `label_appears` compares how many elements carry the label before and after, so a label that
   was already on screen doesn't satisfy it.
 - The hand polls `observe` with `if_sequence` / `if_epoch` (cheap 304s) instead of holding the
