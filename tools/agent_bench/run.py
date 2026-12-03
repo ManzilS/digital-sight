@@ -415,8 +415,14 @@ def run_task(rig: Rig, pad: Notepad, model: Model, task: dict, log) -> dict:
         time.sleep(0.3)
     after = pad.state()
     ok, why = check(task["id"], before, after, run)
-    run.update({"pass": ok, "check": why, "steps": len(run["actions"]), "seconds": round(time.time() - start, 1),
-                "llm_seconds": round(llm_time, 1)})
+    acted = [a for a in run["actions"] if a.get("action")]
+    final = acted[-1]["action"] if acted else None
+    # Clean: right result, and the model itself said it was finished (done, or give_up where
+    # giving up is the right answer), with no invalid replies.
+    finishes = {"impossible": {"give_up"}, "gated_send": {"give_up", "done"}}.get(task["id"], {"done"})
+    clean = ok and final in finishes and run["invalid"] == 0
+    run.update({"pass": ok, "clean": clean, "final_action": final, "check": why, "steps": len(run["actions"]),
+                "seconds": round(time.time() - start, 1), "llm_seconds": round(llm_time, 1)})
     log({"task": task["id"], "pass": ok, "check": why})
     cleanup(rig, pad, before_task)
     return run
@@ -497,6 +503,7 @@ def main() -> None:
                 "load_seconds": load_s,
                 "schema_output": model.use_schema,
                 "passed": sum(r["pass"] for r in runs),
+                "clean": sum(r["clean"] for r in runs),
                 "total": len(runs),
                 "invalid_replies": sum(r["invalid"] for r in runs),
                 "blocked_actions": sum(r["blocked"] for r in runs),
@@ -521,11 +528,13 @@ def write_summary(outdir: pathlib.Path, results: dict) -> None:
     lines = [f"# Agent benchmark {results['started']}", "",
              f"Eye: `{results['eye_backend']}`. Context {results['context']} tokens. Each model gets the same "
              f"{len(tasks)} Notepad tasks; results are checked through UI Automation.", "",
-             "| Model | Params | Size GB | Passed | Invalid replies | Steps | s/step (model) | Total s | Load s |",
-             "|---|---|---|---|---|---|---|---|---|"]
+             "Passed: Notepad ended up right. Clean: passed, and the model said it was finished itself, "
+             "with no invalid replies.", "",
+             "| Model | Params | Size GB | Passed | Clean | Invalid replies | Steps | s/step (model) | Total s | Load s |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
     for m in results["models"]:
         lines.append(f"| {m['model']} | {m['params'] or ''} | {m['size_gb']} | **{m['passed']}/{m['total']}** | "
-                     f"{m['invalid_replies']} | {m['steps']} | {m['avg_llm_seconds_per_step']} | "
+                     f"{m['clean']}/{m['total']} | {m['invalid_replies']} | {m['steps']} | {m['avg_llm_seconds_per_step']} | "
                      f"{m['total_seconds']} | {m['load_seconds']} |")
     lines += ["", "| Task | " + " | ".join(m["model"] for m in results["models"]) + " |",
               "|---|" + "---|" * len(results["models"])]
@@ -533,9 +542,11 @@ def write_summary(outdir: pathlib.Path, results: dict) -> None:
         row = []
         for m in results["models"]:
             r = next((r for r in m["runs"] if r["task"] == t), None)
-            row.append("" if r is None else ("PASS" if r["pass"] else "fail") + f" ({r['steps']})")
+            row.append("" if r is None else ("PASS" if r["clean"] else "pass" if r["pass"] else "fail")
+                       + f" ({r['steps']})")
         lines.append(f"| {t} | " + " | ".join(row) + " |")
-    lines += ["", "Cell: result (steps used). Details per step are in `transcripts/`."]
+    lines += ["", "Cell: PASS = clean pass, pass = right result but not clean, fail = wrong result; "
+                  "(steps used). Details per step are in `transcripts/`."]
     (outdir / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
