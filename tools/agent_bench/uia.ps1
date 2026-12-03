@@ -1,9 +1,10 @@
 <#
 Reads Notepad's real state through Windows UI Automation, for the agent benchmark's checks:
 its tabs, the selected tab's text, and the items of any open menu. Prints one JSON object.
-    pwsh -NoProfile -File uia.ps1 -Hwnd <notepad window handle>
+    pwsh -NoProfile -File uia.ps1 -Hwnd <notepad window handle> [-Select <tab index>]
+With -Select, that tab is selected first (used by the benchmark's cleanup).
 #>
-param([Parameter(Mandatory)][long]$Hwnd)
+param([Parameter(Mandatory)][long]$Hwnd, [int]$Select = -1)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -14,6 +15,13 @@ $Scope = [System.Windows.Automation.TreeScope]
 function ByType($type) { New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $type) }
 
 $root = $AE::FromHandle([IntPtr]$Hwnd)
+if ($Select -ge 0) {
+    $all = @($root.FindAll($Scope::Descendants, (ByType $CT::TabItem)))
+    if ($Select -lt $all.Count) {
+        $all[$Select].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Start-Sleep -Milliseconds 300
+    }
+}
 $tabs = @($root.FindAll($Scope::Descendants, (ByType $CT::TabItem)) | ForEach-Object {
         $sel = $false
         try { $sel = $_.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected } catch {}

@@ -147,8 +147,9 @@ class Notepad:
         cx, cy = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
         return r.l <= cx <= r.r and r.t <= cy <= r.b
 
-    def state(self) -> dict:
-        r = subprocess.run(["pwsh", "-NoProfile", "-File", str(HERE / "uia.ps1"), "-Hwnd", str(self.hwnd)],
+    def state(self, select: int = -1) -> dict:
+        r = subprocess.run(["pwsh", "-NoProfile", "-File", str(HERE / "uia.ps1"), "-Hwnd", str(self.hwnd),
+                            "-Select", str(select)],
                            capture_output=True, text=True, timeout=60, encoding="utf-8",
                            errors="replace")
         try:
@@ -367,11 +368,10 @@ def check(task: str, before: dict, after: dict, run: dict) -> tuple[bool, str]:
     return False, "unknown task"
 
 
-def run_task(rig: Rig, pad: Notepad, model: Model, task: dict, log) -> dict:
+def run_task(rig: Rig, pad: Notepad, model: Model, task: dict, log, baseline: dict) -> dict:
     run = {"task": task["id"], "actions": [], "invalid": 0, "blocked": 0, "gate_hits": 0}
     pad.front(rig)
     rig.act({"do": "key", "keys": "esc", "expect": "none"})
-    before_task = pad.state()
     task["setup"](rig)
     time.sleep(0.4)
     before = pad.state()
@@ -456,25 +456,56 @@ def run_task(rig: Rig, pad: Notepad, model: Model, task: dict, log) -> dict:
     run.update({"pass": ok, "clean": clean, "final_action": final, "check": why, "steps": len(run["actions"]),
                 "seconds": round(time.time() - start, 1), "llm_seconds": round(llm_time, 1)})
     log({"task": task["id"], "pass": ok, "check": why})
-    cleanup(rig, pad, before_task)
+    cleanup(rig, pad, baseline)
     return run
 
 
-def cleanup(rig: Rig, pad: Notepad, before: dict) -> None:
-    """Close menus, then close any tabs this task opened (cleared first, so there's no prompt)."""
-    keep = len(before["tabs"])
-    old = {t["name"] for t in before["tabs"]}
-    for _ in range(6):
+# Text this project's tests and benchmarks put in Notepad.
+TEST_MARKERS = ("sight hand battery", "sight 9999", "hello from sight-hand", "Ça va", "Meeting moved", "old draft text",
+                "final version", "quarterly numbers", "right click me", "alpha", "beta", "hello", "cleanup probe",
+                "The quick brown fox", "abc def", "aaa bbb", "emoji", "symbols", "日本語", "tabs\tand", "tab\there",
+                "hello world 123456")
+
+
+def clear_and_close(rig: Rig) -> None:
+    for k in ("ctrl+a", "delete", "ctrl+w"):
+        rig.act({"do": "key", "keys": k, "expect": "none"})
+        time.sleep(0.25)
+
+
+def close_test_tabs(rig: Rig, pad: Notepad) -> int:
+    """Before a run: close tabs holding only this project's test text, or nothing at all.
+    Never the last tab (that would close the window)."""
+    closed = 0
+    n = len(pad.state()["tabs"])
+    for i in range(n - 1, -1, -1):
+        s = pad.state(select=i)
+        if len(s["tabs"]) <= 1 or not pad.front(rig):
+            break
+        text = s["text"]
+        if text == "" or any(m in text for m in TEST_MARKERS):
+            clear_and_close(rig)
+            closed += 1
+    return closed
+
+
+def cleanup(rig: Rig, pad: Notepad, baseline: dict) -> None:
+    """After a task: close menus, close every tab newer than the run's starting tabs (whichever
+    one the model left selected), and empty starting tabs that were empty but got typed into."""
+    for _ in range(2):
         rig.act({"do": "key", "keys": "esc", "expect": "none"})
+    keep = len(baseline["tabs"])
+    for _ in range(12):
         s = pad.state()
-        sel = next((t for t in s["tabs"] if t.get("selected")), None)
-        # Never clear a tab that was there before the task, unless it's empty anyway.
-        mine = sel and (sel["name"] not in old or "Unmodified" in sel["name"])
-        if len(s["tabs"]) <= keep or not mine or not pad.front(rig):
-            return
-        for k in ("ctrl+a", "delete", "ctrl+w"):
-            rig.act({"do": "key", "keys": k, "expect": "none"})
-            time.sleep(0.25)
+        if len(s["tabs"]) <= keep or not pad.front(rig):
+            break
+        pad.state(select=len(s["tabs"]) - 1)
+        clear_and_close(rig)
+    for i in baseline.get("empty", []):
+        s = pad.state(select=i)
+        if s["text"] and pad.front(rig):
+            for k in ("ctrl+a", "delete"):
+                rig.act({"do": "key", "keys": k, "expect": "none"})
 
 
 # ---------------------------------------------------------------- main
@@ -504,7 +535,12 @@ def main() -> None:
     rig = Rig(outdir)
     results = {"started": stamp, "eye_backend": rig.backend, "context": args.context,
                "tasks": [t["id"] for t in tasks], "models": []}
-    print(f"eye: {rig.backend}; {len(tasks)} tasks; out: {outdir}", flush=True)
+    closed = close_test_tabs(rig, pad)
+    baseline = pad.state()
+    baseline["empty"] = [i for i, t in enumerate(baseline["tabs"]) if "Unmodified" in t["name"]]
+    results["notepad_tabs_at_start"] = [t["name"] for t in baseline["tabs"]]
+    print(f"eye: {rig.backend}; {len(tasks)} tasks; closed {closed} old test tabs; "
+          f"starting tabs: {[t['name'] for t in baseline['tabs']]}; out: {outdir}", flush=True)
     try:
         for key in args.models:
             info = catalog.get(key, {})
@@ -522,7 +558,7 @@ def main() -> None:
             log({"load": load_out[-500:], "load_seconds": load_s})
             runs = []
             for task in tasks:
-                r = run_task(rig, pad, model, task, log)
+                r = run_task(rig, pad, model, task, log, baseline)
                 runs.append(r)
                 print(f"{key:40} {task['id']:14} {'PASS' if r['pass'] else 'fail'}  {r['steps']} steps "
                       f"{r['seconds']}s  {r['check']}", flush=True)
