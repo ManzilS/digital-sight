@@ -10,6 +10,8 @@ Notepad's real state through UI Automation, not the model's word.
 - Runs: `2026-12-02_2226/` (Qwen3 0.6B, Gemma 3 4B, Gemma 4 E4B) and `2026-12-02_2247/`
   (gpt-oss 20B, Qwen3 30B-A3B; rerun after the first run's Notepad was blocked by a print
   dialog). Each folder has `summary.md`, `results.json` and per-step `transcripts/`.
+  In `2026-12-02_2226/`, gpt-oss and Qwen3 30B show 0/8 only because all their tasks were
+  skipped there (the print dialog); their scores come from `2026-12-02_2247/`.
 
 ## Scores
 
