@@ -112,6 +112,15 @@ try {
             ($_.bounds.y + $_.bounds.height / 2) -ge $rect.T -and ($_.bounds.y + $_.bounds.height / 2) -le $rect.B
         } | Sort-Object { $_.bounds.y } | Select-Object -First 1
     }
+    # The same, but only in the text area (the typed text is also the tab's title, higher up).
+    function InNotepadBody($scr, $pattern) {
+        InNotepad $scr $pattern | Out-Null
+        $scr.elements | Where-Object {
+            $_.label -and $_.label -match $pattern -and
+            ($_.bounds.x + $_.bounds.width / 2) -ge $rect.L -and ($_.bounds.x + $_.bounds.width / 2) -le $rect.Ri -and
+            ($_.bounds.y + $_.bounds.height / 2) -ge ($rect.T + 90) -and ($_.bounds.y + $_.bounds.height / 2) -le ($rect.B - 40)
+        } | Sort-Object { $_.bounds.y } | Select-Object -First 1
+    }
     function Target($scr, $e) { @{ id = $e.id; label = $e.label; rev = @{ epoch = $scr.revision.epoch; sequence = $scr.revision.sequence }; region = $e.region; bounds = $e.bounds } }
 
     # ---- API guards ----
@@ -150,10 +159,10 @@ try {
             @{ id = 'R2'; name = 'typed text is read back'; run = { Act 48723 @{ do = 'type'; text = $stamp; expect = @{ label_appears = 'sight hand battery' }; timeout_ms = 6000 } }; ok = { param($r) $r.status -eq 'Done' } },
             @{ id = 'R3'; name = 'click File opens the menu'; run = { $e = Observe; $f = InNotepad $e '^File$'; Act 48723 @{ do = 'click'; target = (Target $e $f); expect = @{ label_appears = 'Save as' }; timeout_ms = 5000 } }; ok = { param($r) $r.status -eq 'Done' } },
             @{ id = 'R4'; name = 'Esc closes the menu'; run = { Act 48723 @{ do = 'key'; keys = 'esc'; expect = 'change'; timeout_ms = 4000 } }; ok = { param($r) $r.status -eq 'Done' } },
-            @{ id = 'R5'; name = 'right-click on the text opens the context menu'; run = { $e = Observe; $t = InNotepad $e 'sight hand battery'; Act 48723 @{ do = 'right_click'; target = (Target $e $t); expect = @{ label_appears = 'Paste' }; timeout_ms = 5000 } }; ok = { param($r) $r.status -eq 'Done' } },
+            @{ id = 'R5'; name = 'right-click on the text opens the context menu'; run = { $e = Observe; $t = InNotepadBody $e 'sight hand battery'; Act 48723 @{ do = 'right_click'; target = (Target $e $t); expect = @{ label_appears = 'Paste' }; timeout_ms = 5000 } }; ok = { param($r) $r.status -eq 'Done' } },
             @{ id = 'R6'; name = 'Esc closes the context menu'; run = { Act 48723 @{ do = 'key'; keys = 'esc'; expect = 'change'; timeout_ms = 4000 } }; ok = { param($r) $r.status -eq 'Done' } },
             @{ id = 'R7'; name = 'click on the current tab (look only)'; run = { $e = Observe; $t = InNotepad $e '^sight'; if (-not $t) { $t = InNotepad $e 'Untitled' }; Act 48723 @{ do = 'click'; target = (Target $e $t); timeout_ms = 3000 } }; ok = { param($r) $null } },
-            @{ id = 'R8'; name = 'scroll in the text'; run = { $e = Observe; $t = InNotepad $e 'sight hand battery'; Act 48723 @{ do = 'scroll'; scroll = -3; target = (Target $e $t) } }; ok = { param($r) $r.status -eq 'Done' } },
+            @{ id = 'R8'; name = 'scroll in the text'; run = { $e = Observe; $t = InNotepadBody $e 'sight hand battery'; Act 48723 @{ do = 'scroll'; scroll = -3; target = (Target $e $t) } }; ok = { param($r) $r.status -eq 'Done' } },
             @{ id = 'R9'; name = 'typing is exact (accents, emoji, CJK, symbols, tabs)'; run = {
                     $script:samples = @('Ça va? très bien', 'emoji 👍 ok', '日本語のテキスト', 'symbols !@#$%^&*()_+-=[]{};:,./<>?|~', "tab`there  two  spaces", 'The quick brown fox jumps over the lazy dog 0123456789')
                     Act 48723 @{ do = 'key'; keys = 'ctrl+t'; expect = 'none' } | Out-Null; Start-Sleep -Milliseconds 600
