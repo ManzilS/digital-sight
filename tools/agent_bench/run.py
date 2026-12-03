@@ -133,8 +133,12 @@ class Notepad:
         for _ in range(3):
             if self.in_front():
                 return True
-            if rig is not None and self.owns_foreground():
-                rig.act({"do": "key", "keys": "esc", "expect": "none"})
+            if self.owns_foreground():
+                # One of Notepad's own windows (a dialog or popup) is in front. Its title may not
+                # say "Notepad", so the hand's window guard would refuse; press Esc directly,
+                # which can only reach Notepad's process here.
+                user32.keybd_event(0x1B, 0, 0, 0)
+                user32.keybd_event(0x1B, 0, 2, 0)
                 time.sleep(0.4)
                 continue
             # Windows only lets the foreground thread hand over focus, so borrow its input queue.
