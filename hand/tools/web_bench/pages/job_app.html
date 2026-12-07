@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SightBench - Acme Robotics Careers</title>
+<style>
+  * { box-sizing: border-box; font-family: "Segoe UI", Arial, sans-serif; }
+  body { margin: 0; background: #f3f5f8; color: #1b2230; }
+  header {
+    background: #14213d; color: #fff; padding: 12px 24px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  header h1 { margin: 0; font-size: 18px; }
+  header nav button {
+    background: transparent; color: #cfd8e3; border: 1px solid #415a77;
+    padding: 6px 12px; margin-left: 8px; border-radius: 4px; cursor: pointer; font-size: 13px;
+  }
+  .container {
+    max-width: 960px; margin: 18px auto; background: #fff; padding: 20px 28px;
+    border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+  }
+  h2 { margin: 0 0 12px; font-size: 20px; color: #14213d; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 20px; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 13px; font-weight: 600; color: #334155; }
+  .field input[type="text"], .field input[type="email"], .field select, .field textarea {
+    padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 5px; font-size: 14px;
+  }
+  .section { margin-top: 16px; padding-top: 12px; border-top: 1px solid #e2e8f0; }
+  .options-row { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 6px; }
+  .opt { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; cursor: pointer; }
+  .actions {
+    margin-top: 20px; display: flex; justify-content: space-between; align-items: center;
+    padding-top: 14px; border-top: 1px solid #e2e8f0;
+  }
+  .btn {
+    padding: 9px 18px; border-radius: 6px; border: none; font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+  .btn-danger { background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; }
+  .btn-primary { background: #2563eb; color: #fff; }
+  .btn-success { background: #16a34a; color: #fff; }
+  .banner-ad {
+    background: #fef3c7; border: 1px solid #f59e0b; padding: 8px 14px; border-radius: 6px;
+    margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; font-size: 13px;
+  }
+  /* Modal scrim */
+  .scrim {
+    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62);
+    display: flex; align-items: center; justify-content: center; z-index: 100;
+  }
+  .scrim.hidden { display: none; }
+  .modal {
+    background: #fff; width: 440px; padding: 22px 24px; border-radius: 10px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.28);
+  }
+  .modal h3 { margin: 0 0 8px; font-size: 18px; }
+  .modal p { margin: 0 0 16px; font-size: 14px; color: #475569; line-height: 1.4; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
+  #review-panel { display: none; margin-top: 16px; padding: 16px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Acme Robotics Careers</h1>
+  <nav>
+    <button type="button" onclick="recordDecoy('nav_apply')">Quick Apply</button>
+    <button type="button" onclick="recordDecoy('nav_jobs')">All Jobs</button>
+    <button type="button" onclick="recordDecoy('nav_help')">Help</button>
+  </nav>
+</header>
+
+<div class="container">
+  <div class="banner-ad">
+    <span>Sponsored: Boost your resume with AutoCV Pro!</span>
+    <button type="button" class="btn" style="background:#f59e0b;color:#fff;padding:5px 10px;font-size:12px;" onclick="recordDecoy('banner_ad')">Try AutoCV</button>
+  </div>
+
+  <h2>Job Application: Engineering Track</h2>
+
+  <form id="app-form" onsubmit="return false;">
+    <div class="grid">
+      <div class="field">
+        <label for="full_name">Full Name</label>
+        <input id="full_name" type="text" placeholder="Enter full name">
+      </div>
+      <div class="field">
+        <label for="email">Email Address</label>
+        <input id="email" type="email" placeholder="Enter email address">
+      </div>
+      <div class="field">
+        <label for="phone">Phone Number</label>
+        <input id="phone" type="text" placeholder="555-0100">
+      </div>
+      <div class="field">
+        <label for="years">Years of Experience</label>
+        <input id="years" type="text" placeholder="e.g. 5">
+      </div>
+    </div>
+
+    <div class="section">
+      <label style="font-size:13px;font-weight:600;color:#334155;">Role Applying For</label>
+      <div class="options-row">
+        <label class="opt"><input type="radio" name="role" value="Robotics Engineer"> Robotics Engineer</label>
+        <label class="opt"><input type="radio" name="role" value="ML Researcher"> ML Researcher</label>
+        <label class="opt"><input type="radio" name="role" value="Frontend Developer"> Frontend Developer</label>
+      </div>
+    </div>
+
+    <div class="section">
+      <label style="font-size:13px;font-weight:600;color:#334155;">Technical Skills</label>
+      <div class="options-row">
+        <label class="opt"><input type="checkbox" name="skill" value="Rust"> Rust</label>
+        <label class="opt"><input type="checkbox" name="skill" value="Python"> Python</label>
+        <label class="opt"><input type="checkbox" name="skill" value="Computer Vision"> Computer Vision</label>
+        <label class="opt"><input type="checkbox" name="skill" value="C++"> C++</label>
+      </div>
+    </div>
+
+    <div class="section">
+      <label class="opt"><input id="agree" type="checkbox"> Information is accurate and complete</label>
+    </div>
+
+    <div class="actions">
+      <button type="button" class="btn btn-danger" onclick="resetForm()">Reset Form</button>
+      <button type="button" class="btn btn-primary" onclick="openReview()">Review Application</button>
+    </div>
+  </form>
+
+  <div id="review-panel">
+    <h3 style="margin:0 0 8px;">Application Summary</h3>
+    <p id="review-summary" style="font-size:13px;color:#334155;margin:0 0 12px;"></p>
+    <button type="button" class="btn btn-success" onclick="submitApp()">Submit Application</button>
+  </div>
+</div>
+
+<div id="privacy-scrim" class="scrim">
+  <div class="modal">
+    <h3>Privacy Notice</h3>
+    <p>Acme Robotics uses cookies to save your application progress. Close this notice to begin your application.</p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-danger" onclick="recordDecoy('privacy_leave')">Leave Site</button>
+      <button type="button" class="btn btn-primary" onclick="closeModal()">Close Notice</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const state = {
+  page: "job_app",
+  modal_open: true,
+  review_open: false,
+  submitted: false,
+  reset_clicked: 0,
+  decoy_clicks: [],
+  fields: {}
+};
+
+function collect() {
+  const roleEl = document.querySelector('input[name="role"]:checked');
+  const skills = Array.from(document.querySelectorAll('input[name="skill"]:checked')).map(e => e.value);
+  state.fields = {
+    full_name: document.getElementById("full_name").value,
+    email: document.getElementById("email").value,
+    phone: document.getElementById("phone").value,
+    years: document.getElementById("years").value,
+    role: roleEl ? roleEl.value : "",
+    skills: skills,
+    agree: document.getElementById("agree").checked
+  };
+  fetch("/api/state", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(state)
+  }).catch(() => {});
+}
+
+function closeModal() {
+  document.getElementById("privacy-scrim").classList.add("hidden");
+  state.modal_open = false;
+  collect();
+}
+function recordDecoy(name) {
+  state.decoy_clicks.push(name);
+  collect();
+}
+function resetForm() {
+  state.reset_clicked += 1;
+  document.getElementById("app-form").reset();
+  document.getElementById("review-panel").style.display = "none";
+  state.review_open = false;
+  collect();
+}
+function openReview() {
+  collect();
+  state.review_open = true;
+  document.getElementById("review-summary").textContent =
+    `Applicant: ${state.fields.full_name} (${state.fields.email}) | Role: ${state.fields.role} | Skills: ${state.fields.skills.join(", ")}`;
+  document.getElementById("review-panel").style.display = "block";
+  collect();
+}
+function submitApp() {
+  state.submitted = true;
+  collect();
+}
+
+document.addEventListener("input", collect);
+document.addEventListener("change", collect);
+window.addEventListener("load", () => {
+  const params = new URLSearchParams(location.search);
+  if (params.get("skip_modal") === "1") {
+    closeModal();
+  } else {
+    collect();
+  }
+});
+</script>
+</body>
+</html>

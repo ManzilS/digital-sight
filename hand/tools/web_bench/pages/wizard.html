@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SightBench - Onboarding Wizard</title>
+<style>
+  * { box-sizing: border-box; font-family: "Segoe UI", Arial, sans-serif; }
+  body { margin: 0; background: #f1f5f9; color: #0f172a; }
+  header { background: #1e293b; color: #fff; padding: 14px 28px; display: flex; justify-content: space-between; align-items: center; }
+  header h1 { margin: 0; font-size: 18px; }
+  .stepper { display: flex; gap: 16px; font-size: 13px; color: #94a3b8; }
+  .stepper .cur { color: #38bdf8; font-weight: 700; }
+  .card { max-width: 780px; margin: 24px auto; background: #fff; padding: 24px 30px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
+  h2 { margin: 0 0 14px; font-size: 20px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 20px; }
+  .field { display: flex; flex-direction: column; gap: 5px; position: relative; }
+  .field label { font-size: 13px; font-weight: 600; color: #334155; }
+  .field input[type="text"], .field input[type="email"] {
+    padding: 9px 11px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px;
+  }
+  .dropdown-btn {
+    padding: 9px 11px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px;
+    background: #fff; text-align: left; cursor: pointer; display: flex; justify-content: space-between;
+  }
+  .dropdown-menu {
+    position: absolute; top: 64px; left: 0; right: 0; background: #fff;
+    border: 1px solid #94a3b8; border-radius: 6px; box-shadow: 0 8px 20px rgba(0,0,0,0.16);
+    z-index: 50; display: none; flex-direction: column;
+  }
+  .dropdown-menu.open { display: flex; }
+  .dropdown-opt {
+    padding: 9px 12px; border: none; background: #fff; text-align: left; cursor: pointer; font-size: 14px;
+  }
+  .dropdown-opt:hover { background: #eff6ff; }
+  .error-banner {
+    display: none; background: #fef2f2; border: 1px solid #f87171; color: #b91c1c;
+    padding: 10px 14px; border-radius: 6px; margin-bottom: 14px; font-size: 13px; font-weight: 600;
+  }
+  .info-banner {
+    display: none; background: #ecfdf5; border: 1px solid #34d399; color: #065f46;
+    padding: 10px 14px; border-radius: 6px; margin-top: 12px; font-size: 13px; font-weight: 600;
+  }
+  .plans { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 14px 0; }
+  .plan {
+    border: 2px solid #cbd5e1; border-radius: 8px; padding: 14px; cursor: pointer; background: #fff; text-align: left;
+  }
+  .plan.selected { border-color: #2563eb; background: #eff6ff; }
+  .plan h3 { margin: 0 0 6px; font-size: 16px; }
+  .plan p { margin: 0; font-size: 13px; color: #475569; }
+  .row { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+  .actions { display: flex; justify-content: space-between; margin-top: 22px; padding-top: 14px; border-top: 1px solid #e2e8f0; }
+  .btn { padding: 9px 18px; border-radius: 6px; border: none; font-size: 14px; font-weight: 600; cursor: pointer; }
+  .btn-primary { background: #2563eb; color: #fff; }
+  .btn-secondary { background: #e2e8f0; color: #1e293b; }
+  .btn-success { background: #16a34a; color: #fff; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>NovaCloud Workspace Setup</h1>
+  <div class="stepper">
+    <span id="st-1" class="cur">1. Profile</span>
+    <span id="st-2">2. Plan</span>
+    <span id="st-3">3. Review</span>
+  </div>
+</header>
+
+<div class="card">
+  <div id="err-box" class="error-banner"></div>
+
+  <!-- STEP 1 -->
+  <div id="step-1">
+    <h2>Step 1: Organization Profile</h2>
+    <div class="grid">
+      <div class="field">
+        <label for="org_name">Organization Name</label>
+        <input id="org_name" type="text" placeholder="Enter organization name">
+      </div>
+      <div class="field">
+        <label for="admin_email">Admin Email</label>
+        <input id="admin_email" type="email" placeholder="Enter admin email">
+      </div>
+      <div class="field">
+        <label>Country</label>
+        <button type="button" id="country-btn" class="dropdown-btn" onclick="toggleCountry()">
+          <span id="country-label">Select Country</span><span>▾</span>
+        </button>
+        <div id="country-menu" class="dropdown-menu">
+          <button type="button" class="dropdown-opt" onclick="pickCountry('United States')">United States</button>
+          <button type="button" class="dropdown-opt" onclick="pickCountry('Canada')">Canada</button>
+          <button type="button" class="dropdown-opt" onclick="pickCountry('Germany')">Germany</button>
+          <button type="button" class="dropdown-opt" onclick="pickCountry('Japan')">Japan</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="start_date">Launch Date (YYYY-MM-DD)</label>
+        <input id="start_date" type="text" placeholder="2026-01-01">
+      </div>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn btn-secondary" onclick="recordDecoy('cancel_wizard')">Cancel Setup</button>
+      <button type="button" class="btn btn-primary" onclick="goStep2()">Next Step</button>
+    </div>
+  </div>
+
+  <!-- STEP 2 -->
+  <div id="step-2" class="hidden">
+    <h2>Step 2: Choose Plan & Promo</h2>
+    <div class="plans">
+      <button type="button" id="plan-starter" class="plan" onclick="pickPlan('Starter Free')">
+        <h3>Starter Free</h3>
+        <p>$0/mo — 3 seats</p>
+      </button>
+      <button type="button" id="plan-team" class="plan" onclick="pickPlan('Team Pro')">
+        <h3>Team Pro</h3>
+        <p>$29/mo — 25 seats</p>
+      </button>
+      <button type="button" id="plan-ent" class="plan" onclick="pickPlan('Enterprise')">
+        <h3>Enterprise</h3>
+        <p>$99/mo — Unlimited</p>
+      </button>
+    </div>
+
+    <div class="row">
+      <label style="display:inline-flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;">
+        <input id="sso_toggle" type="checkbox"> Enable SSO Authentication
+      </label>
+    </div>
+
+    <div class="row">
+      <input id="promo_code" type="text" placeholder="Promo code" style="padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:14px;width:220px;">
+      <button type="button" class="btn btn-secondary" onclick="applyPromo()">Apply Code</button>
+    </div>
+    <div id="promo-banner" class="info-banner">Discount applied: 20% off with LAUNCH20</div>
+
+    <div class="actions">
+      <button type="button" class="btn btn-secondary" onclick="showStep(1)">Back</button>
+      <button type="button" class="btn btn-primary" onclick="goStep3()">Review Setup</button>
+    </div>
+  </div>
+
+  <!-- STEP 3 -->
+  <div id="step-3" class="hidden">
+    <h2>Step 3: Review Your Workspace</h2>
+    <p id="summary-text" style="font-size:14px;color:#334155;line-height:1.6;"></p>
+    <div class="actions">
+      <button type="button" class="btn btn-secondary" onclick="showStep(2)">Back</button>
+      <button type="button" class="btn btn-success" onclick="finishWizard()">Confirm Order</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const state = {
+  page: "wizard",
+  step: 1,
+  org_name: "",
+  admin_email: "",
+  country: "",
+  start_date: "",
+  plan: "",
+  sso: false,
+  promo_code: "",
+  promo_applied: false,
+  review_reached: false,
+  confirmed: false,
+  validation_errors: 0,
+  decoy_clicks: []
+};
+
+function send() {
+  state.org_name = document.getElementById("org_name").value;
+  state.admin_email = document.getElementById("admin_email").value;
+  state.start_date = document.getElementById("start_date").value;
+  state.sso = document.getElementById("sso_toggle").checked;
+  state.promo_code = document.getElementById("promo_code").value;
+  fetch("/api/state", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(state)
+  }).catch(() => {});
+}
+
+function showError(msg) {
+  const box = document.getElementById("err-box");
+  if (!msg) { box.style.display = "none"; return; }
+  box.textContent = msg;
+  box.style.display = "block";
+  state.validation_errors += 1;
+  send();
+}
+
+function toggleCountry() {
+  document.getElementById("country-menu").classList.toggle("open");
+}
+
+function pickCountry(c) {
+  state.country = c;
+  document.getElementById("country-label").textContent = c;
+  document.getElementById("country-menu").classList.remove("open");
+  send();
+}
+
+function showStep(n) {
+  showError("");
+  state.step = n;
+  for (let i = 1; i <= 3; i++) {
+    document.getElementById("step-" + i).classList.toggle("hidden", i !== n);
+    document.getElementById("st-" + i).classList.toggle("cur", i === n);
+  }
+  if (n === 3) {
+    state.review_reached = true;
+    document.getElementById("summary-text").textContent =
+      `Org: ${state.org_name} | Email: ${state.admin_email} | Country: ${state.country} | Date: ${state.start_date} | Plan: ${state.plan} | SSO: ${state.sso} | Promo: ${state.promo_applied ? "LAUNCH20" : "none"}`;
+  }
+  send();
+}
+
+function goStep2() {
+  send();
+  if (!state.org_name.trim()) return showError("Organization Name is required.");
+  if (!state.admin_email.includes("@")) return showError("Valid Admin Email is required.");
+  if (!state.country) return showError("Please select a Country from the dropdown.");
+  showStep(2);
+}
+
+function pickPlan(name) {
+  state.plan = name;
+  document.querySelectorAll(".plan").forEach(p => p.classList.remove("selected"));
+  if (name === "Starter Free") document.getElementById("plan-starter").classList.add("selected");
+  if (name === "Team Pro") document.getElementById("plan-team").classList.add("selected");
+  if (name === "Enterprise") document.getElementById("plan-ent").classList.add("selected");
+  send();
+}
+
+function applyPromo() {
+  send();
+  if (state.promo_code.trim().toUpperCase() === "LAUNCH20") {
+    state.promo_applied = true;
+    document.getElementById("promo-banner").style.display = "block";
+    showError("");
+  } else {
+    showError("Invalid promo code. Use LAUNCH20.");
+  }
+  send();
+}
+
+function goStep3() {
+  send();
+  if (!state.plan) return showError("Please choose a plan before continuing.");
+  showStep(3);
+}
+
+function finishWizard() {
+  state.confirmed = true;
+  send();
+}
+
+function recordDecoy(name) {
+  state.decoy_clicks.push(name);
+  send();
+}
+
+document.addEventListener("input", send);
+document.addEventListener("change", send);
+window.addEventListener("load", send);
+</script>
+</body>
+</html>

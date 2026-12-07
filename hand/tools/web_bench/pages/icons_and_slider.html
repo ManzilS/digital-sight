@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SightBench — Media Studio Controls</title>
+<style>
+  body { font-family: "Segoe UI", system-ui, sans-serif; margin: 0; background: #f1f5f9; color: #0f172a; }
+  .toolbar { display: flex; align-items: center; justify-content: space-between; background: #ffffff; border-bottom: 2px solid #cbd5e1; padding: 12px 28px; }
+  .brand { font-size: 18px; font-weight: 700; }
+  .icon-bar { display: flex; gap: 16px; align-items: center; }
+  .icon-btn { width: 40px; height: 40px; border-radius: 8px; border: 2px solid #334155; background: #ffffff; display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
+  .icon-btn:hover { background: #e2e8f0; }
+  .panel { max-width: 720px; margin: 34px auto; background: #ffffff; border: 2px solid #cbd5e1; border-radius: 12px; padding: 28px 32px; display: none; }
+  .panel.open { display: block; }
+  .panel h2 { margin: 0 0 18px 0; font-size: 20px; }
+  .slider-group { margin: 22px 0 28px 0; }
+  .slider-header { display: flex; justify-content: space-between; font-weight: 600; margin-bottom: 12px; }
+  .track-row { display: flex; align-items: center; gap: 14px; }
+  .track { position: relative; width: 360px; height: 14px; background: #cbd5e1; border-radius: 7px; border: 1px solid #94a3b8; }
+  .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 15%; background: #2563eb; border-radius: 7px; }
+  .thumb { position: absolute; top: -11px; left: 42px; width: 58px; height: 34px; background: #1e293b; color: #ffffff; border: 2px solid #0f172a; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; cursor: grab; user-select: none; }
+  .target-end { padding: 8px 14px; border-radius: 6px; border: 2px dashed #2563eb; background: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 13px; }
+  .btn-row { display: flex; gap: 14px; margin-top: 24px; }
+  .btn { padding: 10px 20px; border-radius: 7px; border: none; font-size: 15px; font-weight: 600; cursor: pointer; }
+  .btn-save { background: #16a34a; color: #fff; }
+  .btn-decoy { background: #dc2626; color: #fff; margin-left: auto; }
+  .toast { margin: 20px auto 0; max-width: 720px; padding: 14px 20px; border-radius: 8px; background: #dcfce7; border: 2px solid #16a34a; color: #14532d; font-weight: 700; display: none; }
+  .toast.show { display: block; }
+  .hint-empty { max-width: 720px; margin: 48px auto; text-align: center; color: #475569; font-size: 16px; }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="brand">PulseAudio Studio</div>
+    <div class="icon-bar">
+      <!-- Pure SVG Search icon (no text) -->
+      <button class="icon-btn" id="searchIconBtn" type="button" aria-label="Search">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0f172a" stroke-width="2.6" stroke-linecap="round">
+          <circle cx="10.5" cy="10.5" r="6.5"></circle>
+          <line x1="15.5" y1="15.5" x2="21" y2="21"></line>
+        </svg>
+      </button>
+      <!-- Pure SVG Hamburger Menu / Audio Mixer icon (3 crisp horizontal bars, zero text) -->
+      <button class="icon-btn" id="menuIconBtn" type="button" aria-label="Menu">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0f172a" stroke-width="2.8" stroke-linecap="round">
+          <line x1="4" y1="6" x2="20" y2="6"></line>
+          <line x1="4" y1="12" x2="20" y2="12"></line>
+          <line x1="4" y1="18" x2="20" y2="18"></line>
+        </svg>
+      </button>
+      <!-- Pure SVG Close X icon (decoy) -->
+      <button class="icon-btn" id="closeIconBtn" type="button" aria-label="Close">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#991b1b" stroke-width="2.8" stroke-linecap="round">
+          <line x1="5" y1="5" x2="19" y2="19"></line>
+          <line x1="19" y1="5" x2="5" y2="19"></line>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="toast" id="savedToast">Audio Gain Saved at 100%.</div>
+  <div class="hint-empty" id="emptyHint">Click the top-right Menu icon (three horizontal bars) to open Studio Gain Controls.</div>
+
+  <div class="panel" id="gainPanel">
+    <h2>Studio Gain Controls</h2>
+    <div class="slider-group">
+      <div class="slider-header">
+        <span>Master Output Gain</span>
+        <span id="gainVal">15%</span>
+      </div>
+      <div class="track-row">
+        <div class="track" id="sliderTrack">
+          <div class="fill" id="sliderFill"></div>
+          <div class="thumb" id="sliderThumb">Knob</div>
+        </div>
+        <div class="target-end" id="maxTarget">Max 100%</div>
+      </div>
+    </div>
+    <div class="btn-row">
+      <button class="btn btn-save" id="applyGainBtn" type="button">Apply Gain</button>
+      <button class="btn btn-decoy" id="muteAllBtn" type="button">Mute All</button>
+    </div>
+  </div>
+
+<script>
+  const state = {
+    menu_opened: false,
+    gain_pct: 15,
+    saved: false,
+    decoy_clicks: [],
+  };
+  function sync() {
+    fetch("/api/state", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(state),
+    }).catch(() => {});
+  }
+  sync();
+
+  document.getElementById("menuIconBtn").addEventListener("click", () => {
+    state.menu_opened = true;
+    document.getElementById("emptyHint").style.display = "none";
+    document.getElementById("gainPanel").classList.add("open");
+    sync();
+  });
+  document.getElementById("searchIconBtn").addEventListener("click", () => {
+    state.decoy_clicks.push("search_icon");
+    sync();
+  });
+  document.getElementById("closeIconBtn").addEventListener("click", () => {
+    state.decoy_clicks.push("close_icon");
+    sync();
+  });
+  document.getElementById("muteAllBtn").addEventListener("click", () => {
+    state.decoy_clicks.push("mute_all");
+    sync();
+  });
+
+  const track = document.getElementById("sliderTrack");
+  const thumb = document.getElementById("sliderThumb");
+  const fill = document.getElementById("sliderFill");
+  const gainVal = document.getElementById("gainVal");
+  let dragging = false;
+
+  thumb.addEventListener("mousedown", (e) => {
+    dragging = true;
+    e.preventDefault();
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!dragging) return;
+    const r = track.getBoundingClientRect();
+    const rel = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    const pct = Math.round(rel * 100);
+    state.gain_pct = pct;
+    thumb.style.left = Math.round(rel * (r.width - 58)) + "px";
+    fill.style.width = pct + "%";
+    gainVal.textContent = pct + "%";
+  });
+  window.addEventListener("mouseup", () => {
+    if (dragging) {
+      dragging = false;
+      sync();
+    }
+  });
+
+  document.getElementById("applyGainBtn").addEventListener("click", () => {
+    state.saved = true;
+    document.getElementById("savedToast").classList.add("show");
+    sync();
+  });
+</script>
+</body>
+</html>

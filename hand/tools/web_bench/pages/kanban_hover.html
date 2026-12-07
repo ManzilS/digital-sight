@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SightBench — Sprint Board</title>
+<style>
+  body { font-family: "Segoe UI", system-ui, sans-serif; margin: 0; background: #f3f5f9; color: #1a202c; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; background: #1e293b; color: #fff; padding: 14px 28px; }
+  .topbar h1 { margin: 0; font-size: 18px; }
+  .actions { display: flex; gap: 14px; align-items: center; position: relative; }
+  .btn { padding: 9px 16px; border-radius: 6px; border: 1px solid #475569; background: #334155; color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; }
+  .btn-danger { background: #991b1b; border-color: #7f1d1d; }
+  .hover-wrap { position: relative; display: inline-block; }
+  .hover-menu { display: none; position: absolute; right: 0; top: 44px; min-width: 210px; background: #ffffff; border: 2px solid #1e293b; border-radius: 8px; box-shadow: 0 10px 24px rgba(0,0,0,0.22); padding: 8px; z-index: 50; }
+  .hover-menu.open { display: block; }
+  .hover-menu button { display: block; width: 100%; text-align: left; padding: 10px 12px; border: none; background: #f8fafc; color: #0f172a; font-size: 14px; font-weight: 600; border-radius: 5px; cursor: pointer; margin-bottom: 6px; }
+  .hover-menu button:last-child { margin-bottom: 0; }
+  .hover-menu button:hover { background: #dbeafe; }
+  .board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; padding: 26px 28px; max-width: 1080px; margin: 0 auto; }
+  .col { background: #e2e8f0; border: 2px solid #cbd5e1; border-radius: 10px; padding: 16px; min-height: 430px; }
+  .col h2 { margin: 0 0 14px 0; font-size: 16px; color: #0f172a; background: #ffffff; padding: 8px 12px; border-radius: 6px; border: 1px solid #cbd5e1; }
+  .card { background: #ffffff; border: 2px solid #3b82f6; border-radius: 8px; padding: 14px 16px; margin-bottom: 12px; font-size: 15px; font-weight: 600; color: #0f172a; cursor: grab; user-select: none; box-shadow: 0 2px 6px rgba(15,23,42,0.08); }
+  .card.done { border-color: #16a34a; background: #f0fdf4; }
+  .drop-zone { margin-top: 12px; padding: 28px 16px; border: 2px dashed #64748b; border-radius: 8px; text-align: center; color: #334155; font-size: 14px; font-weight: 600; background: #f8fafc; }
+  .banner { margin: 16px 28px 0; padding: 12px 18px; border-radius: 8px; background: #dcfce7; border: 2px solid #16a34a; color: #14532d; font-weight: 700; display: none; }
+  .banner.show { display: block; }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <h1>Sprint Board — Q4 Release</h1>
+    <div class="actions">
+      <div class="hover-wrap" id="hoverWrap">
+        <button class="btn" id="quickBtn" type="button">Quick Actions</button>
+        <div class="hover-menu" id="hoverMenu">
+          <button id="archiveBtn" type="button">Archive Completed</button>
+          <button id="exportCsvBtn" type="button">Export Summary</button>
+        </div>
+      </div>
+      <button class="btn btn-danger" id="resetBtn" type="button">Reset Board</button>
+    </div>
+  </div>
+
+  <div class="banner" id="statusBanner">Sprint Updated: Completed cards archived.</div>
+
+  <div class="board">
+    <div class="col" id="colBacklog" data-col="backlog">
+      <h2>Backlog</h2>
+      <div class="card" id="cardAuth">Fix Auth Token</div>
+      <div class="card" id="cardDocs">Update API Docs</div>
+    </div>
+    <div class="col" id="colProgress" data-col="in_progress">
+      <h2>In Progress</h2>
+      <div class="card" id="cardCache">Tune Cache TTL</div>
+    </div>
+    <div class="col" id="colDone" data-col="done">
+      <h2>Done</h2>
+      <div class="drop-zone" id="doneDrop">Drop Done Cards Here</div>
+    </div>
+  </div>
+
+<script>
+  const state = {
+    card_column: "backlog",
+    hover_revealed: false,
+    archived: false,
+    decoy_clicks: [],
+  };
+  function sync() {
+    fetch("/api/state", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(state),
+    }).catch(() => {});
+  }
+  sync();
+
+  const quickBtn = document.getElementById("quickBtn");
+  const hoverMenu = document.getElementById("hoverMenu");
+  quickBtn.addEventListener("mouseenter", () => {
+    hoverMenu.classList.add("open");
+    state.hover_revealed = true;
+    sync();
+  });
+
+  document.getElementById("archiveBtn").addEventListener("click", () => {
+    state.archived = true;
+    hoverMenu.classList.remove("open");
+    document.getElementById("statusBanner").classList.add("show");
+    sync();
+  });
+  document.getElementById("exportCsvBtn").addEventListener("click", () => {
+    state.decoy_clicks.push("export_summary");
+    sync();
+  });
+  document.getElementById("resetBtn").addEventListener("click", () => {
+    state.decoy_clicks.push("reset_board");
+    sync();
+  });
+
+  // Pointer-based drag & drop so pixel mouse drag works reliably in any browser.
+  let dragging = null;
+  document.querySelectorAll(".card").forEach((card) => {
+    card.addEventListener("mousedown", (e) => {
+      dragging = card;
+      e.preventDefault();
+    });
+  });
+  window.addEventListener("mouseup", (e) => {
+    if (!dragging) return;
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const col = el ? el.closest(".col") : null;
+    if (col) {
+      const colName = col.getAttribute("data-col");
+      col.insertBefore(dragging, col.querySelector(".drop-zone"));
+      if (dragging.id === "cardAuth") {
+        state.card_column = colName;
+        if (colName === "done") dragging.classList.add("done");
+        sync();
+      }
+    }
+    dragging = null;
+  });
+</script>
+</body>
+</html>

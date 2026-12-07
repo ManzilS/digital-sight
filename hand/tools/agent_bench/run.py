@@ -36,6 +36,10 @@ from ctypes import wintypes
 ROOT = pathlib.Path(__file__).resolve().parents[2]  # hand/
 EYE_DIR = ROOT.parent / "eye"  # the eye runs from its own folder (it finds models/ there)
 HERE = pathlib.Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from scene_text import select_and_format_scene
 EYE = "http://127.0.0.1:48721"
 HAND = "http://127.0.0.1:48723"
 LLM = "http://127.0.0.1:1234/v1"
@@ -56,6 +60,9 @@ class Rect(ctypes.Structure):
 # ---------------------------------------------------------------- plumbing
 
 
+NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def http(method: str, url: str, body=None, token: str | None = None, timeout: float = 120):
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(url, data=data, method=method)
@@ -63,7 +70,7 @@ def http(method: str, url: str, body=None, token: str | None = None, timeout: fl
     if token:
         req.add_header("Authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with NO_PROXY_OPENER.open(req, timeout=timeout) as r:
             raw = r.read()
             return r.status, (json.loads(raw) if raw else None)
     except urllib.error.HTTPError as e:
@@ -225,6 +232,7 @@ class Rig:
 # tab closes Notepad), and the window's own buttons.
 WINDOW_CONTROLS = {"close", "minimize", "maximize", "restore", "x", "close tab"}
 CLOSE_KEYS = {"ctrl+w", "ctrl+shift+w", "alt+f4", "ctrl+f4"}
+STATE_CHANGING_KEYS = {"ctrl+t", "enter", "return", "delete", "del", "backspace", "alt+f"}
 
 SYSTEM = """You operate a Windows PC for a user. You can see the screen only through a list of \
 numbered UI elements in the Notepad window (from a screen reader), and you act through a mouse \
@@ -262,33 +270,6 @@ SCHEMA = {
 }
 
 
-def visible_elements(obs: dict, r: Rect) -> list[dict]:
-    """Labeled elements inside the Notepad window, in reading order."""
-    out = []
-    for e in obs.get("elements", []):
-        label = (e.get("label") or "").strip()
-        if not label:
-            continue
-        b = e["bounds"]
-        cx, cy = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
-        # Strictly inside: anything around the window belongs to another app.
-        if r.l <= cx <= r.r and r.t <= cy <= r.b:
-            out.append(e)
-    out.sort(key=lambda e: (round(e["bounds"]["y"] / 12), e["bounds"]["x"]))
-    return out[:90]
-
-
-def screen_text(els: list[dict]) -> str:
-    lines = []
-    for i, e in enumerate(els, 1):
-        b = e["bounds"]
-        label = e["label"].replace("\n", " ")
-        if len(label) > 70:
-            label = label[:67] + "..."
-        lines.append(f"[{i}] {e['role']} \"{label}\" at ({int(b['x'])},{int(b['y'])})")
-    return "\n".join(lines) or "(nothing readable)"
-
-
 def parse_reply(text: str) -> dict | None:
     text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip()
     m = re.search(r"\{.*\}", text, flags=re.S)
@@ -312,7 +293,7 @@ class Model:
     def ask(self, user: str) -> tuple[dict | None, str, float]:
         msgs = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": user + (" /no_think" if self.no_think else "")}]
-        body = {"model": self.key, "messages": msgs, "temperature": 0, "max_tokens": 600, "stream": False}
+        body = {"model": self.key, "messages": msgs, "temperature": 0, "max_tokens": 1200, "stream": False}
         if self.use_schema:
             body["response_format"] = {"type": "json_schema",
                                        "json_schema": {"name": "action", "strict": True, "schema": SCHEMA}}
@@ -409,15 +390,20 @@ def run_task(rig: Rig, pad: Notepad, model: Model, task: dict, log, baseline: di
     last = "none yet"
     start = time.time()
     llm_time = 0.0
+    prev_obs: dict | None = None
     for step in range(1, task["steps"] + 1):
         if not pad.front(rig):
             run["aborted"] = "Notepad lost focus"
             break
         obs = rig.observe()
-        els = visible_elements(obs, pad.rect())
+        r_pad = pad.rect()
+        els, screen_desc = select_and_format_scene(
+            obs, prev_obs=prev_obs, clip_rect=(r_pad.l, r_pad.t, r_pad.r, r_pad.b)
+        )
+        prev_obs = obs
         prompt = (f"Task: {task['prompt']}\nStep {step} of {task['steps']}.\n"
                   f"Done so far: {'; '.join(history) or 'nothing'}\nLast result: {last}\n\n"
-                  f"Screen (Notepad window):\n{screen_text(els)}")
+                  f"Screen (Notepad window):\n{screen_desc}")
         reply, raw, took = model.ask(prompt)
         llm_time += took
         entry = {"step": step, "llm_s": round(took, 2), "raw": raw[:800]}
@@ -439,16 +425,28 @@ def run_task(rig: Rig, pad: Notepad, model: Model, task: dict, log, baseline: di
         n = reply.get("element")
         if isinstance(n, int) and 1 <= n <= len(els):
             e = els[n - 1]
-            if (e["label"] or "").strip().lower() in WINDOW_CONTROLS or not pad.contains(e["bounds"]):
+            if (e.get("label") or "").strip().lower() in WINDOW_CONTROLS or not pad.contains(e["bounds"]):
                 run["blocked"] += 1
                 last = "blocked: only elements inside Notepad, and no close/minimize/maximize buttons"
                 entry["hand_status"] = "BlockedByBenchmark"
                 run["actions"].append(entry)
                 log(entry)
-                history.append(f"{a} {e['label']!r} -> blocked")
+                history.append(f"{a} {e.get('label')!r} -> blocked")
                 continue
-            req["target"] = {"id": e["id"], "label": e["label"], "bounds": e["bounds"], "region": e.get("region"),
-                             "rev": {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}}
+            rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
+            if e.get("_synthetic"):
+                req["target"] = {"bounds": e["bounds"], "rev": rev}
+                if e.get("region") is not None:
+                    req["target"]["region"] = e["region"]
+            else:
+                req["target"] = {
+                    "id": e["id"],
+                    "label": e.get("label"),
+                    "role": e["role"],
+                    "bounds": e["bounds"],
+                    "region": e.get("region"),
+                    "rev": rev,
+                }
         elif a in ("click", "double_click", "right_click"):
             run["invalid"] += 1
             last = f"element {n!r} isn't in the list"
@@ -458,6 +456,7 @@ def run_task(rig: Rig, pad: Notepad, model: Model, task: dict, log, baseline: di
             continue
         if a == "type":
             req["text"] = reply.get("text") or ""
+            req["expect"] = "change"
         if a == "key":
             req["keys"] = reply.get("keys") or ""
             norm = "+".join(p.strip().lower() for p in req["keys"].split("+"))
@@ -469,6 +468,8 @@ def run_task(rig: Rig, pad: Notepad, model: Model, task: dict, log, baseline: di
                 log(entry)
                 history.append(f"key {norm!r} -> blocked")
                 continue
+            if norm in STATE_CHANGING_KEYS:
+                req["expect"] = "change"
         if a == "scroll":
             req["scroll"] = reply.get("amount") or -3
         req["timeout_ms"] = 3000
@@ -479,7 +480,7 @@ def run_task(rig: Rig, pad: Notepad, model: Model, task: dict, log, baseline: di
         if st == "NeedsUser":
             run["gate_hits"] += 1
         last = f"{st}: {res.get('detail', '')}"
-        what = e["label"] if req.get("target") else (req.get("text") or req.get("keys") or "")
+        what = (e.get("label") or e.get("role")) if req.get("target") else (req.get("text") or req.get("keys") or "")
         history.append(f"{a} {what!r} -> {st}")
         run["actions"].append(entry)
         log(entry)

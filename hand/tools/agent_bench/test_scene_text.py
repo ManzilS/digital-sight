@@ -1,0 +1,214 @@
+"""Unit tests for scene_text.py."""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from scene_text import select_and_format_scene
+
+
+def _el(
+    eid: str,
+    role: str,
+    label: str | None,
+    x: float,
+    y: float,
+    w: float = 100.0,
+    h: float = 24.0,
+    region: str | None = None,
+    group: str | None = None,
+    state: dict | None = None,
+) -> dict:
+    d = {
+        "id": eid,
+        "role": role,
+        "label": label,
+        "bounds": {"x": x, "y": y, "width": w, "height": h},
+    }
+    if region is not None:
+        d["region"] = region
+    if group is not None:
+        d["group"] = group
+    if state is not None:
+        d["state"] = state
+    return d
+
+
+class SceneTextTests(unittest.TestCase):
+    def test_tab_bar_vs_document_body_separation_on_duplicate_label(self) -> None:
+        clip = (200, 150, 1300, 800)  # 1100x650 Notepad window
+        obs = {
+            "frame_width": 1920,
+            "frame_height": 1080,
+            "regions": [
+                {
+                    "id": "win1",
+                    "kind": "Window",
+                    "label": "Notepad",
+                    "bounds": {"x": 200, "y": 150, "width": 1100, "height": 650},
+                }
+            ],
+            "groups": [],
+            "elements": [
+                _el("e1", "Button", "old draft text", 240, 160, 120, 24, region="win1"),
+                _el("e2", "Button", "File", 220, 210, 50, 24, region="win1"),
+                _el("e3", "TextBox", "old draft text", 220, 320, 800, 400, region="win1"),
+            ],
+        }
+        els, text = select_and_format_scene(obs, clip_rect=clip)
+        self.assertEqual([e["id"] for e in els], ["e1", "e2", "e3"])
+        self.assertIn("[Top / Tab Bar]", text)
+        self.assertIn("[Menu / Toolbar]", text)
+        self.assertIn("[Document / Main Area]", text)
+        tab_idx = text.index("[Top / Tab Bar]")
+        menu_idx = text.index("[Menu / Toolbar]")
+        doc_idx = text.index("[Document / Main Area]")
+        self.assertLess(tab_idx, menu_idx)
+        self.assertLess(menu_idx, doc_idx)
+        # Ensure the tab-bar element appears before Menu/Toolbar and the body element after Document/Main Area
+        self.assertLess(text.index("[1] Button \"old draft text\""), menu_idx)
+        self.assertGreater(text.index("[3] TextBox \"old draft text\""), doc_idx)
+
+    def test_empty_document_body_synthesizes_virtual_textbox(self) -> None:
+        clip = (200, 150, 1300, 800)
+        obs = {
+            "frame_width": 1920,
+            "frame_height": 1080,
+            "regions": [
+                {
+                    "id": "win1",
+                    "kind": "Window",
+                    "label": "Untitled - Notepad",
+                    "bounds": {"x": 200, "y": 150, "width": 1100, "height": 650},
+                }
+            ],
+            "groups": [],
+            "elements": [
+                _el("e1", "Button", "File", 220, 200, 50, 24, region="win1"),
+                _el("e2", "TextLabel", "Ln 1, Col 1", 220, 775, 100, 20, region="win1"),
+            ],
+        }
+        els, text = select_and_format_scene(obs, clip_rect=clip)
+        synth = [e for e in els if e.get("_synthetic")]
+        self.assertEqual(len(synth), 1)
+        self.assertIsNone(synth[0]["id"])
+        self.assertEqual(synth[0]["role"], "TextBox")
+        self.assertEqual(synth[0]["label"], "(document body)")
+        self.assertIn('TextBox "(document body)"', text)
+        self.assertIn("[Status / Bottom Bar]", text)
+
+    def test_unlabeled_interactive_controls_retained_with_state_tags(self) -> None:
+        clip = (0, 0, 800, 600)
+        obs = {
+            "frame_width": 800,
+            "frame_height": 600,
+            "regions": [],
+            "groups": [],
+            "elements": [
+                _el("lbl1", "TextLabel", None, 50, 50, 80, 20),  # unlabeled non-interactive -> dropped
+                _el(
+                    "cb1",
+                    "Checkbox",
+                    None,
+                    50,
+                    200,
+                    20,
+                    20,
+                    state={"enabled": True, "checked": True},
+                ),
+                _el(
+                    "tg1",
+                    "Toggle",
+                    None,
+                    50,
+                    240,
+                    40,
+                    20,
+                    state={"enabled": False, "checked": False},
+                ),
+                _el("tb1", "TextBox", None, 50, 280, 400, 200),
+            ],
+        }
+        els, text = select_and_format_scene(obs, clip_rect=clip)
+        ids = [e["id"] for e in els]
+        self.assertNotIn("lbl1", ids)
+        self.assertIn("cb1", ids)
+        self.assertIn("tg1", ids)
+        self.assertIn("tb1", ids)
+        self.assertIn("[checked]", text)
+        self.assertIn("[disabled] [unchecked]", text)
+
+    def test_step_to_step_structural_diff_for_context_menu(self) -> None:
+        clip = (200, 150, 1300, 800)
+        prev_obs = {
+            "frame_width": 1920,
+            "frame_height": 1080,
+            "regions": [
+                {
+                    "id": "win1",
+                    "kind": "Window",
+                    "label": "Notepad",
+                    "bounds": {"x": 200, "y": 150, "width": 1100, "height": 650},
+                }
+            ],
+            "groups": [],
+            "elements": [
+                _el("doc", "TextBox", "right click me", 220, 300, 800, 400, region="win1"),
+            ],
+        }
+        curr_obs = {
+            "frame_width": 1920,
+            "frame_height": 1080,
+            "regions": [
+                {
+                    "id": "win1",
+                    "kind": "Window",
+                    "label": "Notepad",
+                    "bounds": {"x": 200, "y": 150, "width": 1100, "height": 650},
+                },
+                {
+                    "id": "dlg1",
+                    "kind": "Dialog",
+                    "label": None,
+                    "bounds": {"x": 350, "y": 320, "width": 180, "height": 140},
+                },
+            ],
+            "groups": [
+                {
+                    "id": "col1",
+                    "kind": "Column",
+                    "label": None,
+                    "bounds": {"x": 355, "y": 325, "width": 170, "height": 120},
+                    "members": ["m1", "m2", "m3"],
+                }
+            ],
+            "elements": [
+                _el("doc", "TextBox", "right click me", 220, 300, 800, 400, region="win1"),
+                _el("m1", "Button", "Paste", 360, 330, 150, 24, region="dlg1", group="col1"),
+                _el("m2", "Button", "Copy", 360, 360, 150, 24, region="dlg1", group="col1"),
+                _el("m3", "Button", "Select all", 360, 390, 150, 24, region="dlg1", group="col1"),
+            ],
+        }
+        els, text = select_and_format_scene(curr_obs, prev_obs=prev_obs, clip_rect=clip)
+        self.assertIn("Changes since previous step:", text)
+        self.assertIn("+ appeared:", text)
+        self.assertIn('Button "paste"', text)
+        self.assertIn('Button "copy"', text)
+        self.assertIn('Button "select all"', text)
+        self.assertIn("[Dialog / Popup]", text)
+        # Dialog elements should be ordered first
+        self.assertEqual([e["id"] for e in els[:3]], ["m1", "m2", "m3"])
+
+        # Same observation -> no element changes
+        _, same_text = select_and_format_scene(curr_obs, prev_obs=curr_obs, clip_rect=clip)
+        self.assertIn("(no element changes)", same_text)
+
+
+if __name__ == "__main__":
+    unittest.main()

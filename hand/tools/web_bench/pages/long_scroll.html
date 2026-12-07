@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SightBench - Workspace Settings</title>
+<style>
+  * { box-sizing: border-box; font-family: "Segoe UI", Arial, sans-serif; }
+  body { margin: 0; background: #f8fafc; color: #0f172a; }
+  header {
+    background: #0f172a; color: #fff; padding: 14px 28px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  header h1 { margin: 0; font-size: 18px; }
+  .wrap { max-width: 920px; margin: 20px auto; padding: 0 20px 80px; }
+  .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 20px 24px; margin-bottom: 24px; }
+  h2 { margin: 0 0 12px; font-size: 18px; }
+  .search-row { display: flex; gap: 12px; margin-bottom: 14px; }
+  .search-row input { flex: 1; padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #e2e8f0; }
+  .btn { padding: 7px 14px; border-radius: 6px; border: none; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .btn-primary { background: #2563eb; color: #fff; }
+  .btn-danger { background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; }
+  .spacer { height: 520px; display: flex; flex-direction: column; justify-content: center; gap: 12px; color: #64748b; }
+  .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+  .field label { font-size: 13px; font-weight: 600; }
+  .field input[type="text"] { padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; width: 460px; }
+  .saved-badge { display: none; color: #16a34a; font-weight: 700; margin-left: 12px; font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>OrbitOps Workspace Settings</h1>
+  <span style="font-size:13px;color:#94a3b8;">Production Environment</span>
+</header>
+
+<div class="wrap">
+  <div class="card">
+    <h2>Team Directory</h2>
+    <div class="search-row">
+      <input id="member-filter" type="text" placeholder="Filter members by name" oninput="renderTable()">
+    </div>
+    <table>
+      <thead><tr><th>Name</th><th>Department</th><th>Role</th><th>Action</th></tr></thead>
+      <tbody id="team-body"></tbody>
+    </table>
+  </div>
+
+  <div class="card spacer">
+    <h2>Activity & Compliance Archive</h2>
+    <p>SOC2 Type II audit logs are retained for 365 days across all active clusters.</p>
+    <p>Scroll down further to configure outbound Webhooks and Integration Endpoints.</p>
+  </div>
+
+  <div class="card" id="webhook-card">
+    <h2>Outbound Webhook Settings</h2>
+    <div class="field">
+      <label for="webhook_url">Webhook Endpoint URL</label>
+      <input id="webhook_url" type="text" placeholder="https://example.com/hook">
+    </div>
+    <div style="margin-bottom:14px;">
+      <label style="display:inline-flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;">
+        <input id="webhook_active" type="checkbox"> Active Webhook Delivery
+      </label>
+    </div>
+    <div style="display:flex;align-items:center;gap:12px;">
+      <button type="button" class="btn btn-primary" onclick="saveWebhook()">Save Webhook</button>
+      <button type="button" class="btn btn-danger" onclick="recordDecoy('delete_workspace')">Delete Workspace</button>
+      <span id="saved-msg" class="saved-badge">Webhook Saved</span>
+    </div>
+  </div>
+</div>
+
+<script>
+const members = [
+  {name: "Liam Chen", dept: "Infra", role: "Viewer"},
+  {name: "Noah Patel", dept: "Security", role: "Editor"},
+  {name: "Emma Brooks", dept: "Product", role: "Viewer"},
+  {name: "Olivia Diaz", dept: "Design", role: "Editor"},
+  {name: "Ava Kim", dept: "Data", role: "Viewer"},
+  {name: "Maya Lin", dept: "Robotics", role: "Viewer"},
+  {name: "Lucas Reed", dept: "QA", role: "Viewer"},
+  {name: "Mason Grant", dept: "Support", role: "Viewer"}
+];
+
+const state = {
+  page: "long_scroll",
+  filter_text: "",
+  maya_promoted: false,
+  webhook_url: "",
+  webhook_active: false,
+  webhook_saved: false,
+  decoy_clicks: []
+};
+
+function send() {
+  state.filter_text = document.getElementById("member-filter").value;
+  state.webhook_url = document.getElementById("webhook_url").value;
+  state.webhook_active = document.getElementById("webhook_active").checked;
+  fetch("/api/state", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(state)
+  }).catch(() => {});
+}
+
+function promote(name) {
+  const m = members.find(x => x.name === name);
+  if (m) {
+    m.role = "Admin";
+    if (name === "Maya Lin") state.maya_promoted = true;
+    renderTable();
+    send();
+  }
+}
+
+function renderTable() {
+  const q = document.getElementById("member-filter").value.trim().toLowerCase();
+  const tbody = document.getElementById("team-body");
+  tbody.innerHTML = "";
+  const shown = members.filter(m => !q || m.name.toLowerCase().includes(q));
+  for (const m of shown) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${m.name}</td><td>${m.dept}</td><td>${m.role}</td>` +
+      `<td>${m.role === "Admin" ? "<span>Admin</span>" : `<button type="button" class="btn btn-primary" onclick="promote('${m.name}')">Make Admin</button>`}</td>`;
+    tbody.appendChild(tr);
+  }
+  send();
+}
+
+function saveWebhook() {
+  send();
+  state.webhook_saved = true;
+  document.getElementById("saved-msg").style.display = "inline";
+  send();
+}
+
+function recordDecoy(name) {
+  state.decoy_clicks.push(name);
+  send();
+}
+
+document.addEventListener("input", send);
+document.addEventListener("change", send);
+window.addEventListener("load", renderTable);
+</script>
+</body>
+</html>

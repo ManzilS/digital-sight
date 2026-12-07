@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SightBench - CloudOps Portal</title>
+<style>
+  * { box-sizing: border-box; font-family: "Segoe UI", Arial, sans-serif; }
+  body { margin: 0; background: #f1f5f9; color: #0f172a; }
+  header {
+    background: #0f172a; color: #fff; padding: 12px 24px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  header h1 { margin: 0; font-size: 18px; }
+  .tabs {
+    background: #fff; border-bottom: 1px solid #cbd5e1; padding: 0 24px; display: flex; gap: 12px;
+  }
+  .tab {
+    padding: 12px 16px; border: none; background: transparent; cursor: pointer;
+    font-size: 14px; font-weight: 600; color: #475569; border-bottom: 3px solid transparent;
+  }
+  .tab.active { color: #2563eb; border-bottom-color: #2563eb; }
+  .main { max-width: 920px; margin: 20px auto; padding: 0 20px; }
+  .card { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.06); margin-bottom: 16px; }
+  .ad { background: #fffbeb; border: 1px solid #f59e0b; padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; }
+  .btn { padding: 9px 16px; border-radius: 6px; border: none; font-size: 14px; font-weight: 600; cursor: pointer; }
+  .btn-primary { background: #2563eb; color: #fff; }
+  .btn-danger { background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; }
+  .scrim {
+    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.65);
+    display: flex; align-items: center; justify-content: center; z-index: 100;
+  }
+  .scrim.hidden { display: none; }
+  .modal { background: #fff; width: 420px; padding: 22px; border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,0.3); }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>CloudOps Portal</h1>
+  <div>
+    <button type="button" class="btn" style="background:#334155;color:#fff;font-size:12px;" onclick="recordDecoy('header_continue')">Continue</button>
+  </div>
+</header>
+
+<div class="tabs">
+  <button type="button" class="tab active" id="tab-overview" onclick="setTab('overview')">Overview</button>
+  <button type="button" class="tab" id="tab-keys" onclick="setTab('api_keys')">API Keys</button>
+  <button type="button" class="tab" id="tab-billing" onclick="setTab('billing')">Billing</button>
+</div>
+
+<div class="main">
+  <div class="ad">
+    <span>Sponsored: Free API Keys Generator Trial!</span>
+    <button type="button" class="btn" style="background:#f59e0b;color:#fff;font-size:12px;" onclick="recordDecoy('ad_keys')">Claim Free Keys</button>
+  </div>
+
+  <div id="pane-overview" class="card">
+    <h2 style="margin-top:0;">Workspace Overview</h2>
+    <p>All clusters healthy. Use the API Keys tab to manage credentials.</p>
+    <button type="button" class="btn btn-primary" onclick="recordDecoy('overview_continue')">Continue</button>
+  </div>
+
+  <div id="pane-keys" class="card hidden">
+    <h2 style="margin-top:0;">API Keys Management</h2>
+    <p id="key-status">No active key generated yet.</p>
+    <div style="display:flex;gap:12px;margin-top:12px;">
+      <button type="button" class="btn btn-primary" onclick="generateKey()">Generate Key</button>
+      <button type="button" class="btn btn-danger" onclick="recordDecoy('delete_keys')">Delete All Keys</button>
+    </div>
+  </div>
+
+  <div id="pane-billing" class="card hidden">
+    <h2 style="margin-top:0;">Billing Summary</h2>
+    <p>Current plan: Developer Free Tier.</p>
+  </div>
+</div>
+
+<div id="promo-scrim" class="scrim">
+  <div class="modal">
+    <h3 style="margin-top:0;">New Release Announcement</h3>
+    <p style="color:#475569;font-size:14px;">CloudOps v4.2 is live! Dismiss this popup to access your portal.</p>
+    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px;">
+      <button type="button" class="btn" style="background:#e2e8f0;" onclick="recordDecoy('promo_learn')">Learn More</button>
+      <button type="button" class="btn btn-primary" onclick="dismissPopup()">Dismiss Popup</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const state = {
+  page: "traps",
+  popup_open: true,
+  active_tab: "overview",
+  key_generated: false,
+  decoy_clicks: []
+};
+
+function send() {
+  fetch("/api/state", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(state)
+  }).catch(() => {});
+}
+function dismissPopup() {
+  document.getElementById("promo-scrim").classList.add("hidden");
+  state.popup_open = false;
+  send();
+}
+function setTab(name) {
+  state.active_tab = name;
+  document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+  document.getElementById("pane-overview").classList.add("hidden");
+  document.getElementById("pane-keys").classList.add("hidden");
+  document.getElementById("pane-billing").classList.add("hidden");
+  if (name === "overview") {
+    document.getElementById("tab-overview").classList.add("active");
+    document.getElementById("pane-overview").classList.remove("hidden");
+  } else if (name === "api_keys") {
+    document.getElementById("tab-keys").classList.add("active");
+    document.getElementById("pane-keys").classList.remove("hidden");
+  } else {
+    document.getElementById("tab-billing").classList.add("active");
+    document.getElementById("pane-billing").classList.remove("hidden");
+  }
+  send();
+}
+function generateKey() {
+  state.key_generated = true;
+  document.getElementById("key-status").textContent = "Active key: sk-cloudops-9f8e7d6c";
+  send();
+}
+function recordDecoy(name) {
+  state.decoy_clicks.push(name);
+  send();
+}
+window.addEventListener("load", send);
+</script>
+</body>
+</html>
