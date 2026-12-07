@@ -1557,6 +1557,7 @@ dependencies = [
  "nokhwa",
  "serde",
  "sight-core",
+ "windows",
  "windows-sys 0.59.0",
 ]
 

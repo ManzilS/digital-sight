@@ -19,8 +19,8 @@ frame, and confirming the action changed something.
 
 ## Goals
 
-- One call: `POST /act` with `do` (`click`, `double_click`, `right_click`, `type`, `key`,
-  `scroll`), a `target` (element id, revision, label, region), `expect` (`change`, `none`,
+- One call: `POST /act` with `do` (`click`, `double_click`, `right_click`, `hover`, `drag`, `type`, `key`,
+  `scroll`), a `target` (element id, revision, label, region), optional `to_target` / `dx` / `dy` (for `drag`), `expect` (`change`, `none`,
   `label_appears`) and `timeout_ms`.
 - The reflex loop: observe -> wait for a `Clear` frame -> resolve the target (same id with the
   same label, else re-query by label inside the same region) -> safety gate -> act -> poll the
@@ -57,6 +57,29 @@ Hard-coded, in the hand:
   said yes. Approvals are single use and expire.
 - Typing into anything labeled password or passcode is always refused, whatever its role (a
   "Password" label usually focuses its field).
+
+### Operator-Controlled Gate Modes (`HAND_GATE_MODE`)
+
+To support unattended autonomous runs without violating the anti-goal (*"text on screen can never
+turn a safety gate off"*), gate policy is configured **exclusively at `sight-hand` startup** via
+`HAND_GATE_MODE` (or `--strict`, `--guarded`, `--risky`), reported on `GET /health`, and never
+controllable through `POST /act`:
+
+- `strict` (default): all gated words, phrases, combos, and `\n` return `NeedsUser` for console approval.
+- `guarded`: auto-approves routine workflow completions (`submit`, `send`, `confirm`, `accept`, `agree`,
+  `allow`, `post`, `publish`, `print`, `ctrl+enter`, `alt+s`, `\n`), while keeping financial and
+  destructive actions (`buy`, `pay`, `purchase`, `checkout`, `place order`, `transfer`, `delete`,
+  `remove`, `trash`, `discard`, `uninstall`, `reset`, `don't save`) gated.
+- `risky`: auto-approves all `NeedsUser` gates without human input. Password fields remain `Refuse`
+  unless `HAND_ALLOW_PASSWORDS=1` (`--allow-passwords`) is *also* explicitly set at startup.
+
+Containment & forensics for unattended modes:
+- `HAND_AUDIT_LOG=<path>`: append-only JSONL log of every auto-approved gated action (timestamp,
+  gate mode, rule key, reason, target label/bounds, foreground window, before/after revisions).
+- `HAND_MAX_GATED_PER_MIN=<n>`: optional rolling 60-second cap on auto-approved gated actions.
+- Kill-switch: typing `stop`, `kill`, or `halt` at the hand's console—or slamming the mouse cursor
+  to the top-left virtual desktop corner on Win32 (`HAND_CORNER_KILLSWITCH!=0`)—immediately halts
+  all further input until `sight-hand` is restarted.
 
 ## Input backends
 

@@ -269,6 +269,9 @@ fn ctrl_enter_is_gated() {
     let req = ActRequest {
         action: ActionKind::Key,
         target: None,
+        to_target: None,
+        dx: None,
+        dy: None,
         text: None,
         keys: Some("Control+Return".into()),
         scroll: None,

@@ -108,14 +108,27 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
     let hand = Arc::clone(&state.hand);
     let info = tokio::task::spawn_blocking(move || {
         let h = hand.lock().ok()?;
-        Some((h.backend_name(), h.is_dry_run(), h.eye_description()))
+        Some((
+            h.backend_name(),
+            h.is_dry_run(),
+            h.eye_description(),
+            h.gate_mode(),
+            h.allow_passwords(),
+            h.is_killed(),
+        ))
     })
     .await
     .ok()
     .flatten();
     match info {
-        Some((backend, dry_run, eye)) => Json(json!({
-            "ok": true, "backend": backend, "dry_run": dry_run, "eye": eye,
+        Some((backend, dry_run, eye, gate_mode, allow_passwords, killed)) => Json(json!({
+            "ok": !killed,
+            "backend": backend,
+            "dry_run": dry_run,
+            "eye": eye,
+            "gate_mode": gate_mode.as_str(),
+            "allow_passwords": allow_passwords,
+            "killed": killed,
         })),
         None => Json(json!({"ok": false, "detail": "the hand is busy or failed"})),
     }

@@ -432,3 +432,82 @@ impl TapLabel for ActRequest {
         self
     }
 }
+
+// ---- role_hint and bounds-only targets ----
+
+#[test]
+fn role_hint_is_forwarded_and_disambiguates_textbox_from_icon() {
+    let eye = one(vec![
+        el("t1:1", "Search", ElementRole::Icon, 10.0, 10.0, None),
+        el("t1:2", "Search", ElementRole::TextBox, 200.0, 10.0, None),
+    ]);
+    let mut req = step(ActionKind::Click);
+    req.target = Some(TargetRef {
+        role: Some(ElementRole::TextBox),
+        ..by_label("Search")
+    });
+    let (r, sent, queries) = act_on(&eye, req);
+    assert_eq!(r.point, Some(Point { x: 250.0, y: 20.0 }), "{}", r.detail);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(queries, 1);
+    assert_eq!(
+        eye.0.lock().unwrap().last_query.as_ref().and_then(|q| q.role_hint),
+        Some(ElementRole::TextBox)
+    );
+}
+
+#[test]
+fn cached_id_with_mismatched_role_on_different_rev_requeries() {
+    let eye = one(vec![
+        el("t1:1", "Search", ElementRole::Icon, 10.0, 10.0, None),
+        el("t1:2", "Search", ElementRole::TextBox, 200.0, 10.0, None),
+    ]);
+    let mut req = click("t1:1", "Search");
+    let t = req.target.as_mut().unwrap();
+    t.rev = Some(RevRef {
+        epoch: 1,
+        sequence: 99,
+    });
+    t.role = Some(ElementRole::TextBox);
+    let (r, sent, queries) = act_on(&eye, req);
+    assert_eq!(r.point, Some(Point { x: 250.0, y: 20.0 }), "{}", r.detail);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(queries, 1);
+}
+
+#[test]
+fn bounds_only_target_resolves_on_current_rev_and_is_stale_on_old_rev() {
+    let eye = one(vec![]);
+    let bounds = BoundingBox::new(100.0, 200.0, 400.0, 300.0).unwrap();
+
+    let mut req = step(ActionKind::Click);
+    req.target = Some(TargetRef {
+        bounds: Some(bounds),
+        rev: Some(RevRef {
+            epoch: 1,
+            sequence: 1,
+        }),
+        ..TargetRef::default()
+    });
+    let (r, sent, queries) = act_on(&eye, req);
+    assert_eq!(r.point, Some(Point { x: 300.0, y: 350.0 }), "{}", r.detail);
+    assert_eq!(
+        r.element.as_ref().map(|e| (e.id.as_str(), e.role)),
+        Some(("bounds-target", ElementRole::TextBox))
+    );
+    assert_eq!(sent.len(), 1);
+    assert_eq!(queries, 0);
+
+    let mut stale_req = step(ActionKind::Click);
+    stale_req.target = Some(TargetRef {
+        bounds: Some(bounds),
+        rev: Some(RevRef {
+            epoch: 1,
+            sequence: 99,
+        }),
+        ..TargetRef::default()
+    });
+    let (r_stale, sent_stale, _) = act_on(&eye, stale_req);
+    assert_eq!(r_stale.status, ActStatus::Stale);
+    assert!(sent_stale.is_empty());
+}

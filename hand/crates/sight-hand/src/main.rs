@@ -1,11 +1,13 @@
 use std::io::BufRead;
 use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sight_hand::backend::{DryRun, InputBackend};
 use sight_hand::eye::HttpEye;
-use sight_hand::gates::Approvals;
+use sight_hand::gates::{Approvals, GateMode, GatePolicy};
 use sight_hand::reflex::{Hand, HandConfig};
 use sight_hand::server::build_router;
 
@@ -74,16 +76,49 @@ async fn main() {
     }
     cfg.required_window = env("HAND_WINDOW");
 
+    // Operator-configured gate mode: env var or CLI flag (`--risky`, `--guarded`, `--strict`).
+    let mut gate_mode = match env("HAND_GATE_MODE") {
+        Some(raw) => GateMode::parse(&raw).unwrap_or_else(|e| fail(e)),
+        None => GateMode::Strict,
+    };
+    let mut allow_passwords = env("HAND_ALLOW_PASSWORDS").as_deref() == Some("1");
+    for arg in std::env::args().skip(1) {
+        match arg.as_str() {
+            "--risky" => gate_mode = GateMode::Risky,
+            "--guarded" => gate_mode = GateMode::Guarded,
+            "--strict" => gate_mode = GateMode::Strict,
+            "--allow-passwords" => allow_passwords = true,
+            other => fail(format!(
+                "unknown flag '{other}' (use --strict, --guarded, --risky, --allow-passwords)"
+            )),
+        }
+    }
+    cfg.gate_policy = GatePolicy {
+        mode: gate_mode,
+        allow_passwords,
+    };
+    cfg.audit_log = env("HAND_AUDIT_LOG").map(PathBuf::from);
+    if let Some(raw) = env("HAND_MAX_GATED_PER_MIN") {
+        cfg.max_gated_per_min = Some(
+            raw.parse::<usize>()
+                .unwrap_or_else(|_| fail("bad HAND_MAX_GATED_PER_MIN")),
+        );
+    }
+
     let cfg_window = cfg.required_window.clone();
+    let cfg_audit = cfg.audit_log.clone();
+    let cfg_rate = cfg.max_gated_per_min;
     let approvals = Arc::new(Approvals::new(Duration::from_secs(300), true));
+    let killed = Arc::new(AtomicBool::new(false));
     let backend = backend_from_env();
     let (backend_name, dry_run) = (backend.name(), backend.is_dry_run());
     let eye = HttpEye::new(&eye_url, eye_token, session.clone());
-    let hand = Arc::new(Mutex::new(Hand::new(
+    let hand = Arc::new(Mutex::new(Hand::with_kill_switch(
         Box::new(eye),
         backend,
         Arc::clone(&approvals),
         cfg,
+        Arc::clone(&killed),
     )));
 
     let (hand_token, generated) = match env("HAND_TOKEN") {
@@ -118,12 +153,37 @@ async fn main() {
     if let Some(w) = &cfg_window {
         println!("  Window guard: input only while '{w}' is in front (HAND_WINDOW)");
     }
-    println!("  Approvals: type `y <id>` or `n <id>` here when a step needs one.");
+    println!(
+        "  Gates: {}{}",
+        gate_mode.as_str(),
+        match gate_mode {
+            GateMode::Strict => " (human approval required for gated actions)",
+            GateMode::Guarded => " (routine submit/send/confirm auto-approved; financial/destructive still gated)",
+            GateMode::Risky => " (WARNING: ALL GATED ACTIONS AUTO-APPROVED WITHOUT HUMAN INPUT)",
+        }
+    );
+    if allow_passwords {
+        println!("  Passwords: ALLOWED in risky mode (HAND_ALLOW_PASSWORDS=1)");
+    }
+    if let Some(path) = &cfg_audit {
+        println!("  Audit log: {}", path.display());
+    }
+    if let Some(limit) = cfg_rate {
+        println!("  Rate cap: max {limit} auto-approved gated actions/min");
+    }
+    println!("  Console: `y <id>` / `n <id>` for approvals, `stop` / `kill` for immediate halt.");
 
-    // A person approves gated steps here, at the hand's own console.
+    // A person approves gated steps or trips the kill-switch here, at the hand's own console.
     let console = Arc::clone(&approvals);
+    let console_kill = Arc::clone(&killed);
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            let trimmed = line.trim().to_ascii_lowercase();
+            if matches!(trimmed.as_str(), "stop" | "kill" | "halt") {
+                console_kill.store(true, Ordering::Relaxed);
+                eprintln!("[hand] KILL-SWITCH ACTIVATED: all further input will be rejected.");
+                continue;
+            }
             if let Some(reply) = console.handle_console_line(&line) {
                 eprintln!("[hand] {reply}");
             }

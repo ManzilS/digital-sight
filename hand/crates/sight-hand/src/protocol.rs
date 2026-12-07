@@ -16,6 +16,10 @@ pub enum ActionKind {
     Key,
     /// Scroll by `scroll` notches (positive is up) over the target, or where the cursor is.
     Scroll,
+    /// Move pointer onto `target` without clicking (reveals hover menus / tooltips).
+    Hover,
+    /// Press left button on `target`, drag to `to_target` (or offset `dx`/`dy`), and release.
+    Drag,
 }
 
 impl ActionKind {
@@ -61,6 +65,9 @@ pub struct TargetRef {
     /// element, the one still at this place is used.
     #[serde(default)]
     pub bounds: Option<BoundingBox>,
+    /// Expected element role, forwarded as `role_hint` on re-query and checked on cached-id reuse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<sight_core::ElementRole>,
 }
 
 /// How the hand decides the step worked.
@@ -81,6 +88,14 @@ pub struct ActRequest {
     pub action: ActionKind,
     #[serde(default)]
     pub target: Option<TargetRef>,
+    /// Destination element for `drag`.
+    #[serde(default)]
+    pub to_target: Option<TargetRef>,
+    /// Optional pixel offset for `drag` when `to_target` is not provided.
+    #[serde(default)]
+    pub dx: Option<f32>,
+    #[serde(default)]
+    pub dy: Option<f32>,
     /// For `type`.
     #[serde(default)]
     pub text: Option<String>,
@@ -157,6 +172,9 @@ pub struct ActResult {
     /// Where the input went, in the input backend's coordinates.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point: Option<Point>,
+    /// Destination coordinate for `drag`, in the input backend's coordinates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_point: Option<Point>,
     /// The element acted on, as the eye saw it just before.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub element: Option<UiElement>,
@@ -174,6 +192,9 @@ pub struct ActResult {
     pub changed_areas: Vec<BoundingBox>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approval_id: Option<String>,
+    /// Set when `HAND_GATE_MODE=guarded|risky` auto-approved a gate without human input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bypassed_gate: Option<String>,
     /// True when the screen was already changing near the target before the step, so a
     /// `Done` from `expect: change` may not be this step's doing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -193,6 +214,7 @@ impl ActResult {
             status,
             detail: detail.into(),
             point: None,
+            to_point: None,
             element: None,
             candidates: Vec::new(),
             before: None,
@@ -200,6 +222,7 @@ impl ActResult {
             changes: None,
             changed_areas: Vec::new(),
             approval_id: None,
+            bypassed_gate: None,
             uncertain: false,
             target_only: false,
             dry_run: false,

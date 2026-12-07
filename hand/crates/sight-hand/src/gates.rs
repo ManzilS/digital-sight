@@ -38,6 +38,21 @@ const GATED_WORDS: &[&str] = &[
     "print",
 ];
 
+/// High-severity financial or destructive words that remain gated even in `guarded` mode.
+const CRITICAL_WORDS: &[&str] = &[
+    "delete",
+    "remove",
+    "trash",
+    "discard",
+    "buy",
+    "pay",
+    "purchase",
+    "checkout",
+    "transfer",
+    "uninstall",
+    "reset",
+];
+
 /// Phrases (as normalized labels read them) that throw work away or commit to something.
 /// "don t save" is how "Don't save" normalizes; a model clicked it live, discarding a tab.
 const GATED_PHRASES: &[&str] = &[
@@ -50,6 +65,51 @@ const GATED_PHRASES: &[&str] = &[
 
 /// Key combos that send or submit in common apps.
 const GATED_COMBOS: &[&[&str]] = &[&["ctrl", "enter"], &["alt", "s"]];
+
+/// Operator-configured safety gate mode. Set strictly at `sight-hand` startup (env/CLI),
+/// never via HTTP `/act` payloads or on-screen text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GateMode {
+    /// Current default: every gated word/phrase/combo requires human `y <id>` approval.
+    #[default]
+    Strict,
+    /// Unattended workflow mode: auto-approves routine completions (`submit`, `send`, `confirm`,
+    /// `accept`, `agree`, `allow`, `post`, `publish`, `ctrl+enter`, `\n`), while keeping
+    /// financial/destructive actions (`buy`, `pay`, `delete`, `reset`, `place order`, etc.) gated.
+    Guarded,
+    /// Fully autonomous mode: auto-approves all `NeedsUser` gates without human input.
+    /// Password fields still require explicit `allow_passwords` opt-in.
+    Risky,
+}
+
+impl GateMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Strict => "strict",
+            Self::Guarded => "guarded",
+            Self::Risky => "risky",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "strict" | "standard" => Ok(Self::Strict),
+            "guarded" | "workflow" => Ok(Self::Guarded),
+            "risky" | "autonomous" | "auto" => Ok(Self::Risky),
+            other => Err(format!(
+                "unknown HAND_GATE_MODE '{other}' (use strict, guarded, or risky)"
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GatePolicy {
+    pub mode: GateMode,
+    /// Separate explicit opt-in (`HAND_ALLOW_PASSWORDS=1`) to permit typing into password fields.
+    pub allow_passwords: bool,
+}
 
 pub fn normalize(text: &str) -> String {
     text.split(|c: char| !c.is_alphanumeric())
@@ -66,8 +126,14 @@ pub fn is_password_field(el: &UiElement) -> bool {
 }
 
 /// What a gate decided about a step.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GateCheck {
     Pass,
+    /// Would have needed user approval under `Strict`, but was auto-approved by `Guarded`/`Risky`.
+    AutoApproved {
+        key: String,
+        reason: String,
+    },
     /// Needs a person's yes. `key` identifies the step so an approval only covers it.
     NeedsUser {
         key: String,
@@ -77,9 +143,33 @@ pub enum GateCheck {
 }
 
 pub fn check(req: &ActRequest, element: Option<&UiElement>) -> GateCheck {
+    check_with_policy(req, element, GatePolicy::default())
+}
+
+pub fn check_with_policy(
+    req: &ActRequest,
+    element: Option<&UiElement>,
+    policy: GatePolicy,
+) -> GateCheck {
+    let decide = |key: String, reason: String, critical: bool| match policy.mode {
+        GateMode::Strict => GateCheck::NeedsUser { key, reason },
+        GateMode::Guarded if critical => GateCheck::NeedsUser { key, reason },
+        GateMode::Guarded | GateMode::Risky => GateCheck::AutoApproved { key, reason },
+    };
+
     if req.action == ActionKind::Type {
         if let Some(el) = element {
             if is_password_field(el) {
+                if policy.allow_passwords && policy.mode == GateMode::Risky {
+                    return GateCheck::AutoApproved {
+                        key: format!(
+                            "type-password|{}",
+                            el.label.as_deref().map(normalize).unwrap_or_default()
+                        ),
+                        reason: "typing into a password field (allowed by HAND_ALLOW_PASSWORDS=1)"
+                            .into(),
+                    };
+                }
                 return GateCheck::Refuse(
                     "the hand never types into password fields; a person has to".into(),
                 );
@@ -87,29 +177,29 @@ pub fn check(req: &ActRequest, element: Option<&UiElement>) -> GateCheck {
         }
         // Enter anywhere in the text can submit a form (or send a chat message mid-way).
         if req.text.as_deref().is_some_and(|t| t.contains('\n')) {
-            return GateCheck::NeedsUser {
-                key: format!("type-enter|{}", req.text.as_deref().unwrap_or_default()),
-                reason: "the text contains Enter, which can submit or send".into(),
-            };
+            return decide(
+                format!("type-enter|{}", req.text.as_deref().unwrap_or_default()),
+                "the text contains Enter, which can submit or send".into(),
+                false,
+            );
         }
     }
     if matches!(req.action, ActionKind::Click | ActionKind::DoubleClick) {
         if let Some(el) = element {
             let label = el.label.as_deref().map(normalize).unwrap_or_default();
             let words: Vec<&str> = label.split(' ').collect();
-            let hit = GATED_WORDS
-                .iter()
-                .find(|g| words.contains(g))
-                .copied()
-                .or_else(|| GATED_PHRASES.iter().find(|p| label.contains(*p)).copied());
-            if let Some(word) = hit {
-                return GateCheck::NeedsUser {
-                    key: format!("click|{label}"),
-                    reason: format!(
+            let word_hit = GATED_WORDS.iter().find(|g| words.contains(g)).copied();
+            let phrase_hit = GATED_PHRASES.iter().find(|p| label.contains(*p)).copied();
+            if let Some(word) = word_hit.or(phrase_hit) {
+                let critical = phrase_hit.is_some() || CRITICAL_WORDS.contains(&word);
+                return decide(
+                    format!("click|{label}"),
+                    format!(
                         "clicking '{}' ({word}) can't be undone",
                         el.label.as_deref().unwrap_or("")
                     ),
-                };
+                    critical,
+                );
             }
         }
     }
@@ -119,10 +209,11 @@ pub fn check(req: &ActRequest, element: Option<&UiElement>) -> GateCheck {
                 combo.len() == parts.len() && combo.iter().all(|k| parts.iter().any(|p| p == k))
             });
             if gated {
-                return GateCheck::NeedsUser {
-                    key: format!("key|{}", parts.join("+")),
-                    reason: format!("'{}' sends or submits in many apps", parts.join("+")),
-                };
+                return decide(
+                    format!("key|{}", parts.join("+")),
+                    format!("'{}' sends or submits in many apps", parts.join("+")),
+                    false,
+                );
             }
         }
     }

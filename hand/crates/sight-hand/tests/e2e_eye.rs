@@ -163,7 +163,11 @@ fn click_of(e: &UiElement, env: &ObservationEnvelope, timeout_ms: u64) -> ActReq
             region: e.region.clone(),
             part: None,
             bounds: Some(e.bounds),
+            role: None,
         }),
+        to_target: None,
+        dx: None,
+        dy: None,
         text: None,
         keys: None,
         scroll: None,
@@ -262,6 +266,9 @@ fn e2e_typing_and_keys_go_through() {
     let mut t = ActRequest {
         action: ActionKind::Type,
         target: None,
+        to_target: None,
+        dx: None,
+        dy: None,
         text: Some("hello".into()),
         keys: None,
         scroll: None,
@@ -351,6 +358,9 @@ fn e2e_eye_not_running_is_an_error() {
     let mut req = ActRequest {
         action: ActionKind::Key,
         target: None,
+        to_target: None,
+        dx: None,
+        dy: None,
         text: None,
         keys: Some("esc".into()),
         scroll: None,
@@ -383,6 +393,9 @@ fn e2e_unknown_session_is_an_error() {
     let r = hand.act(ActRequest {
         action: ActionKind::Key,
         target: None,
+        to_target: None,
+        dx: None,
+        dy: None,
         text: None,
         keys: Some("esc".into()),
         scroll: None,
@@ -393,4 +406,52 @@ fn e2e_unknown_session_is_an_error() {
     });
     assert_eq!(r.status, ActStatus::Error);
     assert!(r.detail.contains("404"), "{}", r.detail);
+}
+
+#[test]
+fn e2e_observe_fast_tier0_and_role_hint() {
+    let mut rig = rig("edge_buttons.png");
+    let eye = HttpEye::new(&rig.base, Some(TOKEN.into()), rig.session.clone());
+    assert!(eye.supports_fast_tier0());
+
+    let env_t0 = match eye.observe_fast(None).unwrap() {
+        ObserveOutcome::Changed(env) => *env,
+        ObserveOutcome::Unchanged => panic!("expected Changed from observe_fast(None)"),
+    };
+    assert!(matches!(
+        eye.observe_fast(Some(RevRef::from(&env_t0.revision)))
+            .unwrap(),
+        ObserveOutcome::Unchanged
+    ));
+
+    // Swap frame and verify observe_fast detects dirty_regions without re-running Tier-1 elements.
+    show(&rig.base, &rig.session, "edge_forms.png");
+    let env_t0_swap = match eye
+        .observe_fast(Some(RevRef::from(&env_t0.revision)))
+        .unwrap()
+    {
+        ObserveOutcome::Changed(env) => *env,
+        ObserveOutcome::Unchanged => panic!("expected Changed after frame swap"),
+    };
+    assert!(!env_t0_swap.dirty_regions.is_empty());
+
+    let env = rig.observe();
+    let target = unique_target(&env).clone();
+    let mut req = click_of(&target, &env, 8000);
+    let t = req.target.as_mut().unwrap();
+    t.id = None;
+    t.rev = None;
+    t.region = None;
+    t.role = Some(target.role);
+
+    let (base, session) = (rig.base.clone(), rig.session.clone());
+    let swap = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1200));
+        show(&base, &session, "edge_buttons.png");
+    });
+    let r = rig.hand.act(req);
+    swap.join().unwrap();
+    assert_eq!(r.status, ActStatus::Done, "{}", r.detail);
+    assert!(!r.changed_areas.is_empty());
+    assert!(r.changes.is_some());
 }

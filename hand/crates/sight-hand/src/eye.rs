@@ -5,7 +5,7 @@ use std::fmt;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use sight_core::{ObservationEnvelope, PartKind, QueryResult};
+use sight_core::{ElementRole, ObservationEnvelope, PartKind, QueryResult};
 
 use crate::protocol::RevRef;
 
@@ -38,6 +38,8 @@ pub enum ObserveOutcome {
 pub struct QueryBody {
     pub target: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub role_hint: Option<ElementRole>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub part: Option<PartKind>,
 }
 
@@ -45,6 +47,14 @@ pub trait EyeApi: Send {
     /// Capture and perceive the current frame. With `since`, returns `Unchanged` when the
     /// frame is the one that observation described.
     fn observe(&self, since: Option<RevRef>) -> Result<ObserveOutcome, EyeError>;
+    /// Fast Tier-0 observation for change polling. Defaults to `observe`.
+    fn observe_fast(&self, since: Option<RevRef>) -> Result<ObserveOutcome, EyeError> {
+        self.observe(since)
+    }
+    /// Whether `observe_fast` skips Tier-1 element perception.
+    fn supports_fast_tier0(&self) -> bool {
+        false
+    }
     fn query(&self, body: &QueryBody) -> Result<QueryResult, EyeError>;
     /// Where the eye is, for logs and `/health`.
     fn describe(&self) -> String;
@@ -101,25 +111,13 @@ impl HttpEye {
     fn auth(&self) -> Option<String> {
         self.token.as_ref().map(|t| format!("Bearer {t}"))
     }
-}
 
-fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .into()
-}
-
-fn map_err(err: ureq::Error, url: &str) -> EyeError {
-    match err {
-        ureq::Error::StatusCode(code) => EyeError::Status(code, url.to_string()),
-        other => EyeError::Transport(other.to_string()),
-    }
-}
-
-impl EyeApi for HttpEye {
-    fn observe(&self, since: Option<RevRef>) -> Result<ObserveOutcome, EyeError> {
-        let mut url = self.url("observe?max_age_ms=2000");
+    fn observe_with_query(
+        &self,
+        tail: &str,
+        since: Option<RevRef>,
+    ) -> Result<ObserveOutcome, EyeError> {
+        let mut url = self.url(tail);
         if let Some(rev) = since {
             url.push_str(&format!(
                 "&if_sequence={}&if_epoch={}",
@@ -141,6 +139,34 @@ impl EyeApi for HttpEye {
             .read_json()
             .map_err(|e| EyeError::Transport(format!("bad observation: {e}")))?;
         Ok(ObserveOutcome::Changed(Box::new(env)))
+    }
+}
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .into()
+}
+
+fn map_err(err: ureq::Error, url: &str) -> EyeError {
+    match err {
+        ureq::Error::StatusCode(code) => EyeError::Status(code, url.to_string()),
+        other => EyeError::Transport(other.to_string()),
+    }
+}
+
+impl EyeApi for HttpEye {
+    fn observe(&self, since: Option<RevRef>) -> Result<ObserveOutcome, EyeError> {
+        self.observe_with_query("observe?max_age_ms=2000", since)
+    }
+
+    fn observe_fast(&self, since: Option<RevRef>) -> Result<ObserveOutcome, EyeError> {
+        self.observe_with_query("observe?max_age_ms=2000&tier=0", since)
+    }
+
+    fn supports_fast_tier0(&self) -> bool {
+        true
     }
 
     fn query(&self, body: &QueryBody) -> Result<QueryResult, EyeError> {

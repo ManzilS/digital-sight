@@ -3,6 +3,7 @@
 //! The process is made per-monitor DPI aware, like the eye's screen capture, so pixel
 //! coordinates mean the same thing to both.
 
+use windows_sys::Win32::Foundation::POINT;
 use windows_sys::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -16,8 +17,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetSystemMetrics, GetWindowTextW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowTextW, SM_CXVIRTUALSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
 use crate::backend::{parse_combo, BackendError, Button, InputAction, InputBackend};
@@ -288,6 +289,35 @@ impl InputBackend for Win32Input {
                 inputs.push(mouse(0, 0, notches * WHEEL_DELTA, MOUSEEVENTF_WHEEL));
                 send(&inputs)
             }
+            InputAction::Drag { from, to } => {
+                send(&[move_to(*from)?, mouse(0, 0, 0, MOUSEEVENTF_LEFTDOWN)])?;
+                let steps = 8;
+                for i in 1..=steps {
+                    let t = i as f32 / steps as f32;
+                    let p = Point {
+                        x: from.x + (to.x - from.x) * t,
+                        y: from.y + (to.y - from.y) * t,
+                    };
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                    send(&[move_to(p)?])?;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                send(&[mouse(0, 0, 0, MOUSEEVENTF_LEFTUP)])
+            }
         }
+    }
+
+    fn kill_switch_tripped(&self) -> bool {
+        if std::env::var("HAND_CORNER_KILLSWITCH").ok().as_deref() == Some("0") {
+            return false;
+        }
+        let mut pt = POINT { x: 1, y: 1 };
+        let ok = unsafe { GetCursorPos(&mut pt) };
+        if ok == 0 {
+            return false;
+        }
+        let min_x = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+        let min_y = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+        pt.x <= min_x && pt.y <= min_y
     }
 }

@@ -66,6 +66,8 @@ pub struct Script {
     pub fail_query: bool,
     /// Override the status of every query answer.
     pub query_status: Option<QueryStatus>,
+    /// Last query sent to the eye.
+    pub last_query: Option<QueryBody>,
     /// Report this frame width/height.
     pub frame_size: (u32, u32),
 }
@@ -88,6 +90,7 @@ impl FakeEye {
             fail_observe_from: None,
             fail_query: false,
             query_status: None,
+            last_query: None,
             frame_size: (1920, 1080),
         })))
     }
@@ -162,16 +165,27 @@ impl EyeApi for FakeEye {
     fn query(&self, body: &QueryBody) -> Result<QueryResult, EyeError> {
         let mut s = self.0.lock().unwrap();
         s.queries += 1;
+        s.last_query = Some(body.clone());
         if s.fail_query {
             return Err(EyeError::Status(503, "/query (fake)".into()));
         }
         let env = Self::envelope(&s);
-        let candidates: Vec<UiElement> = env
+        let mut candidates: Vec<UiElement> = env
             .elements
             .iter()
             .filter(|e| labels_match(e.label.as_deref(), &body.target))
             .cloned()
             .collect();
+        if let Some(role) = body.role_hint {
+            let role_matched: Vec<UiElement> = candidates
+                .iter()
+                .filter(|e| e.role == role)
+                .cloned()
+                .collect();
+            if !role_matched.is_empty() {
+                candidates = role_matched;
+            }
+        }
         let status = s.query_status.unwrap_or(match candidates.len() {
             0 => QueryStatus::NotObserved,
             1 => QueryStatus::Found,
@@ -268,6 +282,9 @@ pub fn click(id: &str, label: &str) -> ActRequest {
             }),
             ..TargetRef::default()
         }),
+        to_target: None,
+        dx: None,
+        dy: None,
         text: None,
         keys: None,
         scroll: None,
@@ -393,6 +410,7 @@ pub fn kind_of(a: &InputAction) -> &'static str {
         InputAction::Type { .. } => "type",
         InputAction::Key { .. } => "key",
         InputAction::Scroll { .. } => "scroll",
+        InputAction::Drag { .. } => "drag",
     }
 }
 
@@ -429,6 +447,9 @@ pub fn step(action: ActionKind) -> ActRequest {
     ActRequest {
         action,
         target: None,
+        to_target: None,
+        dx: None,
+        dy: None,
         text: None,
         keys: None,
         scroll: None,

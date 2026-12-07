@@ -320,3 +320,54 @@ fn elapsed_time_is_reported() {
     assert!(r.elapsed_ms >= 100, "{}", r.elapsed_ms);
     assert!(r.dry_run);
 }
+
+#[test]
+fn hover_moves_without_clicking() {
+    let eye = screen();
+    let (mut h, log, _) = hand(&eye, false);
+    let mut req = click("t1:1", "Compose");
+    req.action = ActionKind::Hover;
+    req.expect = Some(Expect::None);
+    let r = h.act(req);
+    assert_eq!(r.status, ActStatus::Done, "{}", r.detail);
+    let rec = log.recorded();
+    assert!(!rec.is_empty());
+    assert!(rec.iter().all(|a| matches!(a, InputAction::Move { .. })));
+}
+
+#[test]
+fn drag_between_two_targets_records_from_and_to() {
+    let eye = screen();
+    let (mut h, log, _) = hand(&eye, false);
+    let mut req = click("t1:1", "Compose");
+    req.action = ActionKind::Drag;
+    req.to_target = Some(TargetRef {
+        id: Some("t1:2".into()),
+        label: Some("Message body".into()),
+        rev: Some(RevRef {
+            epoch: 1,
+            sequence: 1,
+        }),
+        ..Default::default()
+    });
+    req.expect = Some(Expect::None);
+    let r = h.act(req);
+    assert_eq!(r.status, ActStatus::Done, "{}", r.detail);
+    assert!(r.point.is_some());
+    assert!(r.to_point.is_some());
+    assert!(log
+        .recorded()
+        .iter()
+        .any(|a| matches!(a, InputAction::Drag { .. })));
+}
+
+#[test]
+fn drag_without_destination_is_rejected() {
+    let eye = screen();
+    let (mut h, log, _) = hand(&eye, false);
+    let mut req = click("t1:1", "Compose");
+    req.action = ActionKind::Drag;
+    let r = h.act(req);
+    assert_eq!(r.status, ActStatus::Rejected, "{}", r.detail);
+    assert!(log.recorded().is_empty());
+}

@@ -5,15 +5,22 @@
 //! Anything that needs judgment (two matches, a lost target) goes back to the agent.
 
 use std::collections::HashMap;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use sight_core::{BoundingBox, CoordinateSpace, ObservationEnvelope, QueryStatus, UiElement};
+use sight_core::{
+    BoundingBox, CoordinateSpace, ElementRole, ObservationEnvelope, QueryStatus, TierLevel,
+    UiElement,
+};
 
 use crate::backend::{Button, InputAction, InputBackend};
 use crate::eye::{EyeApi, ObserveOutcome, QueryBody};
-use crate::gates::{self, Approvals, GateCheck};
+use crate::gates::{self, Approvals, GateCheck, GateMode, GatePolicy};
 use crate::protocol::{
     ActRequest, ActResult, ActStatus, ActionKind, ChangeSummary, Expect, Point, RevRef, TargetRef,
 };
@@ -37,6 +44,12 @@ pub struct HandConfig {
     pub hover_settle: Duration,
     /// Only send input while the window in front has this in its title (`HAND_WINDOW`).
     pub required_window: Option<String>,
+    /// Operator-configured safety gate policy (`HAND_GATE_MODE`, `HAND_ALLOW_PASSWORDS`).
+    pub gate_policy: GatePolicy,
+    /// Append-only JSONL audit log for auto-approved gated actions (`HAND_AUDIT_LOG`).
+    pub audit_log: Option<PathBuf>,
+    /// Optional cap on auto-approved gated actions per 60 seconds (`HAND_MAX_GATED_PER_MIN`).
+    pub max_gated_per_min: Option<usize>,
 }
 
 impl Default for HandConfig {
@@ -44,13 +57,16 @@ impl Default for HandConfig {
         Self {
             origin: (0.0, 0.0),
             allow_raw_pixels: true,
-            poll_interval: Duration::from_millis(120),
+            poll_interval: Duration::from_millis(60),
             focus_delay: Duration::from_millis(80),
             default_timeout: Duration::from_millis(3000),
             max_timeout: Duration::from_millis(30_000),
             churn_samples: 3,
-            hover_settle: Duration::from_millis(150),
+            hover_settle: Duration::from_millis(80),
             required_window: None,
+            gate_policy: GatePolicy::default(),
+            audit_log: None,
+            max_gated_per_min: None,
         }
     }
 }
@@ -60,6 +76,8 @@ pub struct Hand {
     backend: Box<dyn InputBackend>,
     approvals: Arc<Approvals>,
     cfg: HandConfig,
+    killed: Arc<AtomicBool>,
+    gated_timestamps: Vec<Instant>,
 }
 
 /// An early answer from a step of the loop.
@@ -72,11 +90,23 @@ impl Hand {
         approvals: Arc<Approvals>,
         cfg: HandConfig,
     ) -> Self {
+        Self::with_kill_switch(eye, backend, approvals, cfg, Arc::new(AtomicBool::new(false)))
+    }
+
+    pub fn with_kill_switch(
+        eye: Box<dyn EyeApi>,
+        backend: Box<dyn InputBackend>,
+        approvals: Arc<Approvals>,
+        cfg: HandConfig,
+        killed: Arc<AtomicBool>,
+    ) -> Self {
         Self {
             eye,
             backend,
             approvals,
             cfg,
+            killed,
+            gated_timestamps: Vec::new(),
         }
     }
 
@@ -90,6 +120,22 @@ impl Hand {
 
     pub fn eye_description(&self) -> String {
         self.eye.describe()
+    }
+
+    pub fn gate_mode(&self) -> GateMode {
+        self.cfg.gate_policy.mode
+    }
+
+    pub fn allow_passwords(&self) -> bool {
+        self.cfg.gate_policy.allow_passwords
+    }
+
+    pub fn is_killed(&self) -> bool {
+        self.killed.load(Ordering::Relaxed)
+    }
+
+    pub fn trip_kill_switch(&self) {
+        self.killed.store(true, Ordering::Relaxed);
     }
 
     pub fn act(&mut self, req: ActRequest) -> ActResult {
@@ -109,7 +155,61 @@ impl Hand {
             .min(self.cfg.max_timeout)
     }
 
+    fn check_kill_switch(&self) -> Result<(), Early> {
+        if self.is_killed() {
+            return Err(early(
+                ActStatus::Rejected,
+                "hand kill-switch is active; restart sight-hand to resume",
+                None,
+            ));
+        }
+        if self.backend.kill_switch_tripped() {
+            self.trip_kill_switch();
+            return Err(early(
+                ActStatus::Rejected,
+                "cursor corner kill-switch triggered at top-left; hand halted",
+                None,
+            ));
+        }
+        Ok(())
+    }
+
+    fn append_audit(
+        &self,
+        key: &str,
+        reason: &str,
+        req: &ActRequest,
+        element: Option<&UiElement>,
+        result: &ActResult,
+    ) {
+        let Some(path) = &self.cfg.audit_log else {
+            return;
+        };
+        let ts_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let record = serde_json::json!({
+            "ts_epoch_ms": ts_ms,
+            "gate_mode": self.cfg.gate_policy.mode.as_str(),
+            "key": key,
+            "reason": reason,
+            "action": req.action,
+            "target_label": element.and_then(|e| e.label.as_deref()),
+            "target_bounds": element.map(|e| e.bounds),
+            "window": self.backend.foreground_title(),
+            "before": result.before,
+            "after": result.after,
+            "status": result.status,
+            "dry_run": self.backend.is_dry_run(),
+        });
+        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(file, "{record}");
+        }
+    }
+
     fn act_inner(&mut self, req: &ActRequest) -> Result<Early, Early> {
+        self.check_kill_switch()?;
         validate(req)?;
         let timeout = self.timeout(req);
 
@@ -122,9 +222,44 @@ impl Hand {
             None => None,
         };
 
+        // Guard against typing directly into a Dropdown control: agents should click it first.
+        if req.action == ActionKind::Type {
+            if let Some(el) = &element {
+                if el.role == ElementRole::Dropdown {
+                    return Err(early(
+                        ActStatus::Rejected,
+                        "target is a Dropdown, not a text input: click it first to open its menu, then click the desired option",
+                        element,
+                    ));
+                }
+            }
+        }
+
         // 3. Gates.
-        match gates::check(req, element.as_ref()) {
+        let mut bypassed_gate: Option<(String, String)> = None;
+        match gates::check_with_policy(req, element.as_ref(), self.cfg.gate_policy) {
             GateCheck::Pass => {}
+            GateCheck::AutoApproved { key, reason } => {
+                if let Some(limit) = self.cfg.max_gated_per_min {
+                    let window = Duration::from_secs(60);
+                    self.gated_timestamps.retain(|t| t.elapsed() < window);
+                    if self.gated_timestamps.len() >= limit {
+                        return Err(early(
+                            ActStatus::Rejected,
+                            format!(
+                                "rate limit reached ({limit} auto-approved gated actions/min); refusing: {reason}"
+                            ),
+                            element,
+                        ));
+                    }
+                    self.gated_timestamps.push(Instant::now());
+                }
+                eprintln!(
+                    "[hand] AUTO-APPROVED ({}): {reason}",
+                    self.cfg.gate_policy.mode.as_str()
+                );
+                bypassed_gate = Some((key, reason));
+            }
             GateCheck::Refuse(why) => return Err(early(ActStatus::Rejected, why, element)),
             GateCheck::NeedsUser { key, reason } => {
                 let approved = req
@@ -153,6 +288,27 @@ impl Hand {
                     .map_err(|why| early(ActStatus::Rejected, why, element.clone()))?,
             ),
             None => None,
+        };
+        let to_point = if req.action == ActionKind::Drag {
+            let from = point.ok_or_else(|| {
+                early(ActStatus::Rejected, "drag needs a starting target", element.clone())
+            })?;
+            if let Some(to_ref) = &req.to_target {
+                let to_el = self.resolve(to_ref, &before)?;
+                Some(
+                    self.point_for(&to_el)
+                        .map_err(|why| early(ActStatus::Rejected, why, Some(to_el)))?,
+                )
+            } else {
+                let dx = req.dx.unwrap_or(0.0);
+                let dy = req.dy.unwrap_or(0.0);
+                Some(Point {
+                    x: from.x + dx,
+                    y: from.y + dy,
+                })
+            }
+        } else {
+            None
         };
 
         // The baseline to compare against: the latest frame just before acting. While getting
@@ -188,7 +344,9 @@ impl Hand {
             if i > 0 {
                 thread::sleep(self.cfg.poll_interval);
             }
-            if let Ok(ObserveOutcome::Changed(env)) = self.eye.observe(Some(rev_of(&baseline))) {
+            if let Ok(ObserveOutcome::Changed(env)) =
+                self.eye.observe_fast(Some(rev_of(&baseline)))
+            {
                 if env.health.is_clear() {
                     // Pixels the eye saw change, plus elements that changed: both are spots
                     // that move on their own. Except the first look after moving the pointer:
@@ -209,7 +367,7 @@ impl Hand {
         };
 
         // 5. Act.
-        let actions = build_actions(req, point)?;
+        let actions = build_actions(req, point, to_point)?;
         for (i, action) in actions.iter().enumerate() {
             // Again before every input: a click can move the focus somewhere else.
             if let Err(why) = self.check_window(req) {
@@ -235,8 +393,13 @@ impl Hand {
         // 6. Did it work?
         let mut r = self.verify(&baseline, &expect, &watch, Instant::now() + timeout);
         r.point = point;
-        r.element = element;
+        r.to_point = to_point;
+        r.element = element.clone();
         r.before = Some(rev_of(&baseline));
+        if let Some((key, reason)) = bypassed_gate {
+            r.bypassed_gate = Some(reason.clone());
+            self.append_audit(&key, &reason, req, element.as_ref(), &r);
+        }
         Ok(Box::new(r))
     }
 
@@ -306,13 +469,42 @@ impl Hand {
                     // Ids are only trusted alone on the very frame the agent saw.
                     None => t.rev.is_some_and(|r| r == rev_of(env)),
                 };
-                if same {
+                let role_ok = t.rev == Some(rev_of(env))
+                    || t.role.is_none_or(|expected| el.role == expected);
+                if same && role_ok {
                     let mut el = el.clone();
                     if let Some(kind) = t.part {
                         el.focus_part(kind);
                     }
                     return Ok(el);
                 }
+            }
+        }
+
+        // Bounds-only target: click/act at a specific area on the current revision.
+        if t.id.is_none() && t.label.is_none() {
+            if let Some(bounds) = t.bounds {
+                if t.rev == Some(rev_of(env)) {
+                    return Ok(UiElement {
+                        id: "bounds-target".into(),
+                        role: t.role.unwrap_or(ElementRole::TextBox),
+                        label: None,
+                        bounds,
+                        safe_point: bounds.safe_interior_point(1.0),
+                        calibrated: None,
+                        confidence: 1.0,
+                        provenance: TierLevel::T0Classical,
+                        state: None,
+                        parts: Vec::new(),
+                        group: None,
+                        region: t.region.clone(),
+                    });
+                }
+                return Err(early(
+                    ActStatus::Stale,
+                    "the bounds target is for a different frame; observe again",
+                    None,
+                ));
             }
         }
 
@@ -329,6 +521,7 @@ impl Hand {
             .eye
             .query(&QueryBody {
                 target: label.to_string(),
+                role_hint: t.role,
                 part: t.part,
             })
             .map_err(|e| early(ActStatus::Error, e.to_string(), None))?;
@@ -453,7 +646,12 @@ impl Hand {
         let mut changed_areas: Vec<BoundingBox> = Vec::new();
         loop {
             thread::sleep(self.cfg.poll_interval);
-            match self.eye.observe(Some(last)) {
+            let obs = if *expect == Expect::Change {
+                self.eye.observe_fast(Some(last))
+            } else {
+                self.eye.observe(Some(last))
+            };
+            match obs {
                 Ok(ObserveOutcome::Unchanged) => {}
                 Ok(ObserveOutcome::Changed(env)) => {
                     last = rev_of(&env);
@@ -473,10 +671,23 @@ impl Hand {
                             Expect::None => true,
                         };
                         if met {
+                            let final_env =
+                                if *expect == Expect::Change && self.eye.supports_fast_tier0() {
+                                    if let Ok(ObserveOutcome::Changed(full_env)) =
+                                        self.eye.observe(None)
+                                    {
+                                        last = rev_of(&full_env);
+                                        full_env
+                                    } else {
+                                        env
+                                    }
+                                } else {
+                                    env
+                                };
                             // What appeared or disappeared where the pixels changed.
                             let changes = diff(
                                 &signature_in(baseline, &changed_areas),
-                                &signature_in(&env, &changed_areas),
+                                &signature_in(&final_env, &changed_areas),
                             );
                             let mut r = ActResult::new(ActStatus::Done, "expected result seen");
                             if *expect == Expect::Change && watch.target_only(&changed_areas) {
@@ -531,6 +742,15 @@ fn validate(req: &ActRequest) -> Result<(), Early> {
     let bad = |why: &str| Err(early(ActStatus::Rejected, why.to_string(), None));
     match req.action {
         a if a.is_click() && req.target.is_none() => bad("a click needs a target"),
+        ActionKind::Hover if req.target.is_none() => bad("`hover` needs a target"),
+        ActionKind::Drag if req.target.is_none() => bad("`drag` needs a starting `target`"),
+        ActionKind::Drag
+            if req.to_target.is_none()
+                && req.dx.unwrap_or(0.0).abs() < 1.0
+                && req.dy.unwrap_or(0.0).abs() < 1.0 =>
+        {
+            bad("`drag` needs `to_target` or a non-zero `dx`/`dy` offset")
+        }
         ActionKind::Type if req.text.as_deref().is_none_or(str::is_empty) => {
             bad("`type` needs `text`")
         }
@@ -544,7 +764,11 @@ fn validate(req: &ActRequest) -> Result<(), Early> {
     }
 }
 
-fn build_actions(req: &ActRequest, point: Option<Point>) -> Result<Vec<InputAction>, Early> {
+fn build_actions(
+    req: &ActRequest,
+    point: Option<Point>,
+    to_point: Option<Point>,
+) -> Result<Vec<InputAction>, Early> {
     let click = |button, count| {
         point
             .map(|at| InputAction::Click { at, button, count })
@@ -554,6 +778,14 @@ fn build_actions(req: &ActRequest, point: Option<Point>) -> Result<Vec<InputActi
         ActionKind::Click => vec![click(Button::Left, 1)?],
         ActionKind::DoubleClick => vec![click(Button::Left, 2)?],
         ActionKind::RightClick => vec![click(Button::Right, 1)?],
+        ActionKind::Hover => vec![InputAction::Move {
+            at: point.ok_or_else(|| early(ActStatus::Rejected, "no point to hover", None))?,
+        }],
+        ActionKind::Drag => {
+            let from = point.ok_or_else(|| early(ActStatus::Rejected, "no drag start", None))?;
+            let to = to_point.ok_or_else(|| early(ActStatus::Rejected, "no drag end", None))?;
+            vec![InputAction::Drag { from, to }]
+        }
         ActionKind::Type => {
             let mut v = Vec::new();
             if point.is_some() {

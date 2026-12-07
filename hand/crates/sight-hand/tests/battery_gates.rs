@@ -488,3 +488,138 @@ fn real_input_that_cannot_see_the_window_is_refused() {
     assert_eq!(r.status, ActStatus::Rejected, "{}", r.detail);
     assert!(log.recorded().is_empty());
 }
+
+// ---- unattended gate modes (guarded / risky), audit log, rate cap & kill-switch ----
+
+#[test]
+fn guarded_mode_auto_approves_submit_but_blocks_delete() {
+    use sight_hand::gates::{GateMode, GatePolicy};
+    let eye = send_screen();
+    let log = DryRun::quiet();
+    let cfg = HandConfig {
+        gate_policy: GatePolicy {
+            mode: GateMode::Guarded,
+            allow_passwords: false,
+        },
+        ..fast_cfg()
+    };
+    let (mut h, _) = hand_with(&eye, Box::new(log.clone()), cfg);
+    let mut send_req = click("t1:8", "Send");
+    send_req.expect = Some(Expect::None);
+    let r_send = h.act(send_req);
+    assert_eq!(r_send.status, ActStatus::Done, "{}", r_send.detail);
+    assert!(r_send.bypassed_gate.is_some());
+
+    let r_del = h.act(click("t1:9", "Delete"));
+    assert_eq!(r_del.status, ActStatus::NeedsUser, "{}", r_del.detail);
+}
+
+#[test]
+fn risky_mode_auto_approves_all_gates_and_writes_audit_log() {
+    use sight_hand::gates::{GateMode, GatePolicy};
+    let eye = send_screen();
+    let log = DryRun::quiet();
+    let audit_path = std::env::temp_dir().join(format!(
+        "sight_hand_audit_test_{}.jsonl",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&audit_path);
+    let cfg = HandConfig {
+        gate_policy: GatePolicy {
+            mode: GateMode::Risky,
+            allow_passwords: false,
+        },
+        audit_log: Some(audit_path.clone()),
+        ..fast_cfg()
+    };
+    let (mut h, _) = hand_with(&eye, Box::new(log.clone()), cfg);
+    let mut del_req = click("t1:9", "Delete");
+    del_req.expect = Some(Expect::None);
+    let r = h.act(del_req);
+    assert_eq!(r.status, ActStatus::Done, "{}", r.detail);
+    assert!(r.bypassed_gate.as_deref().unwrap_or("").contains("Delete"));
+
+    let contents = std::fs::read_to_string(&audit_path).expect("audit log written");
+    assert!(contents.contains("\"gate_mode\":\"risky\""));
+    assert!(contents.contains("\"target_label\":\"Delete\""));
+    let _ = std::fs::remove_file(&audit_path);
+}
+
+#[test]
+fn risky_mode_still_refuses_passwords_without_explicit_opt_in() {
+    use sight_hand::gates::{GateMode, GatePolicy};
+    let eye = one(vec![button("t1:1", "Password", 100.0, 100.0)]);
+    let log = DryRun::quiet();
+    let cfg = HandConfig {
+        gate_policy: GatePolicy {
+            mode: GateMode::Risky,
+            allow_passwords: false,
+        },
+        ..fast_cfg()
+    };
+    let (mut h, _) = hand_with(&eye, Box::new(log.clone()), cfg);
+    let mut req = click("t1:1", "Password");
+    req.action = ActionKind::Type;
+    req.text = Some("hunter2".into());
+    req.expect = Some(Expect::None);
+    let r = h.act(req);
+    assert_eq!(r.status, ActStatus::Rejected, "{}", r.detail);
+    assert!(log.recorded().is_empty());
+}
+
+#[test]
+fn risky_mode_with_allow_passwords_permits_password_field() {
+    use sight_hand::gates::{GateMode, GatePolicy};
+    let eye = one(vec![button("t1:1", "Password", 100.0, 100.0)]);
+    let log = DryRun::quiet();
+    let cfg = HandConfig {
+        gate_policy: GatePolicy {
+            mode: GateMode::Risky,
+            allow_passwords: true,
+        },
+        ..fast_cfg()
+    };
+    let (mut h, _) = hand_with(&eye, Box::new(log.clone()), cfg);
+    let mut req = click("t1:1", "Password");
+    req.action = ActionKind::Type;
+    req.text = Some("hunter2".into());
+    req.expect = Some(Expect::None);
+    let r = h.act(req);
+    assert_eq!(r.status, ActStatus::Done, "{}", r.detail);
+    assert!(r.bypassed_gate.is_some());
+}
+
+#[test]
+fn rate_cap_blocks_excess_auto_approved_gated_actions() {
+    use sight_hand::gates::{GateMode, GatePolicy};
+    let eye = send_screen();
+    let log = DryRun::quiet();
+    let cfg = HandConfig {
+        gate_policy: GatePolicy {
+            mode: GateMode::Risky,
+            allow_passwords: false,
+        },
+        max_gated_per_min: Some(1),
+        ..fast_cfg()
+    };
+    let (mut h, _) = hand_with(&eye, Box::new(log.clone()), cfg);
+    let mut req = click("t1:8", "Send");
+    req.expect = Some(Expect::None);
+    assert_eq!(h.act(req.clone()).status, ActStatus::Done);
+    let r2 = h.act(req);
+    assert_eq!(r2.status, ActStatus::Rejected, "{}", r2.detail);
+    assert!(r2.detail.contains("rate limit"));
+}
+
+#[test]
+fn kill_switch_halts_all_further_input() {
+    let eye = one(vec![button("t1:1", "Compose", 10.0, 10.0)]);
+    let log = DryRun::quiet();
+    let (mut h, _) = hand_with(&eye, Box::new(log.clone()), fast_cfg());
+    h.trip_kill_switch();
+    assert!(h.is_killed());
+    let r = h.act(typing("hello"));
+    assert_eq!(r.status, ActStatus::Rejected, "{}", r.detail);
+    assert!(r.detail.contains("kill-switch"));
+    assert!(log.recorded().is_empty());
+}

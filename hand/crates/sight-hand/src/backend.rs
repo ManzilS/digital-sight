@@ -37,6 +37,10 @@ pub enum InputAction {
         at: Option<Point>,
         notches: i32,
     },
+    Drag {
+        from: Point,
+        to: Point,
+    },
 }
 
 #[derive(Debug)]
@@ -58,6 +62,10 @@ pub trait InputBackend: Send {
     /// Title of the window that would receive input now, if the backend can tell.
     fn foreground_title(&self) -> Option<String> {
         None
+    }
+    /// Hardware/cursor fail-safe check (e.g., cursor slammed into top-left corner).
+    fn kill_switch_tripped(&self) -> bool {
+        false
     }
 }
 
