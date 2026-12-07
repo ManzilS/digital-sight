@@ -1,5 +1,7 @@
 mod camera;
 mod codec;
+#[cfg(windows)]
+mod dxgi;
 mod push;
 #[cfg(windows)]
 mod win32;

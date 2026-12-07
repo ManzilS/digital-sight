@@ -779,6 +779,76 @@ struct ExtractedGlyph {
     bottom_mass: f32,
 }
 
+/// Fraction of pixels set across the four 3x3 corners of the 16x16 glyph.
+/// Squares (checkboxes, maximize) fill the corners; circles (radio buttons) leave them empty.
+fn glyph_corner_ink(bits: &[u16; GLYPH_DIM]) -> f32 {
+    let mut hits = 0u32;
+    let total = 36u32; // 4 * 3 * 3
+    for &r in &[0usize, 1, 2, 13, 14, 15] {
+        for &c in &[0usize, 1, 2, 13, 14, 15] {
+            if (bits[r] >> (15 - c)) & 1 != 0 {
+                hits += 1;
+            }
+        }
+    }
+    hits as f32 / total as f32
+}
+
+/// Detect whether a small circular crop (`10..=32 px`) is an unselected (`Some(false)`) or
+/// selected (`Some(true)`) radio button (`○` vs `◉`).
+pub fn detect_radio(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<bool> {
+    if !(10.0..=32.0).contains(&bounds.width) || !(10.0..=32.0).contains(&bounds.height) {
+        return None;
+    }
+    let box_aspect = bounds.width / bounds.height.max(1.0);
+    if !(0.78..=1.28).contains(&box_aspect) {
+        return None;
+    }
+    let glyph = extract_glyph(frame, bounds)?;
+    if !(0.78..=1.28).contains(&glyph.ink_aspect) {
+        return None;
+    }
+    // Circles leave the four 3x3 corners mostly empty, unlike square checkboxes.
+    if glyph_corner_ink(&glyph.bits) > 0.14 {
+        return None;
+    }
+    let mut ring_hits = 0u32;
+    let mut ring_total = 0u32;
+    let mut inner_hits = 0u32;
+    let mut inner_total = 0u32;
+    for (r, &row) in glyph.bits.iter().enumerate().take(GLYPH_DIM) {
+        let dy = r as f32 - 7.5;
+        for c in 0..GLYPH_DIM {
+            let dx = c as f32 - 7.5;
+            let d2 = dx * dx + dy * dy;
+            let on = (row >> (15 - c)) & 1 != 0;
+            if (25.0..=64.0).contains(&d2) {
+                ring_total += 1;
+                if on {
+                    ring_hits += 1;
+                }
+            } else if d2 <= 10.5 {
+                inner_total += 1;
+                if on {
+                    inner_hits += 1;
+                }
+            }
+        }
+    }
+    let ring_ink = ring_hits as f32 / ring_total.max(1) as f32;
+    let inner_ink = inner_hits as f32 / inner_total.max(1) as f32;
+    if ring_ink < 0.40 {
+        return None;
+    }
+    if inner_ink <= 0.12 {
+        Some(false)
+    } else if inner_ink >= 0.32 {
+        Some(true)
+    } else {
+        None
+    }
+}
+
 /// Detect whether a small square crop (`10..=32 px`) is an unchecked (`Some(false)`) or checked
 /// (`Some(true)`) checkbox so checkboxes get `ElementRole::Checkbox` instead of `Settings`.
 pub fn detect_checkbox(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<bool> {
@@ -793,6 +863,10 @@ pub fn detect_checkbox(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<b
     if !(0.78..=1.28).contains(&glyph.ink_aspect) || glyph.border_ink < CHECKBOX_MIN_BORDER_INK {
         return None;
     }
+    // Circular radio buttons have empty corners; leave them for detect_radio.
+    if glyph_corner_ink(&glyph.bits) <= 0.08 {
+        return None;
+    }
     if glyph.center_ink <= 0.10 {
         Some(false)
     } else if (0.18..=0.75).contains(&glyph.center_ink) {
@@ -800,6 +874,92 @@ pub fn detect_checkbox(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<b
     } else {
         None
     }
+}
+
+/// Detect whether a wide rectangular control (`>= 80x22 px`) has a downward-pointing
+/// dropdown chevron (`▾`, `⌄`, `v`) near its right edge so closed `<select>` / combo boxes
+/// are classified as `ElementRole::Dropdown` instead of plain `TextBox` or `Button`.
+pub fn detect_dropdown_chevron(frame: RawFrameView<'_>, bounds: BoundingBox) -> bool {
+    if bounds.width < 80.0
+        || !(22.0..=58.0).contains(&bounds.height)
+        || bounds.width < bounds.height * 2.0
+    {
+        return false;
+    }
+    let strip_w = bounds.height.clamp(22.0, 38.0);
+    let pad_y = (bounds.height * 0.16).clamp(3.0, 8.0);
+    let right_box = BoundingBox {
+        x: bounds.x + bounds.width - strip_w - 2.0,
+        y: bounds.y + pad_y,
+        width: (strip_w - 2.0).max(12.0),
+        height: (bounds.height - 2.0 * pad_y).max(12.0),
+    };
+    let Some(glyph) = extract_glyph(frame, right_box) else {
+        return false;
+    };
+    if !(0.45..=2.8).contains(&glyph.ink_aspect) {
+        return false;
+    }
+    let mut total_ink = 0u32;
+    let mut left_ink = 0u32;
+    let mut right_ink = 0u32;
+    let mut top_min_c = GLYPH_DIM;
+    let mut top_max_c = 0usize;
+    let mut bot_min_c = GLYPH_DIM;
+    let mut bot_max_c = 0usize;
+    let mut bot_center_ink = 0u32;
+    let mut top_rows_with_ink = 0u32;
+    let mut bot_rows_with_ink = 0u32;
+
+    for (r, &row) in glyph.bits.iter().enumerate().take(GLYPH_DIM) {
+        let mut row_min = GLYPH_DIM;
+        let mut row_max = 0usize;
+        let mut row_cnt = 0u32;
+        for c in 0..GLYPH_DIM {
+            if (row >> (15 - c)) & 1 != 0 {
+                row_cnt += 1;
+                total_ink += 1;
+                if c < 8 {
+                    left_ink += 1;
+                } else {
+                    right_ink += 1;
+                }
+                if c < row_min {
+                    row_min = c;
+                }
+                if c > row_max {
+                    row_max = c;
+                }
+                if r >= 8 && (5..=10).contains(&c) {
+                    bot_center_ink += 1;
+                }
+            }
+        }
+        if row_cnt > 0 {
+            if r < 8 {
+                top_rows_with_ink += 1;
+                top_min_c = top_min_c.min(row_min);
+                top_max_c = top_max_c.max(row_max);
+            } else {
+                bot_rows_with_ink += 1;
+                bot_min_c = bot_min_c.min(row_min);
+                bot_max_c = bot_max_c.max(row_max);
+            }
+        }
+    }
+
+    let density = total_ink as f32 / (GLYPH_DIM * GLYPH_DIM) as f32;
+    if !(0.06..=0.52).contains(&density) || top_rows_with_ink == 0 || bot_rows_with_ink == 0 {
+        return false;
+    }
+    let sym_diff =
+        (left_ink as i32 - right_ink as i32).unsigned_abs() as f32 / total_ink.max(1) as f32;
+    if sym_diff > 0.35 || bot_center_ink == 0 {
+        return false;
+    }
+    let top_span = top_max_c.saturating_sub(top_min_c) as f32;
+    let bot_span = bot_max_c.saturating_sub(bot_min_c) as f32;
+    top_span >= 6.0 && top_span >= bot_span + 2.0
 }
 
 /// Classify a single icon crop using polarity-invariant foreground extraction,
@@ -817,7 +977,27 @@ pub fn classify_icon_crop(frame: RawFrameView<'_>, bounds: BoundingBox) -> Optio
         return None;
     }
 
-    let (best_icon, best_score, second_score) = score_all_icons(&glyph);
+    let (mut best_icon, mut best_score, mut second_score) = score_all_icons(&glyph);
+
+    // If the icon sits inside a bordered button box (>= 26x26 px with perimeter border ink),
+    // try an interior inset crop so the outer button border doesn't swallow the inner glyph.
+    if bounds.width >= 26.0 && bounds.height >= 26.0 && glyph.border_ink >= 0.35 {
+        let inset = (bounds.width.min(bounds.height) * 0.16).clamp(4.0, 9.0);
+        let inner = BoundingBox {
+            x: bounds.x + inset,
+            y: bounds.y + inset,
+            width: (bounds.width - 2.0 * inset).max(10.0),
+            height: (bounds.height - 2.0 * inset).max(10.0),
+        };
+        if let Some(inner_glyph) = extract_glyph(frame, inner) {
+            let (in_icon, in_best, in_second) = score_all_icons(&inner_glyph);
+            if in_best - in_second > best_score - second_score && in_best >= best_score {
+                best_icon = in_icon;
+                best_score = in_best;
+                second_score = in_second;
+            }
+        }
+    }
 
     let margin = best_score - second_score;
     if best_score >= MIN_CLASSIFY_CONF && margin >= MIN_CLASSIFY_MARGIN {

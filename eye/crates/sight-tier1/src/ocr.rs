@@ -1656,6 +1656,338 @@ fn match_glyph_5x7(
     (best_char, best_score)
 }
 
+/// Splits horizontally merged single-line OCR [`TextSpan`]s at explicit `|` delimiters or wide
+/// background valleys (e.g., `"SIGN UP | LOG IN"`, `"File  Edit  View"`, or adjacent icon captions).
+pub fn split_merged_horizontal_spans(
+    frame: RawFrameView<'_>,
+    spans: Vec<TextSpan>,
+    icons: &[BoundingBox],
+) -> Vec<TextSpan> {
+    let mut out = Vec::with_capacity(spans.len());
+    for span in spans {
+        if span.bounds.width < span.bounds.height * 2.8 || span.text.trim().len() < 4 {
+            out.push(span);
+            continue;
+        }
+        if let Some(parts) = try_split_horizontal_span(frame, &span, icons) {
+            out.extend(parts);
+        } else {
+            out.push(span);
+        }
+    }
+    out
+}
+
+fn try_split_horizontal_span(
+    frame: RawFrameView<'_>,
+    span: &TextSpan,
+    icons: &[BoundingBox],
+) -> Option<Vec<TextSpan>> {
+    let clamped = span.bounds.clamp_to_frame(frame.width, frame.height)?;
+    let x0 = (clamped.x as usize).min(frame.width as usize);
+    let y0 = (clamped.y as usize).min(frame.height as usize);
+    let x1 = (clamped.right().ceil() as usize).min(frame.width as usize);
+    let y1 = (clamped.bottom().ceil() as usize).min(frame.height as usize);
+    let w = x1.saturating_sub(x0);
+    let h = y1.saturating_sub(y0);
+    if w < 12 || h < 4 {
+        return None;
+    }
+
+    // Estimate background luma via 64-bin histogram median over the top & bottom border rows.
+    let mut hist = [0u32; 64];
+    let mut total_px = 0u32;
+    let luma_at = |x: usize, y: usize| -> i32 {
+        let p = frame.rgba_at(x as u32, y as u32);
+        ((p[0] as i32 * 77 + p[1] as i32 * 150 + p[2] as i32 * 29) >> 8).clamp(0, 255)
+    };
+    for &y in &[y0, y1 - 1] {
+        for x in x0..x1 {
+            let l = luma_at(x, y);
+            hist[(l >> 2) as usize] += 1;
+            total_px += 1;
+        }
+    }
+    let mut acc = 0u32;
+    let mut bg_luma = 128i32;
+    let half = total_px / 2;
+    for (bin, &cnt) in hist.iter().enumerate() {
+        acc += cnt;
+        if acc >= half {
+            bg_luma = (bin as i32) * 4 + 2;
+            break;
+        }
+    }
+
+    // Column ink profile.
+    let mut col_ink = vec![false; w];
+    for (dx, slot) in col_ink.iter_mut().enumerate() {
+        let x = x0 + dx;
+        for y in y0..y1 {
+            if (luma_at(x, y) - bg_luma).abs() >= 22 {
+                *slot = true;
+                break;
+            }
+        }
+    }
+
+    let first_ink = col_ink.iter().position(|&b| b).unwrap_or(0);
+    let last_ink = col_ink.iter().rposition(|&b| b).unwrap_or(w - 1);
+    if last_ink <= first_ink {
+        return None;
+    }
+
+    // Case A: Explicit '|' delimiters.
+    if span.text.contains('|') {
+        let segments: Vec<&str> = span
+            .text
+            .split('|')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if segments.len() >= 2 {
+            // Find ink clusters separated by gaps >= (0.35 * h).max(2.0).
+            // Also ignore isolated 1-2px thin '|' separator columns when clustering.
+            let mut filtered_ink = col_ink.clone();
+            let mut i = first_ink;
+            while i <= last_ink {
+                if filtered_ink[i] {
+                    let start = i;
+                    while i <= last_ink && filtered_ink[i] {
+                        i += 1;
+                    }
+                    let run_w = i - start;
+                    let left_gap = start > first_ink && !filtered_ink[start - 1];
+                    let right_gap = i <= last_ink && !filtered_ink[i];
+                    if run_w <= 2 && left_gap && right_gap {
+                        filtered_ink[start..i].fill(false);
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+
+            let min_gap = ((span.bounds.height * 0.35) as usize).max(2);
+            let clusters = extract_ink_clusters(&filtered_ink, first_ink, last_ink, min_gap);
+            if clusters.len() == segments.len() {
+                let mut out = Vec::with_capacity(segments.len());
+                for (seg, (c0, c1)) in segments.iter().zip(clusters.iter()) {
+                    let bx = (x0 + *c0) as f32;
+                    let bw = ((*c1 - *c0 + 1) as f32).max(4.0);
+                    if let Ok(bounds) = BoundingBox::new(bx, span.bounds.y, bw, span.bounds.height)
+                    {
+                        out.push(TextSpan {
+                            bounds,
+                            text: (*seg).to_string(),
+                            confidence: span.confidence,
+                        });
+                    }
+                }
+                if out.len() >= 2 {
+                    return Some(out);
+                }
+            }
+
+            // Fallback: proportional glyph widths.
+            let total_chars: usize = segments.iter().map(|s| s.chars().count().max(1)).sum();
+            let mut cursor = (x0 + first_ink) as f32;
+            let ink_span = ((last_ink - first_ink + 1) as f32).max(4.0);
+            let mut out = Vec::with_capacity(segments.len());
+            for seg in segments {
+                let frac = (seg.chars().count().max(1) as f32) / (total_chars as f32);
+                let seg_w = (ink_span * frac).max(4.0);
+                if let Ok(bounds) =
+                    BoundingBox::new(cursor, span.bounds.y, seg_w, span.bounds.height)
+                {
+                    out.push(TextSpan {
+                        bounds,
+                        text: seg.to_string(),
+                        confidence: span.confidence,
+                    });
+                }
+                cursor += seg_w;
+            }
+            return (out.len() >= 2).then_some(out);
+        }
+    }
+
+    // Case B: Wide background valleys without '|'.
+    let tokens: Vec<(usize, usize, &str)> = collect_word_spans(&span.text);
+    if tokens.len() < 2 {
+        return None;
+    }
+
+    // Collect internal background gaps [g0, g1) inside [first_ink..=last_ink].
+    let mut split_gaps: Vec<(usize, usize)> = Vec::new();
+    let mut i = first_ink;
+    while i <= last_ink {
+        if !col_ink[i] {
+            let g0 = i;
+            while i <= last_ink && !col_ink[i] {
+                i += 1;
+            }
+            let g1 = i;
+            let gap_w = (g1 - g0) as f32;
+            let gap_x = (x0 + (g0 + g1) / 2) as f32;
+            let wide_valley = gap_w > 1.35 * span.bounds.height;
+            let icon_split = gap_w >= 0.95 * span.bounds.height
+                && has_distinct_icons_around(icons, gap_x, span.bounds);
+            if wide_valley || icon_split {
+                split_gaps.push((g0, g1));
+            }
+        } else {
+            i += 1;
+        }
+    }
+
+    if split_gaps.is_empty() {
+        return None;
+    }
+
+    // Build sub-intervals of ink between split gaps.
+    let mut intervals: Vec<(usize, usize)> = Vec::new();
+    let mut cur_start = first_ink;
+    for &(g0, g1) in &split_gaps {
+        if g0 > cur_start {
+            intervals.push((cur_start, g0 - 1));
+        }
+        cur_start = g1;
+    }
+    if cur_start <= last_ink {
+        intervals.push((cur_start, last_ink));
+    }
+    if intervals.len() < 2 {
+        return None;
+    }
+
+    // Trim each interval to actual ink bounds.
+    let mut trimmed_intervals: Vec<(usize, usize)> = Vec::new();
+    for (s, e) in intervals {
+        let ts = (s..=e).find(|&k| col_ink[k]);
+        let te = (s..=e).rfind(|&k| col_ink[k]);
+        if let (Some(a), Some(b)) = (ts, te) {
+            trimmed_intervals.push((a, b));
+        }
+    }
+    if trimmed_intervals.len() < 2 {
+        return None;
+    }
+
+    // Map whitespace-separated tokens to intervals by normalized horizontal midpoint.
+    let text_len = span.text.chars().count().max(1) as f32;
+    let ink_w = ((last_ink - first_ink + 1) as f32).max(1.0);
+    let mut buckets: Vec<Vec<&str>> = vec![Vec::new(); trimmed_intervals.len()];
+
+    for &(char_start, char_end, tok) in &tokens {
+        let mid_frac = ((char_start + char_end) as f32 * 0.5) / text_len;
+        let tok_x = first_ink as f32 + mid_frac * ink_w;
+        let best_idx = trimmed_intervals
+            .iter()
+            .enumerate()
+            .min_by(|(_, (a0, a1)), (_, (b0, b1))| {
+                let da = dist_to_interval(tok_x, *a0 as f32, *a1 as f32);
+                let db = dist_to_interval(tok_x, *b0 as f32, *b1 as f32);
+                da.total_cmp(&db)
+            })
+            .map(|(idx, _)| idx)
+            .unwrap_or(0);
+        buckets[best_idx].push(tok);
+    }
+
+    if buckets.iter().any(|b| b.is_empty()) {
+        return None;
+    }
+
+    let mut out = Vec::with_capacity(trimmed_intervals.len());
+    for ((a, b), words) in trimmed_intervals.into_iter().zip(buckets) {
+        let bx = (x0 + a) as f32;
+        let bw = ((b - a + 1) as f32).max(4.0);
+        if let Ok(bounds) = BoundingBox::new(bx, span.bounds.y, bw, span.bounds.height) {
+            out.push(TextSpan {
+                bounds,
+                text: words.join(" "),
+                confidence: span.confidence,
+            });
+        }
+    }
+    (out.len() >= 2).then_some(out)
+}
+
+fn extract_ink_clusters(
+    col_ink: &[bool],
+    first_ink: usize,
+    last_ink: usize,
+    min_gap: usize,
+) -> Vec<(usize, usize)> {
+    let mut clusters: Vec<(usize, usize)> = Vec::new();
+    let mut i = first_ink;
+    while i <= last_ink {
+        if col_ink[i] {
+            let s = i;
+            while i <= last_ink && col_ink[i] {
+                i += 1;
+            }
+            let e = i - 1;
+            if let Some(prev) = clusters.last_mut() {
+                if s.saturating_sub(prev.1 + 1) < min_gap {
+                    prev.1 = e;
+                    continue;
+                }
+            }
+            clusters.push((s, e));
+        } else {
+            i += 1;
+        }
+    }
+    clusters
+}
+
+fn has_distinct_icons_around(icons: &[BoundingBox], gap_x: f32, span_box: BoundingBox) -> bool {
+    let mut has_left = false;
+    let mut has_right = false;
+    for icon in icons {
+        if icon.bottom() <= span_box.bottom() + 8.0 && icon.y >= span_box.y - 120.0 {
+            let icx = icon.center().0;
+            if icx < gap_x && icx >= span_box.x - 24.0 {
+                has_left = true;
+            } else if icx > gap_x && icx <= span_box.right() + 24.0 {
+                has_right = true;
+            }
+        }
+    }
+    has_left && has_right
+}
+
+fn collect_word_spans(text: &str) -> Vec<(usize, usize, &str)> {
+    let mut out = Vec::new();
+    let mut start: Option<(usize, usize)> = None;
+    let mut char_idx = 0usize;
+    for (byte_idx, ch) in text.char_indices() {
+        if ch.is_whitespace() {
+            if let Some((b0, c0)) = start.take() {
+                out.push((c0, char_idx, &text[b0..byte_idx]));
+            }
+        } else if start.is_none() {
+            start = Some((byte_idx, char_idx));
+        }
+        char_idx += 1;
+    }
+    if let Some((b0, c0)) = start {
+        out.push((c0, char_idx, &text[b0..]));
+    }
+    out
+}
+
+fn dist_to_interval(x: f32, a: f32, b: f32) -> f32 {
+    if x < a {
+        a - x
+    } else if x > b {
+        x - b
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1861,6 +2193,59 @@ mod tests {
             assert_eq!(buf.len(), want.len());
             assert!(buf.iter().zip(&want).all(|(a, b)| a.to_bits() == b.to_bits()));
         }
+    }
+
+    #[test]
+    fn split_merged_horizontal_spans_handles_pipes_valleys_and_prose() {
+        let mut frame = RawFrame::solid(400, 100, [255, 255, 255, 255], 1);
+        let paint = |f: &mut RawFrame, x0: u32, y0: u32, w: u32, h: u32| {
+            for y in y0..(y0 + h).min(f.height) {
+                for x in x0..(x0 + w).min(f.width) {
+                    let i = (y as usize * f.width as usize + x as usize) * 4;
+                    f.rgba[i..i + 4].copy_from_slice(&[20, 20, 20, 255]);
+                }
+            }
+        };
+
+        // Case A: "SIGN UP | LOG IN" with two ink clusters separated by a '|' bar.
+        paint(&mut frame, 20, 20, 60, 12);
+        paint(&mut frame, 90, 20, 1, 12);
+        paint(&mut frame, 102, 20, 50, 12);
+        let pipe_span = TextSpan {
+            bounds: BoundingBox::new(18.0, 18.0, 140.0, 16.0).unwrap(),
+            text: "SIGN UP | LOG IN".to_string(),
+            confidence: 0.95,
+        };
+        let split_a = split_merged_horizontal_spans(frame.as_view(), vec![pipe_span], &[]);
+        assert_eq!(split_a.len(), 2);
+        assert_eq!(split_a[0].text, "SIGN UP");
+        assert_eq!(split_a[1].text, "LOG IN");
+        assert!(split_a[0].bounds.right() < split_a[1].bounds.x);
+
+        // Case B: Wide background valley (> 1.35 * 16 = 21.6px) between "File" and "Edit".
+        paint(&mut frame, 20, 50, 30, 12);
+        paint(&mut frame, 82, 50, 32, 12);
+        let valley_span = TextSpan {
+            bounds: BoundingBox::new(18.0, 48.0, 100.0, 16.0).unwrap(),
+            text: "File Edit".to_string(),
+            confidence: 0.92,
+        };
+        let split_b = split_merged_horizontal_spans(frame.as_view(), vec![valley_span], &[]);
+        assert_eq!(split_b.len(), 2);
+        assert_eq!(split_b[0].text, "File");
+        assert_eq!(split_b[1].text, "Edit");
+
+        // Normal prose with 6px space (< 1.15 * 16) must NOT split.
+        paint(&mut frame, 20, 75, 40, 12);
+        paint(&mut frame, 66, 75, 45, 12);
+        let prose_span = TextSpan {
+            bounds: BoundingBox::new(18.0, 73.0, 96.0, 16.0).unwrap(),
+            text: "Save changes".to_string(),
+            confidence: 0.94,
+        };
+        let split_c = split_merged_horizontal_spans(frame.as_view(), vec![prose_span], &[]);
+        assert_eq!(split_c.len(), 1);
+        assert_eq!(split_c[0].text, "Save changes");
     }
 }
 

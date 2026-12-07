@@ -1,12 +1,14 @@
 use sight_core::{
-    apply_spatial_icon_priors, classify_icon_crop, detect_checkbox, fuzzy_match_score, BoundingBox,
-    ClassicalProposer, ElementPart, ElementRole, ElementState, PartKind, Proposal, QueryRequest,
-    RawFrameView, TierLevel, UiElement,
+    apply_spatial_icon_priors, classify_icon_crop, detect_checkbox, detect_dropdown_chevron,
+    detect_radio, fuzzy_match_score, BoundingBox, ClassicalProposer, CommonIcon, ElementPart,
+    ElementRole, ElementState, PartKind, Proposal, QueryRequest, RawFrameView, TierLevel,
+    UiElement,
 };
 
 use crate::detector::RawDetection;
 use crate::ocr::{
-    compact_alnum, deduplicate_text_spans, sort_reading_order, GlyphOcr, OnnxOcrEngine, TextSpan,
+    compact_alnum, deduplicate_text_spans, sort_reading_order, split_merged_horizontal_spans,
+    GlyphOcr, OnnxOcrEngine, TextSpan,
 };
 
 const MAX_OUTPUT_ELEMENTS: usize = 512;
@@ -90,6 +92,12 @@ pub(crate) fn analyze_structural_and_fuse(
         Some(spans) => spans,
         None => collect_text_spans(frame, &search_rois, onnx_ocr),
     };
+    let icon_boxes: Vec<BoundingBox> = controls
+        .iter()
+        .filter(|(_, role, _, _)| *role == ElementRole::Icon)
+        .map(|(b, _, _, _)| *b)
+        .collect();
+    let roi_spans = split_merged_horizontal_spans(frame, roi_spans, &icon_boxes);
 
     // Assign each text span (in top-to-bottom reading order) to:
     // 1) The SMALLEST enclosing genuine control (skipping tight text-only boxes that merely wrap an
@@ -359,8 +367,9 @@ pub(crate) fn analyze_structural_and_fuse(
         }
 
         let mut elem_state: Option<ElementState> = None;
+        let mut checkbox_sub_box: Option<BoundingBox> = None;
 
-        // Detect small square checkboxes (10..=32px) before generic icon classification.
+        // Detect small square checkboxes and circular radio buttons (10..=32px) before generic icon classification.
         if label.is_none()
             && matches!(role, ElementRole::Icon | ElementRole::Button)
             && bounds.width <= 32.0
@@ -372,20 +381,58 @@ pub(crate) fn analyze_structural_and_fuse(
                     enabled: true,
                     checked: Some(is_checked),
                 });
+            } else if let Some(is_selected) = detect_radio(frame, bounds) {
+                role = ElementRole::Radio;
+                elem_state = Some(ElementState {
+                    enabled: true,
+                    checked: Some(is_selected),
+                });
+            }
+        } else if !attached.is_empty()
+            && bounds.width >= bounds.height * 2.5
+            && (14.0..=40.0).contains(&bounds.height)
+            && !matches!(role, ElementRole::Container)
+        {
+            if let Ok(cb_box) = BoundingBox::new(bounds.x, bounds.y, bounds.height, bounds.height) {
+                let detected_widget = detect_checkbox(frame, cb_box)
+                    .map(|c| (ElementRole::Checkbox, c))
+                    .or_else(|| detect_radio(frame, cb_box).map(|c| (ElementRole::Radio, c)));
+                if let Some((w_role, is_checked)) = detected_widget {
+                    role = w_role;
+                    elem_state = Some(ElementState {
+                        enabled: true,
+                        checked: Some(is_checked),
+                    });
+                    checkbox_sub_box = Some(cb_box);
+                    if let Some(ref lbl) = label {
+                        let cleaned = strip_leading_widget_glyph_noise(lbl);
+                        if !cleaned.is_empty() {
+                            label = Some(cleaned);
+                        }
+                    }
+                    if text_part.is_none() {
+                        let first_b = attached[0].0;
+                        let area = attached
+                            .iter()
+                            .skip(1)
+                            .fold(first_b, |acc, (b, _, _)| acc.union(b));
+                        let txt = label.clone().unwrap_or_default();
+                        text_part = Some((area, txt));
+                    }
+                }
             }
         }
 
         // Layer 1 pure-Rust polarity-invariant common icon recognition for unlabeled icons/small buttons.
         let max_icon_dim = ((frame.width.max(frame.height) as f32) * 0.12).clamp(120.0, 320.0);
         // OCR often reads an icon's own glyph as a letter or two ("X" for a close icon, "I"
-        // for a hamburger, "C" for refresh). Such text, inside the box and with no caption
-        // outside it, doesn't name the icon, so the classifier gets a say; the text stays if
-        // no icon matches.
+        // for a hamburger, "C" for refresh). Keep multi-char symbol labels like "C++" or "C#" intact.
         let glyph_read_as_text = !attached.is_empty()
             && attached.iter().all(|(b, _, _)| span_inside_control(b, &bounds))
-            && label
-                .as_deref()
-                .is_some_and(|l| compact_alnum(l).chars().count() <= 2);
+            && label.as_deref().is_some_and(|l| {
+                let trimmed = l.trim();
+                trimmed.chars().count() <= 2 && compact_alnum(trimmed).chars().count() <= 2
+            });
         if (label.is_none() || glyph_read_as_text)
             && matches!(role, ElementRole::Icon | ElementRole::Button)
             && bounds.width.max(bounds.height) <= max_icon_dim
@@ -394,21 +441,40 @@ pub(crate) fn analyze_structural_and_fuse(
             if let Some(icon_match) =
                 classify_icon_crop(frame, bounds).filter(|m| m.confidence >= 0.76)
             {
-                label = Some(icon_match.label.to_string());
-                label_conf = icon_match.confidence;
-                if glyph_read_as_text {
-                    // The "text" was the glyph itself, not a caption.
-                    text_part = None;
+                // A small square icon sitting immediately left of a text span is a form checkbox,
+                // never a window Maximize/Minimize control.
+                let is_form_adjacent_win_ctrl = matches!(
+                    icon_match.icon,
+                    CommonIcon::Maximize | CommonIcon::Minimize
+                ) && bounds.width <= 28.0
+                    && bounds.height <= 28.0
+                    && roi_spans.iter().any(|sp| {
+                        let gap = sp.bounds.x - bounds.right();
+                        (-2.0..=18.0).contains(&gap)
+                            && (sp.bounds.center().1 - bounds.center().1).abs()
+                                <= bounds.height.max(sp.bounds.height) * 0.7
+                    });
+                if !is_form_adjacent_win_ctrl {
+                    label = Some(icon_match.label.to_string());
+                    label_conf = icon_match.confidence;
+                    if glyph_read_as_text {
+                        // The "text" was the glyph itself, not a caption.
+                        text_part = None;
+                    }
                 }
             }
         }
 
         // Refine Button vs TextBox vs Icon roles:
-        // - Filled colored rectangles (sat >= 0.22) or centered-text bordered buttons are Button, not TextBox.
+        // - Filled colored rectangles (sat >= 0.22) or centered-text compact bordered buttons are Button, not TextBox.
+        // - Wide white input fields (>= 200px, low sat, high value) stay TextBox even with placeholder text.
         // - Plain horizontal text links (aspect >= 2.2) with a text label are Button, not Icon.
+        let wide_white_input =
+            bounds.width >= 200.0 && hsv.mean_saturation < 0.12 && hsv.mean_value > 0.85;
         if role == ElementRole::TextBox
             && (hsv.mean_saturation >= 0.22
-                || (label.is_some()
+                || (!wide_white_input
+                    && label.is_some()
                     && attached.len() == 1
                     && (attached[0].0.center().0 - bounds.center().0).abs() <= bounds.width * 0.18))
         {
@@ -417,19 +483,42 @@ pub(crate) fn analyze_structural_and_fuse(
         if role == ElementRole::Icon && label.is_some() && bounds.width >= bounds.height * 2.2 {
             role = ElementRole::Button;
         }
+        // Detect closed <select> / combo-box dropdowns via right-edge downward chevron or "Select ..." label.
+        if matches!(role, ElementRole::TextBox | ElementRole::Button)
+            && bounds.width >= 80.0
+            && (22.0..=58.0).contains(&bounds.height)
+            && (detect_dropdown_chevron(frame, bounds)
+                || label.as_deref().is_some_and(|l| {
+                    let t = l.trim();
+                    let lower = t.to_ascii_lowercase();
+                    t.ends_with('▾')
+                        || t.ends_with('⌄')
+                        || lower.starts_with("select ")
+                        || lower.starts_with("choose ")
+                }))
+        {
+            role = ElementRole::Dropdown;
+        }
 
         if elem_state.is_none()
             && matches!(
                 role,
-                ElementRole::Button | ElementRole::Toggle | ElementRole::Dropdown | ElementRole::TextBox
+                ElementRole::Button | ElementRole::Toggle | ElementRole::Dropdown
             )
         {
             elem_state = Some(estimate_button_state(frame, bounds, &hsv));
         }
 
-        let safe_point = bounds
-            .safe_interior_point(2.0)
-            .or_else(|| bounds.safe_interior_point(0.5));
+        let safe_point = checkbox_sub_box
+            .and_then(|cb| {
+                cb.safe_interior_point(1.0)
+                    .or_else(|| cb.safe_interior_point(0.5))
+            })
+            .or_else(|| {
+                bounds
+                    .safe_interior_point(2.0)
+                    .or_else(|| bounds.safe_interior_point(0.5))
+            });
         let conf = score_element(
             role,
             label.as_deref(),
@@ -439,14 +528,35 @@ pub(crate) fn analyze_structural_and_fuse(
             query,
         );
 
-        let parts = match text_part {
-            Some((text_bounds, text)) => {
-                let main_kind = if role == ElementRole::Icon { PartKind::Icon } else { PartKind::Control };
+        let has_checked = elem_state.as_ref().and_then(|s| s.checked).is_some();
+        if label.is_none()
+            && !has_checked
+            && base_conf < 0.35
+            && interior_channel_spread(frame, bounds) < 12
+        {
+            continue;
+        }
+
+        let parts = match (checkbox_sub_box, text_part) {
+            (Some(cb_box), Some((text_bounds, text))) => {
+                vec![
+                    ElementPart::new(PartKind::Control, None, cb_box),
+                    ElementPart::new(PartKind::Text, Some(text), text_bounds),
+                ]
+            }
+            (_, Some((text_bounds, text))) => {
+                let main_kind = if role == ElementRole::Icon {
+                    PartKind::Icon
+                } else {
+                    PartKind::Control
+                };
                 // When the caption sits in the lower part of the same box, the picture is the
                 // part above it.
                 let above = text_bounds.y - bounds.y;
-                let main_bounds = if bounds.contains(text_bounds.x + text_bounds.width / 2.0, text_bounds.y + text_bounds.height / 2.0)
-                    && above >= bounds.height * 0.3
+                let main_bounds = if bounds.contains(
+                    text_bounds.x + text_bounds.width / 2.0,
+                    text_bounds.y + text_bounds.height / 2.0,
+                ) && above >= bounds.height * 0.3
                 {
                     BoundingBox::new(bounds.x, bounds.y, bounds.width, above).unwrap_or(bounds)
                 } else {
@@ -457,7 +567,7 @@ pub(crate) fn analyze_structural_and_fuse(
                     ElementPart::new(PartKind::Text, Some(text), text_bounds),
                 ]
             }
-            None => Vec::new(),
+            (_, None) => Vec::new(),
         };
         let elem = UiElement {
             id: format!("t1:{idx}"),
@@ -517,43 +627,127 @@ pub(crate) fn analyze_structural_and_fuse(
         }
     }
 
-    // Label-to-Input association: when an empty/unlabeled TextBox sits directly beneath (2..=40 px,
-    // left-aligned within 28 px) a TextLabel, copy that label onto the TextBox so querying the field
-    // label targets the actual <input> box!
-    let text_labels: Vec<(BoundingBox, String, f32)> = elements
+    // Label-to-Control association:
+    // (1) Above (v_gap in 2..=42, x_diff <= 36) for TextBox/Dropdown/Slider.
+    // (2) Same-row Left -> Control on Right (h_gap in 2..=340, no intervening element center) onto
+    //     unlabeled TextBox, Toggle, Dropdown, Slider, or small unlabeled rectangular Button.
+    // (3) Same-row Checkbox/Radio on Left -> Label on Right (h_gap in -2..=28).
+    let text_labels: Vec<(usize, BoundingBox, String, f32)> = elements
         .iter()
-        .filter(|e| e.role == ElementRole::TextLabel)
-        .filter_map(|e| {
+        .enumerate()
+        .filter(|(_, e)| e.role == ElementRole::TextLabel)
+        .filter_map(|(i, e)| {
             e.label
                 .as_ref()
                 .filter(|l| !l.trim().is_empty())
-                .map(|l| (e.bounds, l.clone(), e.confidence))
+                .map(|l| (i, e.bounds, l.clone(), e.confidence))
         })
         .collect();
-    for el in &mut elements {
-        if el.role != ElementRole::TextBox || el.label.is_some() {
+    let elem_centers: Vec<(usize, f32, f32)> = elements
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let (cx, cy) = e.bounds.center();
+            (i, cx, cy)
+        })
+        .collect();
+    let mut suppressed_labels = vec![false; elements.len()];
+
+    for (el_idx, el) in elements.iter_mut().enumerate() {
+        if el.label.is_some() {
             continue;
         }
-        let mut best: Option<(f32, &str, f32)> = None;
-        for (lb, ltext, lconf) in &text_labels {
-            let v_gap = el.bounds.y - lb.bottom();
-            let x_diff = (el.bounds.x - lb.x).abs();
-            if (2.0..=40.0).contains(&v_gap) && x_diff <= 28.0 {
-                let dist = v_gap + x_diff * 0.5;
-                if best.is_none_or(|(bd, _, _)| dist < bd) {
-                    best = Some((dist, ltext.as_str(), *lconf));
+        let is_above_target = matches!(
+            el.role,
+            ElementRole::TextBox | ElementRole::Dropdown | ElementRole::Slider
+        );
+        let is_small_unlabeled_btn =
+            el.role == ElementRole::Button && el.bounds.width <= 180.0 && el.bounds.height <= 48.0;
+        let is_right_control_target = matches!(
+            el.role,
+            ElementRole::TextBox | ElementRole::Toggle | ElementRole::Dropdown | ElementRole::Slider
+        ) || is_small_unlabeled_btn;
+        let is_checkbox_or_radio = matches!(el.role, ElementRole::Checkbox | ElementRole::Radio);
+
+        if !is_above_target && !is_right_control_target && !is_checkbox_or_radio {
+            continue;
+        }
+
+        let (_, el_cy) = el.bounds.center();
+        let mut best: Option<(f32, usize, BoundingBox, &str, f32, bool)> = None;
+
+        for (l_idx, lb, ltext, lconf) in &text_labels {
+            if suppressed_labels[*l_idx] {
+                continue;
+            }
+            let (_, lb_cy) = lb.center();
+            let same_row = (lb_cy - el_cy).abs() <= lb.height.max(el.bounds.height) * 0.75;
+
+            if is_above_target {
+                let v_gap = el.bounds.y - lb.bottom();
+                let x_diff = (el.bounds.x - lb.x).abs();
+                if (2.0..=42.0).contains(&v_gap) && x_diff <= 36.0 {
+                    let dist = v_gap + x_diff * 0.5;
+                    if best.is_none_or(|(bd, ..)| dist < bd) {
+                        best = Some((dist, *l_idx, *lb, ltext.as_str(), *lconf, false));
+                    }
+                }
+            }
+
+            if same_row && is_right_control_target {
+                let h_gap = el.bounds.x - lb.right();
+                let max_h_gap = if el.role == ElementRole::Button {
+                    90.0
+                } else {
+                    340.0
+                };
+                if (2.0..=max_h_gap).contains(&h_gap) {
+                    let row_tol = lb.height.max(el.bounds.height) * 0.75;
+                    let has_intervening = elem_centers.iter().any(|&(other_i, ocx, ocy)| {
+                        other_i != el_idx
+                            && other_i != *l_idx
+                            && (ocy - el_cy).abs() <= row_tol
+                            && ocx > lb.right()
+                            && ocx < el.bounds.x
+                    });
+                    if !has_intervening {
+                        let dist = h_gap + (lb_cy - el_cy).abs() * 0.5;
+                        if best.is_none_or(|(bd, ..)| dist < bd) {
+                            best = Some((dist, *l_idx, *lb, ltext.as_str(), *lconf, true));
+                        }
+                    }
+                }
+            }
+
+            if same_row && is_checkbox_or_radio {
+                let h_gap = lb.x - el.bounds.right();
+                if (-2.0..=28.0).contains(&h_gap) {
+                    let dist = h_gap.max(0.0) + (lb_cy - el_cy).abs() * 0.5;
+                    if best.is_none_or(|(bd, ..)| dist < bd) {
+                        best = Some((dist, *l_idx, *lb, ltext.as_str(), *lconf, true));
+                    }
                 }
             }
         }
-        if let Some((_, ltext, lconf)) = best {
+
+        if let Some((_, l_idx, lb, ltext, lconf, add_parts_and_suppress)) = best {
             el.label = Some(ltext.to_string());
             el.confidence = el.confidence.max(lconf * 0.95);
+            if add_parts_and_suppress {
+                suppressed_labels[l_idx] = true;
+                if el.parts.is_empty() {
+                    el.parts = vec![
+                        ElementPart::new(PartKind::Control, None, el.bounds),
+                        ElementPart::new(PartKind::Text, Some(ltext.to_string()), lb),
+                    ];
+                }
+            }
         }
     }
 
     // Suppress inner TextBox/TextLabel boxes (>= 80% contained) inside a larger Button/Toggle/Dropdown,
     // promoting the inner text onto the outer control when it has no label or a lower-score one.
-    let mut suppressed = vec![false; elements.len()];
+    let mut suppressed = suppressed_labels;
     let mut promotions: Vec<(usize, String, f32)> = Vec::new();
     for (i, inner) in elements.iter().enumerate() {
         if !matches!(inner.role, ElementRole::TextBox | ElementRole::TextLabel) {
@@ -760,6 +954,22 @@ pub(crate) fn collect_text_spans(
         roi_spans.extend(spans);
     }
     deduplicate_text_spans(roi_spans, frame.width, frame.height)
+}
+
+/// Strips leading OCR noise when a radio circle (`○`) or checkbox square (`□`) at the left
+/// edge of a widget box was read as `"O "`, `"0 "`, `"o "`, or `"O c "` before the real label.
+fn strip_leading_widget_glyph_noise(label: &str) -> String {
+    let mut s = label.trim();
+    for prefix in ["O c ", "0 c ", "O ", "0 ", "o ", "[] ", "[ ] "] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            let trimmed = rest.trim();
+            if trimmed.len() >= 2 {
+                s = trimmed;
+                break;
+            }
+        }
+    }
+    s.to_string()
 }
 
 fn refine_single_class_role(
@@ -1002,6 +1212,34 @@ fn label_right_of_icon_gap(span: &BoundingBox, icon: &BoundingBox) -> Option<f32
     } else {
         None
     }
+}
+
+fn interior_channel_spread(frame: RawFrameView<'_>, bounds: BoundingBox) -> u8 {
+    let x0 = ((bounds.x + 2.0) as u32).min(frame.width.saturating_sub(1));
+    let y0 = ((bounds.y + 2.0) as u32).min(frame.height.saturating_sub(1));
+    let x1 = ((bounds.right() - 2.0) as u32).clamp(x0 + 1, frame.width);
+    let y1 = ((bounds.bottom() - 2.0) as u32).clamp(y0 + 1, frame.height);
+    let step_x = ((x1 - x0) / 10).max(1);
+    let step_y = ((y1 - y0) / 10).max(1);
+    let mut min_c = [255u8; 3];
+    let mut max_c = [0u8; 3];
+    let mut y = y0;
+    while y < y1 {
+        let mut x = x0;
+        while x < x1 {
+            let p = frame.rgba_at(x, y);
+            for c in 0..3 {
+                min_c[c] = min_c[c].min(p[c]);
+                max_c[c] = max_c[c].max(p[c]);
+            }
+            x += step_x;
+        }
+        y += step_y;
+    }
+    (0..3)
+        .map(|c| max_c[c].saturating_sub(min_c[c]))
+        .max()
+        .unwrap_or(0)
 }
 
 fn analyze_hsv(frame: RawFrameView<'_>, bounds: BoundingBox) -> HsvSignature {

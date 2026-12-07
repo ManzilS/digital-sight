@@ -406,7 +406,11 @@ impl DecisionRouter {
         }
 
         // Hard safety rule 2: Ambiguous competing candidates (e.g., twin icons) cannot return immediate Found.
-        let is_ambiguous = ctx.competing_above_threshold >= 2 && ctx.top1_top2_margin < 0.12;
+        let exact_clear = features.tier1_ocr_match_score >= 0.99
+            && ctx.top1_top2_margin >= 0.085
+            && ctx.competing_above_threshold <= 2;
+        let is_ambiguous =
+            ctx.competing_above_threshold >= 2 && ctx.top1_top2_margin < 0.12 && !exact_clear;
         if is_ambiguous {
             let capped_conf = mlp_conf.min((ctx.min_confidence - 0.05).max(0.45));
             return self.escalate_next(
@@ -417,11 +421,19 @@ impl DecisionRouter {
             );
         }
 
+        let effective_conf = if features.tier1_ocr_match_score >= 0.92
+            && (ctx.competing_above_threshold <= 1 || exact_clear)
+        {
+            mlp_conf.max(0.74)
+        } else {
+            mlp_conf
+        };
+
         // Fast path: calibrated confidence meets caller threshold and frame is clear & unambiguous.
         let min_conf = ctx.min_confidence.clamp(0.0, 1.0);
-        if mlp_conf >= min_conf && probs[3] < 0.45 {
+        if effective_conf >= min_conf && probs[3] < 0.45 {
             return DecisionOutput {
-                confidence: mlp_conf,
+                confidence: effective_conf,
                 action: RouteAction::ReturnImmediate,
                 class_probs: probs,
                 reason: String::from("confidence threshold met with unambiguous margin"),
@@ -429,7 +441,7 @@ impl DecisionRouter {
         }
 
         self.escalate_next(
-            mlp_conf,
+            effective_conf,
             probs,
             ctx,
             "confidence below threshold; escalating to higher perception tier",

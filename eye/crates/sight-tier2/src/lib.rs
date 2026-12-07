@@ -169,11 +169,11 @@ impl Tier2Client {
         let system_prompt = parser::build_system_prompt(!som.marks.is_empty());
         let user_prompt = parser::build_user_prompt(query, &som.marks);
 
-        let payload = json!({
+        let mut payload = json!({
             "model": self.config.model,
             "stream": false,
             "temperature": 0.0,
-            "max_tokens": 512,
+            "max_tokens": 1024,
             "response_format": { "type": "json_object" },
             "messages": [
                 {
@@ -198,20 +198,32 @@ impl Tier2Client {
             ]
         });
 
-        let mut req = self
-            .http
-            .post(&self.request_url)
-            .header(CONTENT_TYPE, "application/json")
-            .json(&payload);
+        let send_payload = |body: &Value| {
+            let mut req = self
+                .http
+                .post(&self.request_url)
+                .header(CONTENT_TYPE, "application/json")
+                .json(body);
+            if let Some(api_key) = &self.config.api_key {
+                req = req.header(AUTHORIZATION, format!("Bearer {api_key}"));
+            }
+            req.send()
+        };
 
-        if let Some(api_key) = &self.config.api_key {
-            req = req.header(AUTHORIZATION, format!("Bearer {api_key}"));
-        }
-
-        let response = req
-            .send()
+        let mut response = send_payload(&payload)
             .await
             .map_err(|e| Tier2Error::Http(e.to_string()))?;
+
+        // LM Studio and some local OpenAI-compatible servers reject `response_format.type = json_object`
+        // with HTTP 400; retry once without `response_format` so local VLMs work out of the box.
+        if response.status().as_u16() == 400 {
+            if let Some(obj) = payload.as_object_mut() {
+                obj.remove("response_format");
+            }
+            response = send_payload(&payload)
+                .await
+                .map_err(|e| Tier2Error::Http(e.to_string()))?;
+        }
 
         let status = response.status();
         let body_bytes = read_bounded_body(response).await?;

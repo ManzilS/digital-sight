@@ -89,15 +89,16 @@ pub fn rec_cache_hits() -> u64 {
 
 /// Above this share of changed tiles (or of re-read area) a frame is analyzed in full: the
 /// regions then cover most of the frame and cost about as much as a full run. Override with
-/// `SIGHT_INCREMENTAL_MAX` (0.0..=1.0). Incremental analysis is opt-in (`SIGHT_INCREMENTAL=1`):
-/// it cuts later-frame compute by ~59% on the sequence bench but still answers slightly worse
-/// than re-analyzing the whole frame (later frames found_ok -0.6 points, WRONG +0.8).
+/// `SIGHT_INCREMENTAL_MAX` (0.0..=1.0). Incremental analysis is enabled by default unless
+/// `SIGHT_INCREMENTAL=0` or `SIGHT_INCREMENTAL=off`.
 pub const DEFAULT_MAX_INCREMENTAL_FRACTION: f32 = 0.35;
 
 fn incremental_limit() -> Option<f32> {
     static LIMIT: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
     *LIMIT.get_or_init(|| {
-        if !std::env::var("SIGHT_INCREMENTAL").is_ok_and(|v| v == "1") {
+        if std::env::var("SIGHT_INCREMENTAL")
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false"))
+        {
             return None;
         }
         Some(

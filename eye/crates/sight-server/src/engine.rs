@@ -251,6 +251,7 @@ struct SessionState {
     homography: Option<Homography3x3>,
     transform_version: u64,
     store: SessionStore,
+    prev_observation: Option<ObservationEnvelope>,
     memory_hits: u64,
     total_queries: u64,
     last_tier_used: Option<TierLevel>,
@@ -421,6 +422,7 @@ impl SightEngine {
                 homography: None,
                 transform_version: 0,
                 store,
+                prev_observation: None,
                 memory_hits: 0,
                 total_queries: 0,
                 last_tier_used: None,
@@ -750,17 +752,35 @@ impl SightEngine {
         if_epoch: Option<u64>,
         _max_age_ms: u64,
     ) -> Result<ReadResult, EngineError> {
+        self.observe_session_with_tier(id, if_sequence, if_epoch, _max_age_ms, 1)
+            .await
+    }
+
+    pub async fn previous_observation(&self, id: &str) -> Option<ObservationEnvelope> {
+        let session = self.get_session(id).await.ok()?;
+        let state = session.state.lock().await;
+        state.prev_observation.clone()
+    }
+
+    pub async fn observe_session_with_tier(
+        &self,
+        id: &str,
+        if_sequence: Option<u64>,
+        if_epoch: Option<u64>,
+        _max_age_ms: u64,
+        max_tier: u8,
+    ) -> Result<ReadResult, EngineError> {
         let session = self.get_session(id).await?;
         let frame = capture_session_frame(&session).await?;
         let frame_hash = hash_frame(&frame);
 
-        // Fast path: this exact frame was already fully perceived and published.
+        // Fast path: this exact frame was already perceived/published.
         {
             let state = session.state.lock().await;
             if let Some(latest) = state.store.latest() {
-                if state.published_frame_hash == frame_hash
-                    && state.last_tier1_observed_frame_hash == frame_hash
-                {
+                let hash_matches = state.published_frame_hash == frame_hash
+                    && (max_tier == 0 || state.last_tier1_observed_frame_hash == frame_hash);
+                if hash_matches {
                     let epoch_ok = match if_epoch {
                         Some(e) => e == state.store.epoch(),
                         None => state.store.epoch() == 1,
@@ -782,6 +802,37 @@ impl SightEngine {
             }
         }
 
+        if max_tier == 0 {
+            let mut state = session.state.lock().await;
+            let mut diff_report =
+                cpu_bound(|| state.tile_gate.evaluate_pending(frame.as_view(), frame_hash));
+            normalize_health_for_source(session.source.kind(), &mut diff_report);
+            if !diff_report.health.is_unstable() {
+                state.tile_gate.commit_pending(frame_hash);
+            }
+            let elements = state
+                .store
+                .latest()
+                .map(|env| env.elements.clone())
+                .unwrap_or_default();
+            let envelope = publish_and_broadcast(
+                &mut state,
+                &session.events_tx,
+                &frame,
+                diff_report.health,
+                elements,
+                diff_report.dirty_regions,
+                frame.timestamp_ms,
+                frame_hash,
+            )?;
+            let age_ms = now_epoch_ms().saturating_sub(envelope.revision.timestamp_ms);
+            return Ok(ReadResult {
+                status: sight_core::ReadStatus::Changed,
+                observation: Some(envelope),
+                age_ms: Some(age_ms),
+            });
+        }
+
         // Tier 1 describes the whole frame, re-reading only what changed since the last frame
         // it analyzed (a full run when there is none or most of the frame changed). It doesn't
         // depend on the tile diff, so it starts first and the diff runs meanwhile.
@@ -792,10 +843,11 @@ impl SightEngine {
             tier1.analyze_scene(&frame_for_t1, prev_scene.as_deref(), None)
         });
 
-        let diff_report = {
+        let mut diff_report = {
             let mut state = session.state.lock().await;
             cpu_bound(|| state.tile_gate.evaluate_pending(frame.as_view(), frame_hash))
         };
+        normalize_health_for_source(session.source.kind(), &mut diff_report);
 
         let (mut elements, scene, _stats) = t1_job
             .await
@@ -910,8 +962,7 @@ impl SightEngine {
         // 1. Capture latest frame from visual source (Screen / Window / Camera / Push).
         let frame = capture_session_frame(&session).await?;
         let frame_hash = hash_frame(&frame);
-        let full_frame_box =
-            BoundingBox::new(0.0, 0.0, frame.width as f32, frame.height as f32)?;
+        let _ = BoundingBox::new(0.0, 0.0, frame.width as f32, frame.height as f32)?;
 
         // A session that has seen nothing yet (no scene, no remembered patches) has nothing for
         // Tier 0 to match, so it ends up running full-frame Tier 1. Start that now, while Tier 0
@@ -951,7 +1002,8 @@ impl SightEngine {
             cpu_bound(|| -> Result<_, EngineError> {
             state.total_queries = state.total_queries.saturating_add(1);
 
-            let diff_report = state.tile_gate.evaluate_pending(frame.as_view(), frame_hash);
+            let mut diff_report = state.tile_gate.evaluate_pending(frame.as_view(), frame_hash);
+            normalize_health_for_source(session.source.kind(), &mut diff_report);
             route_trace.push(format!(
                 "T0:tile_diff changed={:.1}% dirty={} health={:?}",
                 diff_report.changed_tile_ratio * 100.0,
@@ -1604,7 +1656,31 @@ impl SightEngine {
             let candidate_rois: Vec<BoundingBox> = if !ranked.is_empty() {
                 ranked.iter().take(6).map(|(_, el, _)| el.bounds).collect()
             } else {
-                tier1_rois.iter().take(6).copied().collect()
+                // When OCR did not match any label (e.g. icon-only buttons like Settings, Search,
+                // Delete, Like), pass detected compact Icon/Button boxes as Set-of-Marks candidates
+                // (unlabeled icons first) rather than empty/full-frame ROIs.
+                let max_w = frame.width as f32 * 0.45;
+                let max_h = frame.height as f32 * 0.35;
+                let mut icon_pool: Vec<&UiElement> = all_t1_elements
+                    .iter()
+                    .filter(|el| {
+                        matches!(
+                            el.role,
+                            ElementRole::Icon | ElementRole::Button | ElementRole::Toggle
+                        ) && el.bounds.width <= max_w
+                            && el.bounds.height <= max_h
+                    })
+                    .collect();
+                icon_pool.sort_by(|a, b| {
+                    let a_prio = u8::from(a.role == ElementRole::Icon) * 2
+                        + u8::from(a.label.as_deref().is_none_or(|s| s.trim().is_empty()));
+                    let b_prio = u8::from(b.role == ElementRole::Icon) * 2
+                        + u8::from(b.label.as_deref().is_none_or(|s| s.trim().is_empty()));
+                    b_prio
+                        .cmp(&a_prio)
+                        .then_with(|| b.confidence.total_cmp(&a.confidence))
+                });
+                icon_pool.into_iter().take(12).map(|el| el.bounds).collect()
             };
 
             let ctx = DecisionContext {
@@ -1646,11 +1722,17 @@ impl SightEngine {
         if let RouteAction::EscalateTier2Vlm(vlm_rois) = &t1_decision.action {
             if req.max_tier >= 2 {
                 if let Some(tier2_client) = &self.tier2 {
-                    let rois_for_vlm = if vlm_rois.is_empty() {
-                        vec![full_frame_box]
-                    } else {
-                        vlm_rois.clone()
-                    };
+                    // Keep `vlm_rois` empty when there are no candidate boxes so `render_som`
+                    // enters full-frame normalized `[x, y, width, height]` mode instead of
+                    // drawing a useless `[1]` badge around the entire screen.
+                    let rois_for_vlm: Vec<BoundingBox> = vlm_rois
+                        .iter()
+                        .copied()
+                        .filter(|b| {
+                            b.width < frame.width as f32 * 0.92
+                                || b.height < frame.height as f32 * 0.92
+                        })
+                        .collect();
                     route_trace.push(format!(
                         "T2:escalate rois={} model={}",
                         rois_for_vlm.len(),
@@ -1983,6 +2065,22 @@ fn scene_trace(stats: &SceneStats) -> String {
     )
 }
 
+/// Digital screen and window captures cannot exhibit physical camera motion blur or
+/// foreground hand/arm occlusion; treating large UI page loads or modals as unstable
+/// would wedge the baseline permanently.
+fn normalize_health_for_source(source_kind: SourceKind, diff: &mut sight_core::TileDiffReport) {
+    if matches!(source_kind, SourceKind::Screen | SourceKind::Window)
+        && matches!(
+            diff.health,
+            FrameHealth::MotionBlur { .. } | FrameHealth::Occluded { .. }
+        )
+    {
+        diff.health = FrameHealth::Clear;
+        diff.motion_blur_score = 0.0;
+        diff.occlusion_coverage = 0.0;
+    }
+}
+
 /// True when Tier 1 looked at every changed region of this frame, so the change gate may take
 /// it as its new baseline. An unstable frame is never taken.
 fn perceived_all_changes(
@@ -2113,6 +2211,43 @@ fn expand_and_clamp(
         .and_then(|b| b.clamp_to_frame(frame_width, frame_height))
 }
 
+fn norm_alnum_words(s: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut cur = String::new();
+    for ch in s.chars() {
+        if ch.is_alphanumeric() {
+            for lc in ch.to_lowercase() {
+                cur.push(lc);
+            }
+        } else if !cur.is_empty() {
+            words.push(core::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        words.push(cur);
+    }
+    words
+}
+
+fn is_exact_target_match(label: &str, target: &str) -> bool {
+    let lw = norm_alnum_words(label);
+    if lw.is_empty() {
+        return false;
+    }
+    let mut tw = norm_alnum_words(target);
+    if lw == tw {
+        return true;
+    }
+    const ROLE_WORDS: &[&str] = &[
+        "button", "btn", "icon", "field", "input", "textbox", "checkbox", "radio", "toggle",
+        "switch", "dropdown", "slider", "link", "tab", "menu",
+    ];
+    while tw.len() > 1 && tw.last().is_some_and(|w| ROLE_WORDS.contains(&w.as_str())) {
+        tw.pop();
+    }
+    lw == tw
+}
+
 fn rank_elements_for_query(
     elements: &[UiElement],
     req: &QueryRequest,
@@ -2160,8 +2295,27 @@ fn rank_elements_for_query(
             combined *= 0.75;
         }
 
+        if let Some(lbl) = el.label.as_deref() {
+            if is_exact_target_match(lbl, &req.target) {
+                combined = (combined + 0.06).clamp(0.0, 1.0);
+            }
+        }
+
         if combined >= 0.35 {
             ranked.push((combined, localized_for_query(el, &req.target, frame), ocr_score));
+        }
+    }
+
+    let has_dialog_cand = ranked
+        .iter()
+        .any(|(_, e, _)| e.region.as_deref().is_some_and(|r| r.starts_with("dialog@")));
+    if has_dialog_cand {
+        for (score, e, _) in &mut ranked {
+            if e.region.as_deref().is_some_and(|r| r.starts_with("dialog@")) {
+                *score = (*score + 0.08).clamp(0.0, 1.0);
+            } else {
+                *score = (*score * 0.82).clamp(0.0, 1.0);
+            }
         }
     }
 
@@ -2234,8 +2388,9 @@ fn matched_text_subbox(
     }
     let label = el.label.as_deref()?;
     let b = el.bounds;
-    // Single text line only: a wide, short box.
-    if b.height <= 0.0 || b.width / b.height < 3.0 {
+    // Single text line only: a wide, short box (relaxed when '|' delimiters are present).
+    let min_aspect = if label.contains('|') { 2.0 } else { 3.0 };
+    if b.height <= 0.0 || b.width / b.height < min_aspect {
         return None;
     }
     // Normalize like the matcher (lowercase alphanumerics, single spaces) and remember which
@@ -2571,6 +2726,7 @@ fn publish_and_broadcast(
 ) -> Result<ObservationEnvelope, CoreError> {
     let prev_seq = state.store.sequence();
     let epoch = state.store.epoch();
+    state.prev_observation = state.store.latest().cloned();
     let envelope = state.store.publish_with_frame(
         frame.width,
         frame.height,

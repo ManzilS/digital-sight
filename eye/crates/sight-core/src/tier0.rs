@@ -314,13 +314,37 @@ impl TileDiffGate {
                 || b.right() >= (frame.width as f32) - 0.5
                 || b.bottom() >= (frame.height as f32) - 0.5
         });
-        let texture_lost = (comp_prev_edge > 2.0 && comp_curr_edge < 0.55 * comp_prev_edge)
+        let texture_lost = (comp_prev_edge > 2.0 && comp_curr_edge < 0.30 * comp_prev_edge)
             || comp_curr_edge < 0.75;
-        let occlusion_coverage = if total_tiles > 0 && touches_border && texture_lost {
-            (largest_component.len() as f32) / (total_tiles as f32)
+        let sharp_ui_tiles = if let Some(comp_box) = largest_component_box {
+            let mut count = 0usize;
+            let ts_f = ts as f32;
+            for ty in 0..tiles_y {
+                let cy = (ty as f32 + 0.5) * ts_f;
+                for tx in 0..tiles_x {
+                    let i = ty * tiles_x + tx;
+                    if dirty_mask[i] {
+                        let cx = (tx as f32 + 0.5) * ts_f;
+                        if comp_box.contains(cx, cy)
+                            && curr_tiles[i].edge_energy >= 4.0
+                            && curr_tiles[i].edge_energy >= 0.85 * self.prev_tiles[i].edge_energy
+                        {
+                            count += 1;
+                        }
+                    }
+                }
+            }
+            count
         } else {
-            0.0
+            0
         };
+        let has_crisp_ui_island = sharp_ui_tiles >= 4 && comp_curr_edge >= 0.75;
+        let occlusion_coverage =
+            if total_tiles > 0 && touches_border && texture_lost && !has_crisp_ui_island {
+                (largest_component.len() as f32) / (total_tiles as f32)
+            } else {
+                0.0
+            };
 
         // Estimate motion blur when a large portion of the frame changed AND edge sharpness dropped sharply.
         let sharpness_drop = if self.prev_mean_edge > 4.0 {
@@ -1086,6 +1110,31 @@ mod tests {
         let r = gate.evaluate(dialog.as_view());
         assert!(r.changed_tile_ratio > 0.25);
         assert_eq!(r.health, FrameHealth::Clear);
+    }
+
+    #[test]
+    fn modal_scrim_with_sharp_dialog_is_clear() {
+        let mut gate = TileDiffGate::default();
+        // Rich textured background so prev_edge is high across the whole frame.
+        let mut base = RawFrame::solid(320, 240, [240, 240, 240, 255], 100);
+        for y in (10..230).step_by(12) {
+            for x in (10..310).step_by(8) {
+                draw_rect(&mut base, x, y, 3, 6, [60, 60, 60, 255]);
+            }
+        }
+        gate.evaluate(base.as_view());
+
+        // Modal scrim dims the entire frame (touching borders), but a crisp dialog sits in the center.
+        let mut modal = RawFrame::solid(320, 240, [80, 80, 80, 255], 101);
+        draw_rect(&mut modal, 80, 50, 160, 140, [255, 255, 255, 255]);
+        for y in (70..170).step_by(14) {
+            for x in (96..224).step_by(6) {
+                draw_rect(&mut modal, x, y, 3, 8, [15, 15, 15, 255]);
+            }
+        }
+        let r = gate.evaluate_pending(modal.as_view(), 2);
+        assert_eq!(r.health, FrameHealth::Clear);
+        assert_eq!(r.occlusion_coverage, 0.0);
     }
 
     #[test]

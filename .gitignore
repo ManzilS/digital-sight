@@ -12,3 +12,5 @@ target/
 /eye/bench/results/latest.json
 /eye/bench/results/seq_latest.json
 .claude/launch.json
+__pycache__/
+*.pyc

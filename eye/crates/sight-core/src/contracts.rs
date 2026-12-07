@@ -378,6 +378,8 @@ pub struct ElementGroup {
 pub enum RegionKind {
     /// An application window, found from its minimize / maximize / close buttons.
     Window,
+    /// A modal dialog, popup, or context menu.
+    Dialog,
     /// A taskbar, phone navigation bar or status bar.
     SystemBar,
 }
@@ -386,6 +388,7 @@ impl RegionKind {
     pub fn slug(self) -> &'static str {
         match self {
             Self::Window => "window",
+            Self::Dialog => "dialog",
             Self::SystemBar => "system-bar",
         }
     }

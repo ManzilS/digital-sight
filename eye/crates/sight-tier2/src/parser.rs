@@ -51,9 +51,28 @@ Return matching mark numbers in strict JSON.",
     }
 }
 
+/// Strips optional `<think>...</think>` blocks emitted by reasoning VLMs before JSON parsing.
+pub fn strip_thinking_blocks(raw: &str) -> &str {
+    let mut rest = raw.trim();
+    while let Some(start) = rest.find("<think>") {
+        if let Some(end_rel) = rest[start..].find("</think>") {
+            let after = start + end_rel + "</think>".len();
+            if start == 0 {
+                rest = rest[after..].trim();
+                continue;
+            }
+        }
+        break;
+    }
+    if let Some(last_close) = rest.rfind("</think>") {
+        rest = rest[last_close + "</think>".len()..].trim();
+    }
+    rest
+}
+
 /// Strips optional markdown code fences (```` ```json ... ``` ````) and outer whitespace.
 pub fn strip_markdown_fences(raw: &str) -> &str {
-    let trimmed = raw.trim();
+    let trimmed = strip_thinking_blocks(raw);
     if let Some(rest) = trimmed.strip_prefix("```") {
         let after_lang = match rest.find('\n') {
             Some(nl) => &rest[nl + 1..],

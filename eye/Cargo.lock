@@ -1474,6 +1474,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sight-core",
+ "windows",
  "windows-sys 0.59.0",
 ]
 

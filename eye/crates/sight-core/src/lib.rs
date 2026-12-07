@@ -57,6 +57,7 @@ pub mod journal;
 pub mod layout;
 pub mod regions;
 pub mod memory;
+pub mod text_format;
 pub mod textlines;
 pub mod tier0;
 
@@ -69,13 +70,16 @@ pub use contracts::{
 };
 pub use decision::{DecisionContext, DecisionFeatures, DecisionOutput, DecisionRouter, RouteAction};
 pub use icons::{
-    apply_spatial_icon_priors, classify_icon_crop, detect_checkbox, CommonIcon, IconMatch,
+    apply_spatial_icon_priors, classify_icon_crop, detect_checkbox, detect_dropdown_chevron,
+    detect_radio, CommonIcon, IconMatch,
 };
+pub use regions::detect_dark_scrim_card;
 pub use journal::{
     Cursor, DiffChange, DiffEvent, DiffJournal, ReadResult, ReadStatus, ReplayBatch, ReplayStatus,
     SessionStore,
 };
 pub use memory::{label_agrees, MemoryEntry, MemoryMatch, VisualMemory, VisualPatch, MIN_MATCH_NCC};
+pub use text_format::format_observation_text;
 pub use textlines::{find_text_lines, find_text_lines_with, TextLineConfig, TextLineStats};
 pub use tier0::{
     fuzzy_match_score, query_names_labeled_control, ClassicalProposer, Proposal, TileDiffConfig, TileDiffGate, TileDiffReport,

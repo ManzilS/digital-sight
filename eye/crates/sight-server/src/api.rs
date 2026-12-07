@@ -649,6 +649,8 @@ struct ObserveQuery {
     if_epoch: Option<u64>,
     #[serde(default = "default_max_age_ms")]
     max_age_ms: u64,
+    tier: Option<u8>,
+    format: Option<String>,
 }
 
 fn default_max_age_ms() -> u64 {
@@ -660,9 +662,16 @@ async fn observe_session(
     Path(id): Path<String>,
     Query(query): Query<ObserveQuery>,
 ) -> Result<Response, ApiError> {
+    let max_tier = query.tier.unwrap_or(1).min(1);
     let read = state
         .engine
-        .observe_session(&id, query.if_sequence, query.if_epoch, query.max_age_ms)
+        .observe_session_with_tier(
+            &id,
+            query.if_sequence,
+            query.if_epoch,
+            query.max_age_ms,
+            max_tier,
+        )
         .await?;
 
     if read.status == ReadStatus::Unchanged {
@@ -672,6 +681,20 @@ async fn observe_session(
     let envelope = read
         .observation
         .ok_or_else(|| EngineError::Internal(String::from("observation missing after capture")))?;
+    if query
+        .format
+        .as_deref()
+        .is_some_and(|f| f.eq_ignore_ascii_case("text"))
+    {
+        let prev_env = state.engine.previous_observation(&id).await;
+        let text = sight_core::format_observation_text(&envelope, prev_env.as_ref());
+        let mut headers = no_store_headers();
+        headers.insert(
+            axum::http::header::CONTENT_TYPE,
+            axum::http::HeaderValue::from_static("text/plain; charset=utf-8"),
+        );
+        return Ok((StatusCode::OK, headers, text).into_response());
+    }
     let resp = ObserveApiResponse::from_envelope(envelope);
     Ok((StatusCode::OK, no_store_headers(), Json(resp)).into_response())
 }

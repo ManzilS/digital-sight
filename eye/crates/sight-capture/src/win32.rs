@@ -3,10 +3,12 @@
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::ptr::{addr_of_mut, null, null_mut};
-use std::sync::Once;
+use std::sync::{Mutex, Once};
 
 use sight_core::RawFrame;
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+
+use crate::dxgi::DxgiDuplicator;
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
     EnumDisplayMonitors, GetDC, GetDIBits, GetMonitorInfoW, ReleaseDC, SelectObject, BITMAPINFO,
@@ -134,7 +136,10 @@ pub fn open_screen(monitor_id: Option<String>) -> Result<Box<dyn FrameSource>, C
         ))
     })?;
 
-    Ok(Box::new(Win32ScreenSource { monitor }))
+    Ok(Box::new(Win32ScreenSource {
+        monitor,
+        dxgi: Mutex::new(None),
+    }))
 }
 
 pub fn open_window(target: String) -> Result<Box<dyn FrameSource>, CaptureError> {
@@ -177,6 +182,7 @@ pub fn open_window(target: String) -> Result<Box<dyn FrameSource>, CaptureError>
 
 struct Win32ScreenSource {
     monitor: MonitorInfo,
+    dxgi: Mutex<Option<DxgiDuplicator>>,
 }
 
 impl FrameSource for Win32ScreenSource {
@@ -190,13 +196,35 @@ impl FrameSource for Win32ScreenSource {
 
     fn capture_frame(&self) -> Result<RawFrame, CaptureError> {
         ensure_dpi_awareness();
+        let ts = now_timestamp_ms();
+
+        // Prefer DXGI Desktop Duplication unless the operator explicitly selects GDI.
+        if std::env::var("SIGHT_CAPTURE_BACKEND").ok().as_deref() != Some("gdi") {
+            if let Ok(mut guard) = self.dxgi.lock() {
+                if guard.is_none() {
+                    if let Ok(dup) = DxgiDuplicator::open(&self.monitor.device_name) {
+                        *guard = Some(dup);
+                    }
+                }
+                if let Some(dup) = guard.as_mut() {
+                    match dup.capture(ts) {
+                        Ok(frame) => return Ok(frame),
+                        Err(_) => {
+                            // Drop stale duplicator (e.g. mode switch/UAC) and fall back to GDI.
+                            *guard = None;
+                        }
+                    }
+                }
+            }
+        }
+
         let rect = enumerate_monitors()
             .into_iter()
             .find(|m| m.id == self.monitor.id)
             .map(|m| m.rect)
             .unwrap_or(self.monitor.rect);
 
-        capture_desktop_rect(rect, now_timestamp_ms())
+        capture_desktop_rect(rect, ts)
     }
 }
 
@@ -460,7 +488,7 @@ fn capture_desktop_rect(rect: RECT, timestamp_ms: u64) -> Result<RawFrame, Captu
             previous,
         };
 
-        let blt_ok = BitBlt(
+        let mut blt_ok = BitBlt(
             mem_dc,
             0,
             0,
@@ -471,6 +499,20 @@ fn capture_desktop_rect(rect: RECT, timestamp_ms: u64) -> Result<RawFrame, Captu
             rect.top,
             SRCCOPY | CAPTUREBLT,
         );
+        if blt_ok == 0 {
+            // Retry without CAPTUREBLT in case a layered/DRM surface blocks it.
+            blt_ok = BitBlt(
+                mem_dc,
+                0,
+                0,
+                w as i32,
+                h as i32,
+                screen_dc,
+                rect.left,
+                rect.top,
+                SRCCOPY,
+            );
+        }
         if blt_ok == 0 {
             return Err(CaptureError::CaptureFailed(
                 "BitBlt failed during desktop screen capture".to_string(),

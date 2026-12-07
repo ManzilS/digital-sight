@@ -513,3 +513,82 @@ async fn occluded_frame_keeps_scene_and_stays_unstable_until_clear() {
         .count();
     assert_eq!(removed, 0, "an occluded frame must not wipe the scene");
 }
+
+#[tokio::test]
+async fn observe_supports_tier0_and_text_format() {
+    let engine = Arc::new(SightEngine::new(Tier1Config::default(), None).unwrap());
+    let app = build_router(engine, ServerConfig::default());
+    let (_, _, bytes) = send_json(&app, Method::POST, "/sessions", Some(json!({ "mode": "push" }))).await;
+    let sid = serde_json::from_slice::<SessionSummary>(&bytes).unwrap().id;
+
+    let mut f1 = RawFrame::solid(320, 240, [238, 241, 246, 255], 1);
+    draw_button_with_text(&mut f1, 32, 48, 108, 42, "SAVE");
+    let push_req = |f: &RawFrame| {
+        Request::builder()
+            .method(Method::POST)
+            .uri(format!("/sessions/{sid}/frame"))
+            .header(header::CONTENT_TYPE, "image/png")
+            .body(Body::from(encode_frame_png(f).unwrap()))
+            .unwrap()
+    };
+    assert_eq!(send_raw(&app, push_req(&f1)).await.0, StatusCode::OK);
+
+    // Full Tier 1 observe in text format.
+    let (status, headers, bytes) = send_raw(
+        &app,
+        Request::builder()
+            .method(Method::GET)
+            .uri(format!("/sessions/{sid}/observe?format=text"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some("text/plain; charset=utf-8")
+    );
+    let text1 = String::from_utf8(bytes).unwrap();
+    assert!(text1.starts_with("Frame 320x240 rev=1:"));
+    assert!(text1.contains("[Outside / Desktop]"), "text1:\n{text1}");
+
+    // Push a second frame and observe with ?tier=0&format=text (reuses elements, advances rev).
+    let mut f2 = f1.clone();
+    draw_rect(&mut f2, 200, 140, 40, 24, [40, 120, 220, 255]);
+    f2.timestamp_ms = 2;
+    assert_eq!(send_raw(&app, push_req(&f2)).await.0, StatusCode::OK);
+
+    let (status, _, bytes) = send_raw(
+        &app,
+        Request::builder()
+            .method(Method::GET)
+            .uri(format!("/sessions/{sid}/observe?tier=0&format=text"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let text2 = String::from_utf8(bytes).unwrap();
+    assert!(text2.starts_with("Frame 320x240 rev=1:"));
+    assert_ne!(text1.lines().next(), text2.lines().next(), "rev should advance");
+    assert_eq!(
+        text1.lines().skip(1).collect::<Vec<_>>(),
+        text2.lines().skip(1).collect::<Vec<_>>(),
+        "tier=0 should reuse previous elements"
+    );
+
+    // Subsequent ?if_sequence=<seq>&if_epoch=1 returns 304.
+    let (status, _, bytes) = send_json(&app, Method::GET, &format!("/sessions/{sid}/observe?tier=0"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let obs: ObservationEnvelope = serde_json::from_slice(&bytes).unwrap();
+    let (status, _, _) = send_json(
+        &app,
+        Method::GET,
+        &format!("/sessions/{sid}/observe?tier=0&if_sequence={}&if_epoch={}&format=text", obs.revision.sequence, obs.revision.epoch),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+}
