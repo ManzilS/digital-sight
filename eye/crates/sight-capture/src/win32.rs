@@ -9,6 +9,7 @@ use sight_core::RawFrame;
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
 
 use crate::dxgi::DxgiDuplicator;
+use crate::wgc::WgcMonitorCapture;
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
     EnumDisplayMonitors, GetDC, GetDIBits, GetMonitorInfoW, ReleaseDC, SelectObject, BITMAPINFO,
@@ -44,6 +45,7 @@ struct MonitorInfo {
     device_name: String,
     is_primary: bool,
     rect: RECT,
+    hmonitor: isize,
 }
 
 impl MonitorInfo {
@@ -138,6 +140,7 @@ pub fn open_screen(monitor_id: Option<String>) -> Result<Box<dyn FrameSource>, C
 
     Ok(Box::new(Win32ScreenSource {
         monitor,
+        wgc: Mutex::new(None),
         dxgi: Mutex::new(None),
     }))
 }
@@ -182,6 +185,7 @@ pub fn open_window(target: String) -> Result<Box<dyn FrameSource>, CaptureError>
 
 struct Win32ScreenSource {
     monitor: MonitorInfo,
+    wgc: Mutex<Option<WgcMonitorCapture>>,
     dxgi: Mutex<Option<DxgiDuplicator>>,
 }
 
@@ -197,34 +201,75 @@ impl FrameSource for Win32ScreenSource {
     fn capture_frame(&self) -> Result<RawFrame, CaptureError> {
         ensure_dpi_awareness();
         let ts = now_timestamp_ms();
+        let backend_pref = std::env::var("SIGHT_CAPTURE_BACKEND")
+            .ok()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        let mut errors: Vec<String> = Vec::new();
 
-        // Prefer DXGI Desktop Duplication unless the operator explicitly selects GDI.
-        if std::env::var("SIGHT_CAPTURE_BACKEND").ok().as_deref() != Some("gdi") {
-            if let Ok(mut guard) = self.dxgi.lock() {
+        // 1. Primary: Windows.Graphics.Capture (WGC) — official Win10/11 GPU capture.
+        if backend_pref.is_empty() || backend_pref == "wgc" {
+            if let Ok(mut guard) = self.wgc.lock() {
                 if guard.is_none() {
-                    if let Ok(dup) = DxgiDuplicator::open(&self.monitor.device_name) {
-                        *guard = Some(dup);
+                    match WgcMonitorCapture::open_monitor(self.monitor.hmonitor) {
+                        Ok(cap) => *guard = Some(cap),
+                        Err(e) => errors.push(format!("wgc-open: {e}")),
                     }
                 }
-                if let Some(dup) = guard.as_mut() {
-                    match dup.capture(ts) {
+                if let Some(cap) = guard.as_ref() {
+                    match cap.capture(ts) {
                         Ok(frame) => return Ok(frame),
-                        Err(_) => {
-                            // Drop stale duplicator (e.g. mode switch/UAC) and fall back to GDI.
+                        Err(e) => {
+                            errors.push(format!("wgc-capture: {e}"));
                             *guard = None;
                         }
                     }
                 }
             }
+            if backend_pref == "wgc" {
+                return Err(CaptureError::CaptureFailed(errors.join(" | ")));
+            }
         }
 
+        // 2. Fallback 1: DXGI Desktop Duplication.
+        if backend_pref.is_empty() || backend_pref == "dxgi" {
+            if let Ok(mut guard) = self.dxgi.lock() {
+                if guard.is_none() {
+                    match DxgiDuplicator::open(&self.monitor.device_name) {
+                        Ok(dup) => *guard = Some(dup),
+                        Err(e) => errors.push(format!("dxgi-open: {e}")),
+                    }
+                }
+                if let Some(dup) = guard.as_mut() {
+                    match dup.capture(ts) {
+                        Ok(frame) => return Ok(frame),
+                        Err(e) => {
+                            errors.push(format!("dxgi-capture: {e}"));
+                            *guard = None;
+                        }
+                    }
+                }
+            }
+            if backend_pref == "dxgi" {
+                return Err(CaptureError::CaptureFailed(errors.join(" | ")));
+            }
+        }
+
+        // 3. Fallback 2: GDI BitBlt.
         let rect = enumerate_monitors()
             .into_iter()
             .find(|m| m.id == self.monitor.id)
             .map(|m| m.rect)
             .unwrap_or(self.monitor.rect);
 
-        capture_desktop_rect(rect, ts)
+        match capture_desktop_rect(rect, ts) {
+            Ok(frame) => Ok(frame),
+            Err(e) => {
+                errors.push(format!("gdi: {e}"));
+                Err(CaptureError::CaptureFailed(errors.join(" | ")))
+            }
+        }
     }
 }
 
@@ -324,6 +369,7 @@ unsafe extern "system" fn monitor_enum_proc(
                 },
                 is_primary,
                 rect,
+                hmonitor: hmonitor as isize,
             });
         }
     }

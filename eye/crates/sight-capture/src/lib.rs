@@ -4,6 +4,8 @@ mod codec;
 mod dxgi;
 mod push;
 #[cfg(windows)]
+mod wgc;
+#[cfg(windows)]
 mod win32;
 
 use std::fmt;
