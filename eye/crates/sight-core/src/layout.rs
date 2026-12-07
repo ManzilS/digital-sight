@@ -67,16 +67,37 @@ fn add_group(
     if members.iter().any(|&i| taken[i]) {
         return;
     }
-    // Reading order: top to bottom, then left to right.
+    // Reading order: transitive two-pass row-band sort (strictly by center_y, then
+    // sort each horizontal row band strictly by x) so `sort_by` always obeys total order.
     members.sort_by(|&a, &b| {
         let (ba, bb) = (elements[a].bounds, elements[b].bounds);
-        let same_row = fabsf(ba.center().1 - bb.center().1) <= ba.height.min(bb.height) * 0.5;
-        if same_row {
-            ba.x.total_cmp(&bb.x)
-        } else {
-            ba.y.total_cmp(&bb.y)
-        }
+        ba.center()
+            .1
+            .total_cmp(&bb.center().1)
+            .then_with(|| ba.x.total_cmp(&bb.x))
     });
+    let mut band_start = 0usize;
+    while band_start < members.len() {
+        let anchor = elements[members[band_start]].bounds;
+        let anchor_cy = anchor.center().1;
+        let mut band_end = band_start + 1;
+        while band_end < members.len() {
+            let cur = elements[members[band_end]].bounds;
+            let tol = anchor.height.min(cur.height) * 0.5;
+            if fabsf(cur.center().1 - anchor_cy) <= tol {
+                band_end += 1;
+            } else {
+                break;
+            }
+        }
+        if band_end - band_start > 1 {
+            members[band_start..band_end].sort_by(|&a, &b| {
+                let (ba, bb) = (elements[a].bounds, elements[b].bounds);
+                ba.x.total_cmp(&bb.x).then_with(|| ba.y.total_cmp(&bb.y))
+            });
+        }
+        band_start = band_end;
+    }
     let bounds = members
         .iter()
         .skip(1)

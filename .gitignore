@@ -14,3 +14,6 @@ target/
 .claude/launch.json
 __pycache__/
 *.pyc
+/cue/web/node_modules/
+/cue/web/dist/
+/cue/data/
