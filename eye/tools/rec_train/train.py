@@ -8,7 +8,6 @@ width bucket (160/320/640/960/1280), CTC over all of the bucket's W/8 steps.
 import argparse
 import math
 import os
-import random
 import time
 
 import collections

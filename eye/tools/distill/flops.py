@@ -5,7 +5,6 @@
 """
 
 import argparse
-from pathlib import Path
 
 import torch
 from ultralytics.nn.tasks import DetectionModel

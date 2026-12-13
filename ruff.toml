@@ -1,0 +1,4 @@
+# CI runs `ruff check` with these rules only: real errors (undefined names, unused
+# imports/variables, syntax errors), no style rules.
+[lint]
+select = ["F", "E9"]

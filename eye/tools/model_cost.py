@@ -96,13 +96,11 @@ def node_macs(node, shapes) -> int:
     if op == "Conv":
         w = s(node.input[1])
         y = s(node.output[0])
-        group = attr(node, "group", 1)
         # w: [Cout, Cin/group, kh, kw]; y: [N, Cout, Ho, Wo]
         return int(np.prod(y)) * int(w[1]) * int(np.prod(w[2:])) if w and y else 0
     if op == "ConvTranspose":
         w = s(node.input[1])
         x = s(node.input[0])
-        group = attr(node, "group", 1)
         # w: [Cin, Cout/group, kh, kw]
         return int(np.prod(x)) * int(w[1]) * int(np.prod(w[2:])) if w and x else 0
     if op == "MatMul":

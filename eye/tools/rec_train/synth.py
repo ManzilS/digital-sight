@@ -11,7 +11,6 @@ import glob
 import os
 import random
 import re
-import string
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -236,7 +235,6 @@ def render_line(rng, text):
     size = rng.choice([9, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 16, 16, 18, 20, 22, 24, 28, 32])
     font = get_font(path, size)
     cleartype = rng.random() < 0.45
-    sx = 3 if cleartype else 1
     bg, fg = pick_colors(rng)
     # Measure.
     l, t, r, b = font.getbbox(text)

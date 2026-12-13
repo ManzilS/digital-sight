@@ -498,7 +498,6 @@ def select_and_format_scene(
         kept.append(e)
 
     regions = list(obs.get("regions", []))
-    region_map: dict[str, dict[str, Any]] = {r["id"]: r for r in regions if "id" in r}
     group_map: dict[str, dict[str, Any]] = {g["id"]: g for g in obs.get("groups", []) if "id" in g}
 
     fg_window = next((r for r in regions if r.get("kind") == "Window"), None)
