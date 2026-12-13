@@ -32,6 +32,20 @@ The summary reports each task's pass rate with a 95% Wilson interval, plus an ov
 The overall interval treats every task-trial as independent, so it is narrower than the
 real uncertainty; compare models on the per-task table too.
 
+## Results
+
+| Date | Model | Passed | Rate | 95% CI | Run |
+|---|---|---:|---:|---:|---|
+| 2026-12-13 | `google/gemma-4-e4b` (temp 0) | 6/50 | 12% | 6-24% | [`2026-12-13_1103`](../web_holdout/2026-12-13_1103/summary.md) |
+
+The same model and stack scores 3/3 on the tuning `basic` suite ([SUMMARY.md](SUMMARY.md)).
+The gap is the point of this split: the tuning scores do not carry over to pages the stack
+was not tuned on. Per-task: booking 3/5, docs search 2/5, invoice row 1/5, the other seven 0/5.
+
+For this first run the per-check outcomes in `results.json` were read (not the transcripts)
+to confirm the harness worked: every trial reported page state, none errored, and most
+failures got partial credit. No code was changed after that look.
+
 ## Rules
 
 1. **Do not tune against it.** Never change Eye, Hand, `scene_text.py` or prompts while looking
