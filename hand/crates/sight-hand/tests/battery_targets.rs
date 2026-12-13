@@ -451,7 +451,12 @@ fn role_hint_is_forwarded_and_disambiguates_textbox_from_icon() {
     assert_eq!(sent.len(), 1);
     assert_eq!(queries, 1);
     assert_eq!(
-        eye.0.lock().unwrap().last_query.as_ref().and_then(|q| q.role_hint),
+        eye.0
+            .lock()
+            .unwrap()
+            .last_query
+            .as_ref()
+            .and_then(|q| q.role_hint),
         Some(ElementRole::TextBox)
     );
 }

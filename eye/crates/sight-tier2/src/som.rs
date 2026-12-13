@@ -90,7 +90,8 @@ pub fn render_som(frame: &RawFrame, candidates: &[BoundingBox]) -> Result<SomIma
         .map_err(|e| Tier2Error::InvalidInput(e.to_string()))?;
 
     let (render_w, render_h) = compute_render_dimensions(crop_w, crop_h);
-    let mut rgba = extract_and_resize_crop(&view, crop_x, crop_y, crop_w, crop_h, render_w, render_h);
+    let mut rgba =
+        extract_and_resize_crop(&view, crop_x, crop_y, crop_w, crop_h, render_w, render_h);
 
     let scale_x = (render_w as f32) / (crop_w as f32);
     let scale_y = (render_h as f32) / (crop_h as f32);
@@ -125,7 +126,10 @@ pub fn render_som(frame: &RawFrame, candidates: &[BoundingBox]) -> Result<SomIma
     }
 
     let png_bytes = encode_png(&rgba, render_w, render_h)?;
-    let data_url = format!("data:image/png;base64,{}", BASE64_STANDARD.encode(&png_bytes));
+    let data_url = format!(
+        "data:image/png;base64,{}",
+        BASE64_STANDARD.encode(&png_bytes)
+    );
 
     Ok(SomImage {
         crop_rect,
@@ -229,7 +233,8 @@ fn extract_and_resize_crop(
     let mut out = vec![0u8; (render_w as usize) * (render_h as usize) * 4];
     if render_w == crop_w && render_h == crop_h {
         for row in 0..crop_h {
-            let src_start = (((crop_y + row) as usize) * (view.width as usize) + (crop_x as usize)) * 4;
+            let src_start =
+                (((crop_y + row) as usize) * (view.width as usize) + (crop_x as usize)) * 4;
             let src_end = src_start + (crop_w as usize) * 4;
             let dst_start = (row as usize) * (crop_w as usize) * 4;
             let dst_end = dst_start + (crop_w as usize) * 4;
@@ -259,7 +264,13 @@ fn draw_outlined_box(rgba: &mut [u8], img_w: u32, img_h: u32, bounds: BoundingBo
     let y1 = ((bounds.bottom().ceil() as i32) - 1).clamp(y0, img_h as i32 - 1);
 
     // 1px dark outer halo for visibility against bright backgrounds.
-    draw_rect_border(rgba, img_w, img_h, [x0 - 1, y0 - 1, x1 + 1, y1 + 1], [10, 10, 14]);
+    draw_rect_border(
+        rgba,
+        img_w,
+        img_h,
+        [x0 - 1, y0 - 1, x1 + 1, y1 + 1],
+        [10, 10, 14],
+    );
     // 2px colored inner border.
     draw_rect_border(rgba, img_w, img_h, [x0, y0, x1, y1], color);
     if x1 - x0 >= 3 && y1 - y0 >= 3 {
@@ -333,7 +344,14 @@ fn draw_mark_badge(
     let cursor_y = by + pad_y;
     for ch in chars {
         if let Some(glyph) = glyph_for_char(ch) {
-            draw_glyph(rgba, img_w, img_h, [cursor_x, cursor_y, scale], glyph, text_color);
+            draw_glyph(
+                rgba,
+                img_w,
+                img_h,
+                [cursor_x, cursor_y, scale],
+                glyph,
+                text_color,
+            );
         }
         cursor_x += glyph_w + spacing;
     }

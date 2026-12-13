@@ -48,7 +48,11 @@ fn mask(boxes: &[BoundingBox], w: usize, h: usize) -> Vec<bool> {
 
 fn env_cfg() -> TextLineConfig {
     let mut c = TextLineConfig::default();
-    let get = |k: &str| std::env::var(format!("TL_{k}")).ok().and_then(|v| v.parse::<u16>().ok());
+    let get = |k: &str| {
+        std::env::var(format!("TL_{k}"))
+            .ok()
+            .and_then(|v| v.parse::<u16>().ok())
+    };
     if let Some(v) = get("EDGE_THRESHOLD") {
         c.edge_threshold = v as u8;
     }
@@ -60,14 +64,34 @@ fn env_cfg() -> TextLineConfig {
             if let Some(v) = get(&stringify!($n).to_ascii_uppercase()) { c.$n = v; }
         )*};
     }
-    f!(max_run, min_blob_h, max_blob_h, gap_num, gap_abs, gap_big_num, min_line_h, max_line_h, min_density,
-       max_density, single_min_aspect, rescans, out_h_num, out_h_add, pad_x);
+    f!(
+        max_run,
+        min_blob_h,
+        max_blob_h,
+        gap_num,
+        gap_abs,
+        gap_big_num,
+        min_line_h,
+        max_line_h,
+        min_density,
+        max_density,
+        single_min_aspect,
+        rescans,
+        out_h_num,
+        out_h_add,
+        pad_x
+    );
     c
 }
 
 fn draw(frame: &mut RawFrame, b: &BoundingBox, c: [u8; 3]) {
     let (w, h) = (frame.width as i32, frame.height as i32);
-    let (x0, y0, x1, y1) = (b.x as i32, b.y as i32, b.right() as i32 - 1, b.bottom() as i32 - 1);
+    let (x0, y0, x1, y1) = (
+        b.x as i32,
+        b.y as i32,
+        b.right() as i32 - 1,
+        b.bottom() as i32 - 1,
+    );
     let mut put = |x: i32, y: i32| {
         if x >= 0 && y >= 0 && x < w && y < h {
             let i = ((y * w + x) * 4) as usize;
@@ -99,7 +123,9 @@ fn main() {
             "--all" => all = true,
             "--reps" => reps = args.next().and_then(|v| v.parse().ok()).unwrap_or(5),
             _ => {
-                eprintln!("textline_eval [--images DIR] [--filter S] [--overlay DIR] [--all] [--reps N]");
+                eprintln!(
+                    "textline_eval [--images DIR] [--filter S] [--overlay DIR] [--all] [--reps N]"
+                );
                 std::process::exit(2);
             }
         }
@@ -173,8 +199,13 @@ fn main() {
                     let _ = std::fs::create_dir_all(p.parent().unwrap());
                     let s: String = b
                         .iter()
-                        .map(|b| format!("{} {} {} {}
-", b.x, b.y, b.width, b.height))
+                        .map(|b| {
+                            format!(
+                                "{} {} {} {}
+",
+                                b.x, b.y, b.width, b.height
+                            )
+                        })
                         .collect();
                     let _ = std::fs::write(p, s);
                 }
@@ -185,7 +216,8 @@ fn main() {
         if let Ok(spec) = std::env::var("TL_DEBUG_AT") {
             // "x,y": print blobs and raw lines whose box contains that point (+-40 px).
             let v: Vec<u32> = spec.split(',').filter_map(|t| t.parse().ok()).collect();
-            let (parts_b, parts_l) = sight_core::textlines::debug_text_line_parts(frame.as_view(), roi, &cfg);
+            let (parts_b, parts_l) =
+                sight_core::textlines::debug_text_line_parts(frame.as_view(), roi, &cfg);
             let near = |x0: u32, y0: u32, x1: u32, y1: u32| {
                 x0 <= v[0] + 40 && x1 + 40 >= v[0] && y0 <= v[1] + 40 && y1 + 40 >= v[1]
             };
@@ -217,22 +249,46 @@ fn main() {
                     b.x < q.right() && b.right() > q.x && b.y < q.bottom() && b.bottom() > q.y
                 };
                 for d in dbnet.iter().filter(|b| hit(b)) {
-                    println!("   dbnet {:.0},{:.0} {:.0}x{:.0}", d.x, d.y, d.width, d.height);
+                    println!(
+                        "   dbnet {:.0},{:.0} {:.0}x{:.0}",
+                        d.x, d.y, d.width, d.height
+                    );
                 }
                 for o in ours.iter().filter(|b| hit(b)) {
-                    println!("   ours  {:.0},{:.0} {:.0}x{:.0}", o.x, o.y, o.width, o.height);
+                    println!(
+                        "   ours  {:.0},{:.0} {:.0}x{:.0}",
+                        o.x, o.y, o.width, o.height
+                    );
                 }
             }
         }
-        let r = dbnet.iter().filter(|d| ours.iter().any(|o| iou(d, o) >= 0.5)).count();
-        let p = ours.iter().filter(|o| dbnet.iter().any(|d| iou(d, o) >= 0.5)).count();
+        let r = dbnet
+            .iter()
+            .filter(|d| ours.iter().any(|o| iou(d, o) >= 0.5))
+            .count();
+        let p = ours
+            .iter()
+            .filter(|o| dbnet.iter().any(|d| iou(d, o) >= 0.5))
+            .count();
         let md = mask(&dbnet, w, h);
         let mo = mask(&ours, w, h);
         let both = md.iter().zip(&mo).filter(|(a, b)| **a && **b).count() as u64;
         let nd = md.iter().filter(|a| **a).count() as u64;
         let no = mo.iter().filter(|a| **a).count() as u64;
-        let pct = |a: usize, b: usize| if b == 0 { 100.0 } else { 100.0 * a as f64 / b as f64 };
-        let pct64 = |a: u64, b: u64| if b == 0 { 100.0 } else { 100.0 * a as f64 / b as f64 };
+        let pct = |a: usize, b: usize| {
+            if b == 0 {
+                100.0
+            } else {
+                100.0 * a as f64 / b as f64
+            }
+        };
+        let pct64 = |a: u64, b: u64| {
+            if b == 0 {
+                100.0
+            } else {
+                100.0 * a as f64 / b as f64
+            }
+        };
         println!(
             "{:<30} {:>9} {:>5} {:>5} {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>8.2} {:>8.1} {:>7.1}",
             name,
@@ -248,13 +304,25 @@ fn main() {
             stats.ops_estimate as f64 / 1e6
         );
         if std::env::var("TL_VERBOSE").is_ok() {
-            for d in dbnet.iter().filter(|d| !ours.iter().any(|o| iou(d, o) >= 0.5)) {
+            for d in dbnet
+                .iter()
+                .filter(|d| !ours.iter().any(|o| iou(d, o) >= 0.5))
+            {
                 let bo = ours.iter().map(|o| iou(d, o)).fold(0.0f32, f32::max);
-                println!("   miss {:.0},{:.0} {:.0}x{:.0} best_iou={bo:.2}", d.x, d.y, d.width, d.height);
+                println!(
+                    "   miss {:.0},{:.0} {:.0}x{:.0} best_iou={bo:.2}",
+                    d.x, d.y, d.width, d.height
+                );
             }
-            for o in ours.iter().filter(|o| !dbnet.iter().any(|d| iou(d, o) >= 0.5)) {
+            for o in ours
+                .iter()
+                .filter(|o| !dbnet.iter().any(|d| iou(d, o) >= 0.5))
+            {
                 let bo = dbnet.iter().map(|d| iou(d, o)).fold(0.0f32, f32::max);
-                println!("   extra {:.0},{:.0} {:.0}x{:.0} best_iou={bo:.2}", o.x, o.y, o.width, o.height);
+                println!(
+                    "   extra {:.0},{:.0} {:.0}x{:.0} best_iou={bo:.2}",
+                    o.x, o.y, o.width, o.height
+                );
             }
         }
         // Size calibration: for matched pairs, DBNet height / width minus ours.

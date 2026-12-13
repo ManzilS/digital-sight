@@ -110,20 +110,22 @@ pub(crate) fn analyze_structural_and_fuse(
     let mut attached_span_indices = vec![false; roi_spans.len()];
 
     for (s_idx, span) in roi_spans.iter().enumerate() {
-        let has_icon_above = controls
-            .iter()
-            .enumerate()
-            .any(|(c_idx, (c_bounds, c_role, _, _))| {
-                *c_role == ElementRole::Icon
-                    && (caption_below_icon_distance(&span.bounds, &span.text, c_bounds).is_some()
-                        || stacked_caption_line_distance(
-                            &span.bounds,
-                            &span.text,
-                            c_bounds,
-                            &control_spans[c_idx],
-                        )
-                        .is_some())
-            });
+        let has_icon_above =
+            controls
+                .iter()
+                .enumerate()
+                .any(|(c_idx, (c_bounds, c_role, _, _))| {
+                    *c_role == ElementRole::Icon
+                        && (caption_below_icon_distance(&span.bounds, &span.text, c_bounds)
+                            .is_some()
+                            || stacked_caption_line_distance(
+                                &span.bounds,
+                                &span.text,
+                                c_bounds,
+                                &control_spans[c_idx],
+                            )
+                            .is_some())
+                });
 
         // 1. Smallest enclosing non-Container control (unless it's just a tight glyph wrapper for an icon caption).
         let mut best_enclosing: Option<(usize, f32)> = None;
@@ -283,7 +285,8 @@ pub(crate) fn analyze_structural_and_fuse(
                 let has_wide_horiz_split = attached.windows(2).any(|w| {
                     let a = w[0].0;
                     let b = w[1].0;
-                    let same_row = (a.center().1 - b.center().1).abs() <= a.height.min(b.height) * 0.6;
+                    let same_row =
+                        (a.center().1 - b.center().1).abs() <= a.height.min(b.height) * 0.6;
                     let h_gap = b.x - a.right();
                     same_row && h_gap >= a.height.min(b.height) * 1.2
                 });
@@ -348,8 +351,15 @@ pub(crate) fn analyze_structural_and_fuse(
                 Vec::new()
             };
             if let Some(first) = text_spans.first() {
-                let area = text_spans.iter().skip(1).fold(first.0, |acc, (b, _, _)| acc.union(b));
-                let text = text_spans.iter().map(|(_, t, _)| t.as_str()).collect::<Vec<_>>().join(" ");
+                let area = text_spans
+                    .iter()
+                    .skip(1)
+                    .fold(first.0, |acc, (b, _, _)| acc.union(b));
+                let text = text_spans
+                    .iter()
+                    .map(|(_, t, _)| t.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 text_part = Some((area, text));
             }
         } else if onnx_ocr.is_none() {
@@ -428,7 +438,9 @@ pub(crate) fn analyze_structural_and_fuse(
         // OCR often reads an icon's own glyph as a letter or two ("X" for a close icon, "I"
         // for a hamburger, "C" for refresh). Keep multi-char symbol labels like "C++" or "C#" intact.
         let glyph_read_as_text = !attached.is_empty()
-            && attached.iter().all(|(b, _, _)| span_inside_control(b, &bounds))
+            && attached
+                .iter()
+                .all(|(b, _, _)| span_inside_control(b, &bounds))
             && label.as_deref().is_some_and(|l| {
                 let trimmed = l.trim();
                 trimmed.chars().count() <= 2 && compact_alnum(trimmed).chars().count() <= 2
@@ -443,17 +455,16 @@ pub(crate) fn analyze_structural_and_fuse(
             {
                 // A small square icon sitting immediately left of a text span is a form checkbox,
                 // never a window Maximize/Minimize control.
-                let is_form_adjacent_win_ctrl = matches!(
-                    icon_match.icon,
-                    CommonIcon::Maximize | CommonIcon::Minimize
-                ) && bounds.width <= 28.0
-                    && bounds.height <= 28.0
-                    && roi_spans.iter().any(|sp| {
-                        let gap = sp.bounds.x - bounds.right();
-                        (-2.0..=18.0).contains(&gap)
-                            && (sp.bounds.center().1 - bounds.center().1).abs()
-                                <= bounds.height.max(sp.bounds.height) * 0.7
-                    });
+                let is_form_adjacent_win_ctrl =
+                    matches!(icon_match.icon, CommonIcon::Maximize | CommonIcon::Minimize)
+                        && bounds.width <= 28.0
+                        && bounds.height <= 28.0
+                        && roi_spans.iter().any(|sp| {
+                            let gap = sp.bounds.x - bounds.right();
+                            (-2.0..=18.0).contains(&gap)
+                                && (sp.bounds.center().1 - bounds.center().1).abs()
+                                    <= bounds.height.max(sp.bounds.height) * 0.7
+                        });
                 if !is_form_adjacent_win_ctrl {
                     label = Some(icon_match.label.to_string());
                     label_conf = icon_match.confidence;
@@ -519,14 +530,7 @@ pub(crate) fn analyze_structural_and_fuse(
                     .safe_interior_point(2.0)
                     .or_else(|| bounds.safe_interior_point(0.5))
             });
-        let conf = score_element(
-            role,
-            label.as_deref(),
-            label_conf,
-            base_conf,
-            &hsv,
-            query,
-        );
+        let conf = score_element(role, label.as_deref(), label_conf, base_conf, &hsv, query);
 
         let has_checked = elem_state.as_ref().and_then(|s| s.checked).is_some();
         if label.is_none()
@@ -665,7 +669,10 @@ pub(crate) fn analyze_structural_and_fuse(
             el.role == ElementRole::Button && el.bounds.width <= 180.0 && el.bounds.height <= 48.0;
         let is_right_control_target = matches!(
             el.role,
-            ElementRole::TextBox | ElementRole::Toggle | ElementRole::Dropdown | ElementRole::Slider
+            ElementRole::TextBox
+                | ElementRole::Toggle
+                | ElementRole::Dropdown
+                | ElementRole::Slider
         ) || is_small_unlabeled_btn;
         let is_checkbox_or_radio = matches!(el.role, ElementRole::Checkbox | ElementRole::Radio);
 
@@ -803,7 +810,8 @@ pub(crate) fn analyze_structural_and_fuse(
         while i < deduped.len() {
             let kept = &deduped[i];
             let iou = kept.bounds.iou(&cand.bounds);
-            let same_label = labels_equivalent_or_contained(kept.label.as_deref(), cand.label.as_deref());
+            let same_label =
+                labels_equivalent_or_contained(kept.label.as_deref(), cand.label.as_deref());
 
             if iou >= 0.55 {
                 drop_cand = true;
@@ -847,8 +855,7 @@ pub(crate) fn analyze_structural_and_fuse(
                 && containment_ratio(&cand.bounds, &kept.bounds) >= 0.75
                 && (same_label
                     || cand.role == ElementRole::TextLabel
-                    || (cand.label.is_none()
-                        && kept.bounds.area() <= cand.bounds.area() * 3.5));
+                    || (cand.label.is_none() && kept.bounds.area() <= cand.bounds.area() * 3.5));
             if kept_wraps_cand {
                 drop_cand = true;
                 kept_idx = i;
@@ -859,8 +866,7 @@ pub(crate) fn analyze_structural_and_fuse(
                 && containment_ratio(&kept.bounds, &cand.bounds) >= 0.75
                 && (same_label
                     || kept.role == ElementRole::TextLabel
-                    || (kept.label.is_none()
-                        && cand.bounds.area() <= kept.bounds.area() * 3.5));
+                    || (kept.label.is_none() && cand.bounds.area() <= kept.bounds.area() * 3.5));
             if cand_wraps_kept {
                 cand.confidence = cand.confidence.max(kept.confidence);
                 let removed = deduped.remove(i);
@@ -1147,9 +1153,7 @@ fn labels_equivalent_or_contained(a: Option<&str>, b: Option<&str>) -> bool {
     let na = compact_alnum(sa);
     let nb = compact_alnum(sb);
     !na.is_empty()
-        && (na == nb
-            || (na.len() >= 3 && nb.contains(&na))
-            || (nb.len() >= 3 && na.contains(&nb)))
+        && (na == nb || (na.len() >= 3 && nb.contains(&na)) || (nb.len() >= 3 && na.contains(&nb)))
 }
 
 fn stacked_caption_line_distance(
@@ -1177,11 +1181,7 @@ fn stacked_caption_line_distance(
     }
 }
 
-fn caption_below_icon_distance(
-    span: &BoundingBox,
-    text: &str,
-    icon: &BoundingBox,
-) -> Option<f32> {
+fn caption_below_icon_distance(span: &BoundingBox, text: &str, icon: &BoundingBox) -> Option<f32> {
     if text.len() > 32 || span.width > (icon.width * 2.4).max(110.0) {
         return None;
     }

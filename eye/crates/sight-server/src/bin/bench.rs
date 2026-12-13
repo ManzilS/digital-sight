@@ -262,7 +262,11 @@ async fn label_all(engine: &SightEngine, raw: &str, args: &Args, out: &std::path
     let mut doc: serde_json::Value = serde_json::from_str(raw).expect("labels.json is not valid");
     let mut drafts = Vec::new();
     for (image, &[dw, dh]) in &labels.images {
-        if args.filter.as_ref().is_some_and(|f| !image.contains(f.as_str())) {
+        if args
+            .filter
+            .as_ref()
+            .is_some_and(|f| !image.contains(f.as_str()))
+        {
             continue;
         }
         let bytes = match std::fs::read(args.images.join(image)) {
@@ -342,7 +346,10 @@ async fn label_all(engine: &SightEngine, raw: &str, args: &Args, out: &std::path
         if let Some(cases) = doc["cases"].as_array_mut() {
             for c in cases.iter_mut().filter(|c| c["image"] == image.as_str()) {
                 let Some(cb) = c["box"].as_array().and_then(|v| {
-                    let f: Vec<f32> = v.iter().filter_map(|x| x.as_f64().map(|x| x as f32)).collect();
+                    let f: Vec<f32> = v
+                        .iter()
+                        .filter_map(|x| x.as_f64().map(|x| x as f32))
+                        .collect();
                     <[f32; 4]>::try_from(f).ok()
                 }) else {
                     continue;
@@ -493,7 +500,12 @@ async fn run_query(
         top_point: top.map(label_pt),
         top_box: top.map(|el| {
             let b = el.bounds;
-            [b.x / scale.sx, b.y / scale.sy, b.width / scale.sx, b.height / scale.sy]
+            [
+                b.x / scale.sx,
+                b.y / scale.sy,
+                b.width / scale.sx,
+                b.height / scale.sy,
+            ]
         }),
         candidates: r.candidates.len(),
         route_trace: r.route_trace,
@@ -537,7 +549,10 @@ async fn run_case(
             .await
             .map_err(|e| format!("frame push failed: {e}"))?;
         let [dw, dh] = display_size.ok_or_else(|| {
-            format!("labels.json \"images\" has no display size for {}", case.image)
+            format!(
+                "labels.json \"images\" has no display size for {}",
+                case.image
+            )
         })?;
         let scale = FrameScale {
             sx: frame.width as f32 / dw,
@@ -548,7 +563,12 @@ async fn run_case(
         work::reset_peaks();
         let warm = run_query(engine, &session.id, case, scale, args).await?;
         let after_warm = work::snapshot();
-        Ok::<_, String>((cold, warm, after_cold.since(&before), after_warm.since(&after_cold)))
+        Ok::<_, String>((
+            cold,
+            warm,
+            after_cold.since(&before),
+            after_warm.since(&after_cold),
+        ))
     }
     .await;
 
@@ -572,7 +592,11 @@ fn mean_median(mut v: Vec<f64>) -> (f64, f64) {
     v.sort_by(|a, b| a.total_cmp(b));
     let mean = v.iter().sum::<f64>() / v.len() as f64;
     let mid = v.len() / 2;
-    let median = if v.len().is_multiple_of(2) { (v[mid - 1] + v[mid]) / 2.0 } else { v[mid] };
+    let median = if v.len().is_multiple_of(2) {
+        (v[mid - 1] + v[mid]) / 2.0
+    } else {
+        v[mid]
+    };
     (mean, median)
 }
 
@@ -583,15 +607,24 @@ fn print_cost_summary(results: &[CaseResult]) {
     if costs.is_empty() {
         return;
     }
-    let g = |f: fn(&CostCounters) -> u64| mean_median(costs.iter().map(|c| f(c) as f64 / 1e9).collect());
+    let g = |f: fn(&CostCounters) -> u64| {
+        mean_median(costs.iter().map(|c| f(c) as f64 / 1e9).collect())
+    };
     let (total_mean, total_median) = g(|c| c.total_flops);
     let (det, _) = g(|c| c.det_flops);
     let (ocr_det, _) = g(|c| c.ocr_det_flops);
     let (ocr_rec, _) = g(|c| c.ocr_rec_flops);
     let n = costs.len() as f64;
     let avg = |f: fn(&CostCounters) -> u64| costs.iter().map(|c| f(c) as f64).sum::<f64>() / n;
-    let peak_act = costs.iter().map(|c| c.peak_act_int8_bytes).max().unwrap_or(0);
-    let warm_total: u64 = results.iter().filter_map(|r| r.warm_cost.map(|c| c.total_flops)).sum();
+    let peak_act = costs
+        .iter()
+        .map(|c| c.peak_act_int8_bytes)
+        .max()
+        .unwrap_or(0);
+    let warm_total: u64 = results
+        .iter()
+        .filter_map(|r| r.warm_cost.map(|c| c.total_flops))
+        .sum();
     println!();
     println!(
         "== Work per cold frame (n={}) == GFLOPs mean={total_mean:.1} median={total_median:.1} | det={det:.1} ocr_det={ocr_det:.1} ocr_rec={ocr_rec:.1} (means) | runs/frame det={:.2} ocr_det={:.2} rec_batches={:.1} rec_lines={:.1} | peak int8 activations {:.1} MB | warm queries total {:.1} GFLOPs",
@@ -641,7 +674,11 @@ async fn main() {
     let cases: Vec<LabelCase> = labels
         .cases
         .into_iter()
-        .filter(|c| args.filter.as_ref().is_none_or(|f| c.id.contains(f.as_str())))
+        .filter(|c| {
+            args.filter
+                .as_ref()
+                .is_none_or(|f| c.id.contains(f.as_str()))
+        })
         .filter(|c| !c.tags.iter().any(|t| t == "auto"))
         .collect();
 
@@ -661,7 +698,10 @@ async fn main() {
     .expect("engine init failed");
     if args.warmup {
         let started = std::time::Instant::now();
-        engine.warm_up_in_background().join().expect("warm-up thread panicked");
+        engine
+            .warm_up_in_background()
+            .join()
+            .expect("warm-up thread panicked");
         println!("Tier 1 warm-up: {:.1} s", started.elapsed().as_secs_f64());
     }
     if let Some(out) = &args.label_all {
@@ -712,7 +752,14 @@ async fn main() {
         };
 
         sight_tier1::set_rec_dump_tag(&case.image);
-        let r = run_case(&engine, case, bytes, image_sizes.get(&case.image).copied(), &args).await;
+        let r = run_case(
+            &engine,
+            case,
+            bytes,
+            image_sizes.get(&case.image).copied(),
+            &args,
+        )
+        .await;
         match (&r.cold, &r.warm, &r.error) {
             (Some(c), Some(w), _) => println!(
                 "{:<24} cold {:<11} {:>8.1}ms {:?}/{:?}  warm {:<11} {:>8.1}ms  top={:?}",
@@ -741,7 +788,10 @@ async fn main() {
         }
         if let Some(c) = &r.cold {
             overall_cold.add(c);
-            by_difficulty.entry(r.difficulty.clone()).or_default().add(c);
+            by_difficulty
+                .entry(r.difficulty.clone())
+                .or_default()
+                .add(c);
         }
         if let Some(w) = &r.warm {
             overall_warm.add(w);

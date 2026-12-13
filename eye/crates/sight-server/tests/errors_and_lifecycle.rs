@@ -24,7 +24,13 @@ fn app() -> axum::Router {
 async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, Vec<u8>) {
     let resp = app.clone().oneshot(req).await.unwrap();
     let status = resp.status();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes().to_vec();
+    let bytes = resp
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes()
+        .to_vec();
     (status, bytes)
 }
 
@@ -38,7 +44,11 @@ fn json_req(method: Method, uri: &str, body: Value) -> Request<Body> {
 }
 
 fn empty_req(method: Method, uri: &str) -> Request<Body> {
-    Request::builder().method(method).uri(uri).body(Body::empty()).unwrap()
+    Request::builder()
+        .method(method)
+        .uri(uri)
+        .body(Body::empty())
+        .unwrap()
 }
 
 fn png_req(uri: &str, bytes: Vec<u8>) -> Request<Body> {
@@ -51,7 +61,11 @@ fn png_req(uri: &str, bytes: Vec<u8>) -> Request<Body> {
 }
 
 async fn create_push_session(app: &axum::Router) -> String {
-    let (status, bytes) = send(app, json_req(Method::POST, "/sessions", json!({ "mode": "push" }))).await;
+    let (status, bytes) = send(
+        app,
+        json_req(Method::POST, "/sessions", json!({ "mode": "push" })),
+    )
+    .await;
     assert_eq!(status, StatusCode::CREATED);
     serde_json::from_slice::<SessionSummary>(&bytes).unwrap().id
 }
@@ -68,12 +82,20 @@ async fn unknown_session_is_404_on_every_session_route() {
     let app = app();
     let sid = "does-not-exist";
 
-    let (status, _) = send(&app, empty_req(Method::GET, &format!("/sessions/{sid}/observe"))).await;
+    let (status, _) = send(
+        &app,
+        empty_req(Method::GET, &format!("/sessions/{sid}/observe")),
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "observe");
 
     let (status, _) = send(
         &app,
-        json_req(Method::POST, &format!("/sessions/{sid}/query"), json!({ "target": "Save" })),
+        json_req(
+            Method::POST,
+            &format!("/sessions/{sid}/query"),
+            json!({ "target": "Save" }),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "query");
@@ -82,7 +104,11 @@ async fn unknown_session_is_404_on_every_session_route() {
     let (status, _) = send(&app, png_req(&format!("/sessions/{sid}/frame"), png)).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "frame upload");
 
-    let (status, _) = send(&app, empty_req(Method::GET, &format!("/sessions/{sid}/frame.jpg"))).await;
+    let (status, _) = send(
+        &app,
+        empty_req(Method::GET, &format!("/sessions/{sid}/frame.jpg")),
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "frame.jpg");
 
     let (status, _) = send(&app, empty_req(Method::DELETE, &format!("/sessions/{sid}"))).await;
@@ -109,7 +135,11 @@ async fn create_list_delete_roundtrip() {
     assert!(!text.contains(&sid), "deleted session still listed: {text}");
 
     // Once deleted, the session behaves like any unknown one.
-    let (status, _) = send(&app, empty_req(Method::GET, &format!("/sessions/{sid}/observe"))).await;
+    let (status, _) = send(
+        &app,
+        empty_req(Method::GET, &format!("/sessions/{sid}/observe")),
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -117,7 +147,11 @@ async fn create_list_delete_roundtrip() {
 async fn bad_session_requests_are_client_errors() {
     let app = app();
 
-    let (status, _) = send(&app, json_req(Method::POST, "/sessions", json!({ "mode": "teleport" }))).await;
+    let (status, _) = send(
+        &app,
+        json_req(Method::POST, "/sessions", json!({ "mode": "teleport" })),
+    )
+    .await;
     assert_client_error(status, "unknown mode");
 
     let (status, _) = send(
@@ -156,7 +190,12 @@ async fn query_with_bad_body_is_client_error() {
     let app = app();
     let sid = create_push_session(&app).await;
     let png = encode_frame_png(&RawFrame::solid(64, 48, [255, 255, 255, 255], 1)).unwrap();
-    assert_eq!(send(&app, png_req(&format!("/sessions/{sid}/frame"), png)).await.0, StatusCode::OK);
+    assert_eq!(
+        send(&app, png_req(&format!("/sessions/{sid}/frame"), png))
+            .await
+            .0,
+        StatusCode::OK
+    );
 
     let (status, _) = send(
         &app,
@@ -175,7 +214,11 @@ async fn query_with_bad_body_is_client_error() {
 async fn observe_before_any_frame_does_not_5xx() {
     let app = app();
     let sid = create_push_session(&app).await;
-    let (status, bytes) = send(&app, empty_req(Method::GET, &format!("/sessions/{sid}/observe"))).await;
+    let (status, bytes) = send(
+        &app,
+        empty_req(Method::GET, &format!("/sessions/{sid}/observe")),
+    )
+    .await;
     assert!(
         !status.is_server_error(),
         "observe with no frame yet returned {status}: {}",

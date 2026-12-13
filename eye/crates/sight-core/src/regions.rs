@@ -48,7 +48,10 @@ pub fn find_regions(
     }
     let mut regions: Vec<Region> = Vec::new();
 
-    for g in groups.iter().filter(|g| g.kind == GroupKind::WindowControls) {
+    for g in groups
+        .iter()
+        .filter(|g| g.kind == GroupKind::WindowControls)
+    {
         if let Some(bounds) = window_from_controls(frame, g.bounds) {
             let label = window_title(elements, g, bounds);
             push(&mut regions, RegionKind::Window, label, bounds);
@@ -63,21 +66,38 @@ pub fn find_regions(
         .filter(|g| g.bounds.center().1 >= fh * 0.90)
         .collect();
     if let Some(top_y) = bottom_rows.iter().map(|g| g.bounds.y).reduce(f32::min) {
-        let pad = bottom_rows.iter().map(|g| g.bounds.height).fold(0.0, f32::max) * 0.25;
+        let pad = bottom_rows
+            .iter()
+            .map(|g| g.bounds.height)
+            .fold(0.0, f32::max)
+            * 0.25;
         let y = (top_y - pad).max(0.0);
         if let Ok(b) = BoundingBox::new(0.0, y, fw, fh - y) {
-            let name = if portrait { "navigation bar" } else { "taskbar" };
-            push(&mut regions, RegionKind::SystemBar, Some(name.to_string()), b);
+            let name = if portrait {
+                "navigation bar"
+            } else {
+                "taskbar"
+            };
+            push(
+                &mut regions,
+                RegionKind::SystemBar,
+                Some(name.to_string()),
+                b,
+            );
         }
     }
     if portrait {
-        let top_rows: Vec<&ElementGroup> = rows
-            .filter(|g| g.bounds.center().1 <= fh * 0.05)
-            .collect();
+        let top_rows: Vec<&ElementGroup> =
+            rows.filter(|g| g.bounds.center().1 <= fh * 0.05).collect();
         if let Some(bottom) = top_rows.iter().map(|g| g.bounds.bottom()).reduce(f32::max) {
             let pad = top_rows.iter().map(|g| g.bounds.height).fold(0.0, f32::max) * 0.25;
             if let Ok(b) = BoundingBox::new(0.0, 0.0, fw, (bottom + pad).min(fh)) {
-                push(&mut regions, RegionKind::SystemBar, Some("status bar".to_string()), b);
+                push(
+                    &mut regions,
+                    RegionKind::SystemBar,
+                    Some("status bar".to_string()),
+                    b,
+                );
             }
         }
     }
@@ -107,7 +127,10 @@ pub fn find_regions(
         {
             let enclosed = elements
                 .iter()
-                .filter(|other| other.id != el.id && b.contains(other.bounds.center().0, other.bounds.center().1))
+                .filter(|other| {
+                    other.id != el.id
+                        && b.contains(other.bounds.center().0, other.bounds.center().1)
+                })
                 .count();
             if enclosed >= 2 && count_border_seams(frame, b) >= 3 {
                 let label = dialog_title(elements, b).or_else(|| {
@@ -134,7 +157,12 @@ pub fn find_regions(
         .filter(|g| g.kind == GroupKind::Column && g.members.len() >= 3 && g.bounds.width <= 360.0)
     {
         if let Some(menu_box) = detect_menu_box(frame, g.bounds) {
-            push(&mut regions, RegionKind::Dialog, Some("menu".to_string()), menu_box);
+            push(
+                &mut regions,
+                RegionKind::Dialog,
+                Some("menu".to_string()),
+                menu_box,
+            );
         }
     }
 
@@ -159,7 +187,12 @@ fn push(regions: &mut Vec<Region>, kind: RegionKind, label: Option<String>, boun
     if regions.iter().any(|r| r.id == id) {
         return;
     }
-    regions.push(Region { id, kind, label, bounds });
+    regions.push(Region {
+        id,
+        kind,
+        label,
+        bounds,
+    });
 }
 
 fn diff(a: [u8; 4], b: [u8; 4]) -> i32 {
@@ -255,7 +288,11 @@ impl CeilToI64 for f32 {
 }
 
 /// The window's title: the first text left of the controls in the title bar band.
-fn window_title(elements: &[UiElement], controls: &ElementGroup, window: BoundingBox) -> Option<String> {
+fn window_title(
+    elements: &[UiElement],
+    controls: &ElementGroup,
+    window: BoundingBox,
+) -> Option<String> {
     let band_top = controls.bounds.y - 2.0;
     let band_bottom = controls.bounds.bottom() + 2.0;
     elements
@@ -267,7 +304,8 @@ fn window_title(elements: &[UiElement], controls: &ElementGroup, window: Boundin
         })
         .filter_map(|e| {
             let label = e.label.as_deref()?.trim();
-            (label.chars().filter(|c| c.is_alphanumeric()).count() >= 2).then_some((e.bounds.x, label))
+            (label.chars().filter(|c| c.is_alphanumeric()).count() >= 2)
+                .then_some((e.bounds.x, label))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, l)| l.to_string())
@@ -288,14 +326,23 @@ fn dialog_title(elements: &[UiElement], bounds: BoundingBox) -> Option<String> {
         })
         .filter_map(|e| {
             let label = e.label.as_deref()?.trim();
-            if is_dismiss_label(label) || label.chars().filter(|c| c.is_alphanumeric()).count() < 2 {
+            if is_dismiss_label(label) || label.chars().filter(|c| c.is_alphanumeric()).count() < 2
+            {
                 None
             } else {
-                let role_rank = if e.role == ElementRole::TextLabel { 0u8 } else { 1u8 };
+                let role_rank = if e.role == ElementRole::TextLabel {
+                    0u8
+                } else {
+                    1u8
+                };
                 Some((role_rank, e.bounds.y, e.bounds.x, label))
             }
         })
-        .min_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)).then_with(|| a.2.total_cmp(&b.2)))
+        .min_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| a.1.total_cmp(&b.1))
+                .then_with(|| a.2.total_cmp(&b.2))
+        })
         .map(|(_, _, _, l)| l.to_string())
 }
 
@@ -441,10 +488,15 @@ fn detect_scrim_dialog(
     elements: &[UiElement],
     existing_regions: &[Region],
 ) -> Option<BoundingBox> {
-    if existing_regions.iter().any(|r| r.kind == RegionKind::Dialog) {
+    if existing_regions
+        .iter()
+        .any(|r| r.kind == RegionKind::Dialog)
+    {
         return None;
     }
-    let inset = 48i64.min((frame.width as i64) / 6).min((frame.height as i64) / 6);
+    let inset = 48i64
+        .min((frame.width as i64) / 6)
+        .min((frame.height as i64) / 6);
     if inset < 8 {
         return None;
     }
@@ -587,9 +639,19 @@ fn detect_menu_box(frame: RawFrameView<'_>, col_bounds: BoundingBox) -> Option<B
     };
 
     let x0 = walk_edge((col_bounds.x as i64 - 1).max(0), cy as i64, -1, 0);
-    let x1 = walk_edge((col_bounds.right().ceil_to_i64()).min(fw - 1), cy as i64, 1, 0);
+    let x1 = walk_edge(
+        (col_bounds.right().ceil_to_i64()).min(fw - 1),
+        cy as i64,
+        1,
+        0,
+    );
     let y0 = walk_edge(cx as i64, (col_bounds.y as i64 - 1).max(0), 0, -1);
-    let y1 = walk_edge(cx as i64, (col_bounds.bottom().ceil_to_i64()).min(fh - 1), 0, 1);
+    let y1 = walk_edge(
+        cx as i64,
+        (col_bounds.bottom().ceil_to_i64()).min(fh - 1),
+        0,
+        1,
+    );
 
     let candidate = BoundingBox::new(
         x0 as f32,
@@ -648,7 +710,11 @@ mod tests {
         UiElement {
             id: id.to_string(),
             role,
-            label: if label.is_empty() { None } else { Some(label.to_string()) },
+            label: if label.is_empty() {
+                None
+            } else {
+                Some(label.to_string())
+            },
             bounds: BoundingBox::new(x, y, w, h).unwrap(),
             safe_point: None,
             calibrated: None,
@@ -670,20 +736,71 @@ mod tests {
         fill(&mut frame, 300, 100, 500, 32, [44, 44, 44, 255]);
         fill(&mut frame, 0, 752, 1200, 48, [28, 28, 40, 255]);
         let mut els = vec![
-            el("title", ElementRole::TextLabel, "Downloads", 320.0, 108.0, 90.0, 16.0),
-            el("min", ElementRole::Icon, "Minimize", 662.0, 100.0, 46.0, 32.0),
-            el("max", ElementRole::Icon, "Maximize", 708.0, 100.0, 46.0, 32.0),
-            el("close", ElementRole::Icon, "Close", 754.0, 100.0, 46.0, 32.0),
-            el("file", ElementRole::TextLabel, "notes.txt", 340.0, 200.0, 120.0, 20.0),
+            el(
+                "title",
+                ElementRole::TextLabel,
+                "Downloads",
+                320.0,
+                108.0,
+                90.0,
+                16.0,
+            ),
+            el(
+                "min",
+                ElementRole::Icon,
+                "Minimize",
+                662.0,
+                100.0,
+                46.0,
+                32.0,
+            ),
+            el(
+                "max",
+                ElementRole::Icon,
+                "Maximize",
+                708.0,
+                100.0,
+                46.0,
+                32.0,
+            ),
+            el(
+                "close",
+                ElementRole::Icon,
+                "Close",
+                754.0,
+                100.0,
+                46.0,
+                32.0,
+            ),
+            el(
+                "file",
+                ElementRole::TextLabel,
+                "notes.txt",
+                340.0,
+                200.0,
+                120.0,
+                20.0,
+            ),
             el("start", ElementRole::Icon, "", 500.0, 760.0, 32.0, 32.0),
             el("search", ElementRole::Icon, "", 540.0, 760.0, 32.0, 32.0),
             el("files", ElementRole::Icon, "", 580.0, 760.0, 32.0, 32.0),
-            el("desk", ElementRole::Icon, "Recycle Bin", 10.0, 10.0, 70.0, 74.0),
+            el(
+                "desk",
+                ElementRole::Icon,
+                "Recycle Bin",
+                10.0,
+                10.0,
+                70.0,
+                74.0,
+            ),
         ];
         let groups = group_elements(&mut els);
         let regions = find_regions(frame.as_view(), &mut els, &groups);
 
-        let win = regions.iter().find(|r| r.kind == RegionKind::Window).expect("window");
+        let win = regions
+            .iter()
+            .find(|r| r.kind == RegionKind::Window)
+            .expect("window");
         assert_eq!(win.label.as_deref(), Some("Downloads"));
         let b = win.bounds;
         assert!((b.x - 300.0).abs() <= 2.0, "{b:?}");
@@ -691,7 +808,10 @@ mod tests {
         assert!((b.right() - 800.0).abs() <= 2.0, "{b:?}");
         assert!((b.bottom() - 500.0).abs() <= 2.0, "{b:?}");
 
-        let bar = regions.iter().find(|r| r.kind == RegionKind::SystemBar).expect("taskbar");
+        let bar = regions
+            .iter()
+            .find(|r| r.kind == RegionKind::SystemBar)
+            .expect("taskbar");
         assert_eq!(bar.label.as_deref(), Some("taskbar"));
 
         let region_of = |id: &str| els.iter().find(|e| e.id == id).unwrap().region.clone();
@@ -716,10 +836,25 @@ mod tests {
         ];
         let groups = group_elements(&mut els);
         let regions = find_regions(frame.as_view(), &mut els, &groups);
-        let win = regions.iter().find(|r| r.kind == RegionKind::Window).expect("window");
-        assert!(win.bounds.x <= 1.0 && win.bounds.y <= 1.0, "{:?}", win.bounds);
-        let bar = regions.iter().find(|r| r.kind == RegionKind::SystemBar).expect("taskbar");
-        assert!((win.bounds.bottom() - bar.bounds.y).abs() <= 1.0, "{:?} {:?}", win.bounds, bar.bounds);
+        let win = regions
+            .iter()
+            .find(|r| r.kind == RegionKind::Window)
+            .expect("window");
+        assert!(
+            win.bounds.x <= 1.0 && win.bounds.y <= 1.0,
+            "{:?}",
+            win.bounds
+        );
+        let bar = regions
+            .iter()
+            .find(|r| r.kind == RegionKind::SystemBar)
+            .expect("taskbar");
+        assert!(
+            (win.bounds.bottom() - bar.bounds.y).abs() <= 1.0,
+            "{:?} {:?}",
+            win.bounds,
+            bar.bounds
+        );
     }
 
     #[test]
@@ -728,14 +863,49 @@ mod tests {
         let mut frame = RawFrame::solid(800, 600, [45, 45, 50, 255], 1);
         fill(&mut frame, 220, 140, 360, 220, [245, 246, 250, 255]);
         let mut els = vec![
-            el("close", ElementRole::Button, "Close", 540.0, 150.0, 24.0, 24.0),
-            el("title", ElementRole::TextLabel, "Delete Project", 240.0, 155.0, 150.0, 24.0),
-            el("ok", ElementRole::Button, "Confirm", 440.0, 310.0, 100.0, 32.0),
-            el("cancel", ElementRole::Button, "Cancel", 320.0, 310.0, 100.0, 32.0),
+            el(
+                "close",
+                ElementRole::Button,
+                "Close",
+                540.0,
+                150.0,
+                24.0,
+                24.0,
+            ),
+            el(
+                "title",
+                ElementRole::TextLabel,
+                "Delete Project",
+                240.0,
+                155.0,
+                150.0,
+                24.0,
+            ),
+            el(
+                "ok",
+                ElementRole::Button,
+                "Confirm",
+                440.0,
+                310.0,
+                100.0,
+                32.0,
+            ),
+            el(
+                "cancel",
+                ElementRole::Button,
+                "Cancel",
+                320.0,
+                310.0,
+                100.0,
+                32.0,
+            ),
         ];
         let groups = group_elements(&mut els);
         let regions = find_regions(frame.as_view(), &mut els, &groups);
-        let dlg = regions.iter().find(|r| r.kind == RegionKind::Dialog).expect("dialog region");
+        let dlg = regions
+            .iter()
+            .find(|r| r.kind == RegionKind::Dialog)
+            .expect("dialog region");
         assert_eq!(dlg.label.as_deref(), Some("Delete Project"));
         assert!(dlg.bounds.contains(400.0, 250.0));
         assert_eq!(
@@ -752,8 +922,24 @@ mod tests {
         let mut els = vec![
             el("m1", ElementRole::Button, "Cut", 130.0, 90.0, 160.0, 28.0),
             el("m2", ElementRole::Button, "Copy", 130.0, 122.0, 160.0, 28.0),
-            el("m3", ElementRole::Button, "Paste", 130.0, 154.0, 160.0, 28.0),
-            el("m4", ElementRole::Button, "Delete", 130.0, 186.0, 160.0, 28.0),
+            el(
+                "m3",
+                ElementRole::Button,
+                "Paste",
+                130.0,
+                154.0,
+                160.0,
+                28.0,
+            ),
+            el(
+                "m4",
+                ElementRole::Button,
+                "Delete",
+                130.0,
+                186.0,
+                160.0,
+                28.0,
+            ),
         ];
         let groups = group_elements(&mut els);
         let regions = find_regions(frame.as_view(), &mut els, &groups);

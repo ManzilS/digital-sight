@@ -13,14 +13,16 @@ use std::time::Duration;
 use sight_core::RawFrame;
 use windows::core::{factory, Interface};
 use windows::Foundation::TypedEventHandler;
-use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
+use windows::Graphics::Capture::{
+    Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
+};
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
-    D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::HMONITOR;
@@ -87,15 +89,18 @@ impl WgcMonitorCapture {
                 .cast()
                 .map_err(|e| CaptureError::CaptureFailed(format!("WGC cast IDXGIDevice: {e}")))?;
             let inspectable = CreateDirect3D11DeviceFromDXGIDevice(&dxgi_device).map_err(|e| {
-                CaptureError::CaptureFailed(format!("WGC CreateDirect3D11DeviceFromDXGIDevice: {e}"))
+                CaptureError::CaptureFailed(format!(
+                    "WGC CreateDirect3D11DeviceFromDXGIDevice: {e}"
+                ))
             })?;
-            let d3d_device: IDirect3DDevice = inspectable
-                .cast()
-                .map_err(|e| CaptureError::CaptureFailed(format!("WGC cast IDirect3DDevice: {e}")))?;
+            let d3d_device: IDirect3DDevice = inspectable.cast().map_err(|e| {
+                CaptureError::CaptureFailed(format!("WGC cast IDirect3DDevice: {e}"))
+            })?;
 
-            let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>().map_err(|e| {
-                CaptureError::CaptureFailed(format!("WGC IGraphicsCaptureItemInterop: {e}"))
-            })?;
+            let interop =
+                factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>().map_err(|e| {
+                    CaptureError::CaptureFailed(format!("WGC IGraphicsCaptureItemInterop: {e}"))
+                })?;
             let item: GraphicsCaptureItem = interop
                 .CreateForMonitor(HMONITOR(hmonitor_raw as *mut _))
                 .map_err(|e| CaptureError::CaptureFailed(format!("WGC CreateForMonitor: {e}")))?;
@@ -118,9 +123,9 @@ impl WgcMonitorCapture {
             )
             .map_err(|e| CaptureError::CaptureFailed(format!("WGC CreateFreeThreaded: {e}")))?;
 
-            let session = pool
-                .CreateCaptureSession(&item)
-                .map_err(|e| CaptureError::CaptureFailed(format!("WGC CreateCaptureSession: {e}")))?;
+            let session = pool.CreateCaptureSession(&item).map_err(|e| {
+                CaptureError::CaptureFailed(format!("WGC CreateCaptureSession: {e}"))
+            })?;
             // Best-effort: hide capture border & cursor so OCR/vision stays clean.
             let _ = session.SetIsCursorCaptureEnabled(false);
             let _ = session.SetIsBorderRequired(false);
@@ -201,7 +206,9 @@ impl WgcMonitorCapture {
                 .map_err(CaptureError::InvalidFrame);
         }
         if let Some(ref err) = guard.last_err {
-            return Err(CaptureError::CaptureFailed(format!("WGC frame error: {err}")));
+            return Err(CaptureError::CaptureFailed(format!(
+                "WGC frame error: {err}"
+            )));
         }
         Err(CaptureError::CaptureFailed(
             "WGC timed out waiting for first frame (1500ms)".into(),

@@ -23,7 +23,12 @@ fn fill(frame: &mut RawFrame, b: BoundingBox, f: impl Fn([u8; 4]) -> [u8; 4]) {
     for y in y0..y1 {
         for x in x0..x1 {
             let i = ((y * frame.width + x) * 4) as usize;
-            let px = [frame.rgba[i], frame.rgba[i + 1], frame.rgba[i + 2], frame.rgba[i + 3]];
+            let px = [
+                frame.rgba[i],
+                frame.rgba[i + 1],
+                frame.rgba[i + 2],
+                frame.rgba[i + 3],
+            ];
             frame.rgba[i..i + 4].copy_from_slice(&f(px));
         }
     }
@@ -34,7 +39,11 @@ fn bb(x: f32, y: f32, w: f32, h: f32) -> BoundingBox {
 }
 
 fn norm(s: Option<&str>) -> String {
-    s.unwrap_or("").chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+    s.unwrap_or("")
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// Elements of `a` with a twin in `b`: IoU >= 0.6, same role and same label.
@@ -42,15 +51,19 @@ fn matched(a: &[UiElement], b: &[UiElement]) -> usize {
     a.iter()
         .filter(|x| {
             b.iter().any(|y| {
-                x.bounds.iou(&y.bounds) >= 0.6 && x.role == y.role && norm(x.label.as_deref()) == norm(y.label.as_deref())
+                x.bounds.iou(&y.bounds) >= 0.6
+                    && x.role == y.role
+                    && norm(x.label.as_deref()) == norm(y.label.as_deref())
             })
         })
         .count()
 }
 
+type ApplyEdit = Box<dyn Fn(&mut RawFrame, &[UiElement])>;
+
 struct Edit {
     name: &'static str,
-    apply: Box<dyn Fn(&mut RawFrame, &[UiElement])>,
+    apply: ApplyEdit,
 }
 
 fn edits() -> Vec<Edit> {
@@ -61,11 +74,26 @@ fn edits() -> Vec<Edit> {
                 // Tint the first mid-sized button, like a hover highlight.
                 let target = els
                     .iter()
-                    .filter(|e| matches!(e.role, ElementRole::Button) && e.bounds.width >= 40.0 && e.bounds.width <= 300.0)
-                    .min_by(|a, b| (a.bounds.y, a.bounds.x).partial_cmp(&(b.bounds.y, b.bounds.x)).unwrap())
+                    .filter(|e| {
+                        matches!(e.role, ElementRole::Button)
+                            && e.bounds.width >= 40.0
+                            && e.bounds.width <= 300.0
+                    })
+                    .min_by(|a, b| {
+                        (a.bounds.y, a.bounds.x)
+                            .partial_cmp(&(b.bounds.y, b.bounds.x))
+                            .unwrap()
+                    })
                     .map(|e| e.bounds)
                     .unwrap_or_else(|| bb(40.0, 40.0, 120.0, 36.0));
-                fill(f, target, |p| [p[0].saturating_sub(28), p[1].saturating_sub(20), p[2].saturating_add(10), 255]);
+                fill(f, target, |p| {
+                    [
+                        p[0].saturating_sub(28),
+                        p[1].saturating_sub(20),
+                        p[2].saturating_add(10),
+                        255,
+                    ]
+                });
             }),
         },
         Edit {
@@ -74,7 +102,12 @@ fn edits() -> Vec<Edit> {
                 let at = els
                     .iter()
                     .find(|e| e.role == ElementRole::TextBox)
-                    .map(|e| (e.bounds.x + 12.0, e.bounds.y + (e.bounds.height - 14.0).max(0.0) / 2.0))
+                    .map(|e| {
+                        (
+                            e.bounds.x + 12.0,
+                            e.bounds.y + (e.bounds.height - 14.0).max(0.0) / 2.0,
+                        )
+                    })
                     .unwrap_or((60.0, f.height as f32 * 0.45));
                 render_text_5x7(f, at.0 as u32, at.1 as u32, 2, "HELLO", [20, 20, 20, 255]);
             }),
@@ -85,7 +118,14 @@ fn edits() -> Vec<Edit> {
                 let (w, h) = (f.width as f32, f.height as f32);
                 let b = bb(w - 400.0, h - 100.0, 360.0, 56.0);
                 fill(f, b, |_| [40, 44, 52, 255]);
-                render_text_5x7(f, (b.x + 20.0) as u32, (b.y + 21.0) as u32, 2, "SAVED SUCCESSFULLY", [250, 250, 250, 255]);
+                render_text_5x7(
+                    f,
+                    (b.x + 20.0) as u32,
+                    (b.y + 21.0) as u32,
+                    2,
+                    "SAVED SUCCESSFULLY",
+                    [250, 250, 250, 255],
+                );
             }),
         },
         Edit {
@@ -96,12 +136,17 @@ fn edits() -> Vec<Edit> {
                 fill(f, bb(x + 4.0, y + 7.0, 8.0, 3.0), |_| [255, 255, 255, 255]);
             }),
         },
-        Edit { name: "unchanged", apply: Box::new(|_, _| {}) },
+        Edit {
+            name: "unchanged",
+            apply: Box::new(|_, _| {}),
+        },
         Edit {
             name: "toast-gone",
             apply: Box::new(|f, _| {
                 let (w, h) = (f.width as f32, f.height as f32);
-                fill(f, bb(w - 400.0, h - 100.0, 360.0, 56.0), |_| [255, 255, 255, 255]);
+                fill(f, bb(w - 400.0, h - 100.0, 360.0, 56.0), |_| {
+                    [255, 255, 255, 255]
+                });
             }),
         },
     ]
@@ -120,7 +165,11 @@ fn main() {
         images = found;
     }
     let models_dir = sight_server::engine::resolve_models_dir();
-    let engine = Tier1Engine::new(Tier1Config { models_dir, ..Tier1Config::default() }).expect("tier1");
+    let engine = Tier1Engine::new(Tier1Config {
+        models_dir,
+        ..Tier1Config::default()
+    })
+    .expect("tier1");
     engine.warm_up();
 
     let mut gflops: Vec<f64> = Vec::new();
@@ -130,10 +179,21 @@ fn main() {
     let mut tot_full_exact = 0.0f64;
     let mut tot_incr_exact = 0.0f64;
     let (mut m_full, mut n_full, mut m_incr, mut n_incr) = (0usize, 0usize, 0usize, 0usize);
-    let mut per_edit: std::collections::BTreeMap<&'static str, (f64, f64, usize, usize, usize, f64, f64)> = Default::default();
+    type EditTotals = (f64, f64, usize, usize, usize, f64, f64);
+    let mut per_edit: std::collections::BTreeMap<&'static str, EditTotals> = Default::default();
     println!(
         "{:<28} {:<11} {:>7} {:>7} {:>5} {:>8} {:>8} {:>7} {:>7} {:>7} {:>7}",
-        "image", "edit", "chg%", "read%", "mode", "flops%", "exact%", "recall", "prec", "t_inc", "t_full"
+        "image",
+        "edit",
+        "chg%",
+        "read%",
+        "mode",
+        "flops%",
+        "exact%",
+        "recall",
+        "prec",
+        "t_inc",
+        "t_full"
     );
     for name in &images {
         let bytes = std::fs::read(format!("test-set/{name}")).expect("read image");
@@ -142,7 +202,13 @@ fn main() {
         let (els0, mut scene, base_stats) = engine.analyze_scene(&base, None, None).expect("full");
         let full_flops = base_stats.work.total_flops as f64;
         let full_flops_exact = full_flops;
-        println!("{name}: cold full frame {:.1} GFLOPs ({} detector runs, {} text det runs, {} lines)", full_flops / 1e9, base_stats.work.det_runs, base_stats.work.ocr_det_runs, base_stats.work.rec_lines);
+        println!(
+            "{name}: cold full frame {:.1} GFLOPs ({} detector runs, {} text det runs, {} lines)",
+            full_flops / 1e9,
+            base_stats.work.det_runs,
+            base_stats.work.ocr_det_runs,
+            base_stats.work.rec_lines
+        );
         let mut frame = (*base).clone();
         let mut prev_els = els0;
         for edit in edits() {
@@ -150,7 +216,9 @@ fn main() {
             frame.timestamp_ms += 1;
             let cur = Arc::new(frame.clone());
             let t = Instant::now();
-            let (inc, next, stats) = engine.analyze_scene(&cur, Some(&scene), None).expect("incremental");
+            let (inc, next, stats) = engine
+                .analyze_scene(&cur, Some(&scene), None)
+                .expect("incremental");
             let t_inc = t.elapsed().as_secs_f64() * 1000.0;
             let t = Instant::now();
             let (full, _, _) = engine.analyze_scene(&cur, None, None).expect("full");
@@ -199,10 +267,22 @@ fn main() {
                 stats.rec_cache_hits,
             );
             if std::env::var_os("INCR_VERBOSE").is_some() {
-                for x in full.iter().filter(|x| !inc.iter().any(|y| x.bounds.iou(&y.bounds) >= 0.6 && x.role == y.role && norm(x.label.as_deref()) == norm(y.label.as_deref()))) {
+                for x in full.iter().filter(|x| {
+                    !inc.iter().any(|y| {
+                        x.bounds.iou(&y.bounds) >= 0.6
+                            && x.role == y.role
+                            && norm(x.label.as_deref()) == norm(y.label.as_deref())
+                    })
+                }) {
                     println!("    only-full {:?} {:?} {:?}", x.role, x.label, x.bounds);
                 }
-                for x in inc.iter().filter(|x| !full.iter().any(|y| x.bounds.iou(&y.bounds) >= 0.6 && x.role == y.role && norm(x.label.as_deref()) == norm(y.label.as_deref()))) {
+                for x in inc.iter().filter(|x| {
+                    !full.iter().any(|y| {
+                        x.bounds.iou(&y.bounds) >= 0.6
+                            && x.role == y.role
+                            && norm(x.label.as_deref()) == norm(y.label.as_deref())
+                    })
+                }) {
                     println!("    only-incr {:?} {:?} {:?}", x.role, x.label, x.bounds);
                 }
             }

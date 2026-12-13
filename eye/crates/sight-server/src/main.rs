@@ -38,9 +38,7 @@ async fn main() {
     println!("  Models dir: {}", models_dir.display());
     println!(
         "  Tier 1 backend: {} (detector_onnx={}, ocr_onnx={})",
-        health.tier1.backend_name,
-        health.tier1.detector_onnx_loaded,
-        health.tier1.ocr_onnx_loaded
+        health.tier1.backend_name, health.tier1.detector_onnx_loaded, health.tier1.ocr_onnx_loaded
     );
     println!(
         "  Tier 2 VLM: {}",
@@ -56,7 +54,9 @@ async fn main() {
     );
     match (&config.token, config.token_generated) {
         (Some(token), true) => {
-            println!("  Auth: bearer token (generated for this run; set SIGHT_TOKEN to choose one)");
+            println!(
+                "  Auth: bearer token (generated for this run; set SIGHT_TOKEN to choose one)"
+            );
             println!("  Token: {token}");
             // The token goes in the URL fragment, which browsers never send to the server.
             println!("  Live Visual HUD: http://{addr}/#token={token}");

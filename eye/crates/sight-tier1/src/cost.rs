@@ -142,7 +142,10 @@ pub(crate) fn run_cost(kind: ModelKind, shape: [usize; 4]) -> (f64, f64) {
     let n = shape[0] as f64;
     let (h, w) = (shape[2] as f64, shape[3] as f64);
     match kind {
-        ModelKind::Detector => (n * DET_FLOPS_PER_PX * h * w, n * DET_PEAK_ACT_PER_PX * h * w),
+        ModelKind::Detector => (
+            n * DET_FLOPS_PER_PX * h * w,
+            n * DET_PEAK_ACT_PER_PX * h * w,
+        ),
         ModelKind::OcrDet => (
             n * (OCR_DET_FLOPS_PER_PX * h * w + OCR_DET_FLOPS_CONST),
             n * OCR_DET_PEAK_ACT_PER_PX * h * w,
@@ -160,7 +163,12 @@ pub(crate) fn run_cost(kind: ModelKind, shape: [usize; 4]) -> (f64, f64) {
 fn rec_cost_coeffs() -> [f64; 4] {
     static C: std::sync::OnceLock<[f64; 4]> = std::sync::OnceLock::new();
     *C.get_or_init(|| {
-        let default = [OCR_REC_FLOPS_C0, OCR_REC_FLOPS_C1, OCR_REC_FLOPS_C2, OCR_REC_PEAK_ACT_PER_COL];
+        let default = [
+            OCR_REC_FLOPS_C0,
+            OCR_REC_FLOPS_C1,
+            OCR_REC_FLOPS_C2,
+            OCR_REC_PEAK_ACT_PER_COL,
+        ];
         let Ok(v) = std::env::var("SIGHT_REC_COST") else {
             return default;
         };
@@ -237,9 +245,18 @@ mod tests {
 
     #[test]
     fn kinds_from_file_names() {
-        assert_eq!(ModelKind::from_file_name("ui_yolov8n.onnx"), ModelKind::Detector);
-        assert_eq!(ModelKind::from_file_name("ppocr_det.onnx"), ModelKind::OcrDet);
-        assert_eq!(ModelKind::from_file_name("ppocr_rec.onnx"), ModelKind::OcrRec);
+        assert_eq!(
+            ModelKind::from_file_name("ui_yolov8n.onnx"),
+            ModelKind::Detector
+        );
+        assert_eq!(
+            ModelKind::from_file_name("ppocr_det.onnx"),
+            ModelKind::OcrDet
+        );
+        assert_eq!(
+            ModelKind::from_file_name("ppocr_rec.onnx"),
+            ModelKind::OcrRec
+        );
     }
 
     #[test]

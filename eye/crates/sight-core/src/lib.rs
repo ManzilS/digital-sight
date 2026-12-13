@@ -55,8 +55,8 @@ pub mod decision;
 pub mod icons;
 pub mod journal;
 pub mod layout;
-pub mod regions;
 pub mod memory;
+pub mod regions;
 pub mod text_format;
 pub mod textlines;
 pub mod tier0;
@@ -64,23 +64,28 @@ pub mod tier0;
 pub use calibration::Homography3x3;
 pub use contracts::{
     BoundingBox, CalibratedTarget, CoordinateSpace, CoreError, ElementGroup, ElementPart,
-    ElementRole, ElementState, FrameHealth, GroupKind, ObservationEnvelope, PartKind, QueryRequest, Region,
-    RegionKind, QueryResult, QueryStatus, RawFrame,
-    RawFrameView, SafePoint, SessionRevision, TierLevel, UiElement,
+    ElementRole, ElementState, FrameHealth, GroupKind, ObservationEnvelope, PartKind, QueryRequest,
+    QueryResult, QueryStatus, RawFrame, RawFrameView, Region, RegionKind, SafePoint,
+    SessionRevision, TierLevel, UiElement,
 };
-pub use decision::{DecisionContext, DecisionFeatures, DecisionOutput, DecisionRouter, RouteAction};
+pub use decision::{
+    DecisionContext, DecisionFeatures, DecisionOutput, DecisionRouter, RouteAction,
+};
 pub use icons::{
     apply_spatial_icon_priors, classify_icon_crop, detect_checkbox, detect_dropdown_chevron,
     detect_radio, CommonIcon, IconMatch,
 };
-pub use regions::detect_dark_scrim_card;
 pub use journal::{
     Cursor, DiffChange, DiffEvent, DiffJournal, ReadResult, ReadStatus, ReplayBatch, ReplayStatus,
     SessionStore,
 };
-pub use memory::{label_agrees, MemoryEntry, MemoryMatch, VisualMemory, VisualPatch, MIN_MATCH_NCC};
+pub use memory::{
+    label_agrees, MemoryEntry, MemoryMatch, VisualMemory, VisualPatch, MIN_MATCH_NCC,
+};
+pub use regions::detect_dark_scrim_card;
 pub use text_format::format_observation_text;
 pub use textlines::{find_text_lines, find_text_lines_with, TextLineConfig, TextLineStats};
 pub use tier0::{
-    fuzzy_match_score, query_names_labeled_control, ClassicalProposer, Proposal, TileDiffConfig, TileDiffGate, TileDiffReport,
+    fuzzy_match_score, query_names_labeled_control, ClassicalProposer, Proposal, TileDiffConfig,
+    TileDiffGate, TileDiffReport,
 };

@@ -367,7 +367,10 @@ impl TileDiffGate {
             FrameHealth::GlareOrDark {
                 ratio: glare_dark_ratio,
             }
-        } else if changed_tile_ratio > 0.35 && sharpness_drop > 0.50 && mean_edge_energy < self.config.motion_blur_sharpness_min {
+        } else if changed_tile_ratio > 0.35
+            && sharpness_drop > 0.50
+            && mean_edge_energy < self.config.motion_blur_sharpness_min
+        {
             FrameHealth::MotionBlur {
                 score: motion_blur_score.max(0.55),
             }
@@ -510,11 +513,7 @@ impl ClassicalProposer {
         Self::default()
     }
 
-    pub fn propose(
-        &self,
-        frame: RawFrameView<'_>,
-        rois: Option<&[BoundingBox]>,
-    ) -> Vec<Proposal> {
+    pub fn propose(&self, frame: RawFrameView<'_>, rois: Option<&[BoundingBox]>) -> Vec<Proposal> {
         let mut proposals = Vec::new();
 
         let search_regions: Vec<BoundingBox> = match rois {
@@ -551,12 +550,7 @@ impl ClassicalProposer {
         kept
     }
 
-    fn propose_in_roi(
-        &self,
-        frame: RawFrameView<'_>,
-        roi: BoundingBox,
-        out: &mut Vec<Proposal>,
-    ) {
+    fn propose_in_roi(&self, frame: RawFrameView<'_>, roi: BoundingBox, out: &mut Vec<Proposal>) {
         let rx0 = (roi.x as u32).min(frame.width.saturating_sub(1));
         let ry0 = (roi.y as u32).min(frame.height.saturating_sub(1));
         let rx1 = (roi.right() as u32).min(frame.width);
@@ -619,7 +613,8 @@ impl ClassicalProposer {
             let rows = |ch_start: usize| (ch_start - gw, ch_start, ch_start + gw);
             let (t, m, b) = rows(gy * gw);
             let (lt, lm, lb) = (&luma[t..t + gw], &luma[m..m + gw], &luma[b..b + gw]);
-            let planes = [&r_ch, &g_ch, &b_ch].map(|ch| (&ch[t..t + gw], &ch[m..m + gw], &ch[b..b + gw]));
+            let planes =
+                [&r_ch, &g_ch, &b_ch].map(|ch| (&ch[t..t + gw], &ch[m..m + gw], &ch[b..b + gw]));
             let edge_row = &mut edge_mask[m..m + gw];
             for gx in 1..(gw - 1) {
                 let mut rgb_sq = 0_i32;
@@ -820,9 +815,7 @@ fn rect_mean(integral: &[f32], iw: usize, x0: usize, y0: usize, x1: usize, y1: u
     if x1 <= x0 || y1 <= y0 {
         return 0.0;
     }
-    let sum = integral[y1 * iw + x1]
-        - integral[y0 * iw + x1]
-        - integral[y1 * iw + x0]
+    let sum = integral[y1 * iw + x1] - integral[y0 * iw + x1] - integral[y1 * iw + x0]
         + integral[y0 * iw + x0];
     sum / (((x1 - x0) * (y1 - y0)) as f32)
 }
@@ -875,9 +868,9 @@ fn classify_box_role(width: f32, height: f32, aspect_ratio: f32, edge_density: f
 /// Words in a query that describe the action or the kind of control rather than its text:
 /// "Open menu", "Home tab", "Close dialog", "Dark mode toggle". A label rarely contains them.
 const QUERY_FILLER: &[&str] = &[
-    "open", "click", "tap", "press", "select", "choose", "the", "a", "an", "to", "on",
-    "button", "btn", "icon", "tab", "toggle", "switch", "checkbox", "slider", "field", "input",
-    "textbox", "link", "dialog", "modal", "dropdown",
+    "open", "click", "tap", "press", "select", "choose", "the", "a", "an", "to", "on", "button",
+    "btn", "icon", "tab", "toggle", "switch", "checkbox", "slider", "field", "input", "textbox",
+    "link", "dialog", "modal", "dropdown",
 ];
 
 /// Control kinds whose text sits beside them rather than inside: a query naming one ("Dark
@@ -889,7 +882,9 @@ const LABELED_CONTROLS: &[&str] = &[
 /// True if the query names a control whose label sits beside it (a toggle, checkbox, slider,
 /// text field or dropdown), so a text label that matches it points at the control next to it.
 pub fn query_names_labeled_control(query: &str) -> bool {
-    normalize_tokens(query).split(' ').any(|t| LABELED_CONTROLS.contains(&t))
+    normalize_tokens(query)
+        .split(' ')
+        .any(|t| LABELED_CONTROLS.contains(&t))
 }
 
 /// How well `label` matches `query`, from 0 to 1. A query that names the action or the kind
@@ -940,12 +935,9 @@ fn fuzzy_match_score_raw(query: &str, label: &str) -> f32 {
                 best = 1.0;
                 break;
             }
-            let forward_sub = qt.len() >= 2
-                && lt.contains(qt)
-                && (qt.len() >= 3 || qt.len() * 3 >= lt.len());
-            let reverse_sub = lt.len() >= 4
-                && lt.len() * 3 >= qt.len()
-                && qt.contains(lt);
+            let forward_sub =
+                qt.len() >= 2 && lt.contains(qt) && (qt.len() >= 3 || qt.len() * 3 >= lt.len());
+            let reverse_sub = lt.len() >= 4 && lt.len() * 3 >= qt.len() && qt.contains(lt);
             if forward_sub || reverse_sub {
                 let ratio = (qt.len().min(lt.len()) as f32) / (qt.len().max(lt.len()) as f32);
                 best = best.max(0.75 + 0.2 * ratio);
@@ -966,9 +958,8 @@ fn fuzzy_match_score_raw(query: &str, label: &str) -> f32 {
     }
 
     let full_forward_sub = q_norm.len() >= 2 && l_norm.contains(&q_norm);
-    let full_reverse_sub = l_norm.len() >= 4
-        && l_norm.len() * 3 >= q_norm.len()
-        && q_norm.contains(&l_norm);
+    let full_reverse_sub =
+        l_norm.len() >= 4 && l_norm.len() * 3 >= q_norm.len() && q_norm.contains(&l_norm);
     let ratio = (q_norm.len().min(l_norm.len()) as f32) / (q_norm.len().max(l_norm.len()) as f32);
     if full_forward_sub {
         // The whole query appears inside the label ("save" in "save draft").
@@ -1169,7 +1160,9 @@ mod tests {
         let proposals = proposer.propose(frame.as_view(), None);
 
         assert!(
-            proposals.iter().any(|p| p.bounds.contains(54.0, 54.0) && p.estimated_role == ElementRole::Icon),
+            proposals
+                .iter()
+                .any(|p| p.bounds.contains(54.0, 54.0) && p.estimated_role == ElementRole::Icon),
             "expected icon proposal, got: {proposals:?}"
         );
         assert!(
@@ -1197,7 +1190,12 @@ mod tests {
         assert!(fuzzy_match_score("Search Wikipedia", "Search Wikipedia") > 0.99);
 
         // Action and control-kind words in the query don't have to be in the label.
-        for (q, l) in [("Open menu", "Menu"), ("Home tab", "Home"), ("Close dialog", "Close"), ("Dark mode toggle", "Dark mode")] {
+        for (q, l) in [
+            ("Open menu", "Menu"),
+            ("Home tab", "Home"),
+            ("Close dialog", "Close"),
+            ("Dark mode toggle", "Dark mode"),
+        ] {
             let s = fuzzy_match_score(q, l);
             assert!(s >= 0.85, "{q} vs {l}: {s}");
         }

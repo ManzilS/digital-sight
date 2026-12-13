@@ -1,6 +1,6 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use half::f16;
@@ -62,20 +62,33 @@ fn dump_input(model_path: &Path, shape: [usize; 4], input: &[f32]) {
         return;
     };
     let n = COUNT.fetch_add(1, Ordering::Relaxed);
-    let stem = model_path.file_stem().map(|s| s.to_string_lossy()).unwrap_or_default();
+    let stem = model_path
+        .file_stem()
+        .map(|s| s.to_string_lossy())
+        .unwrap_or_default();
     if dir.extension().is_some_and(|e| e == "txt") {
         // Shapes only: one "<model> NxCxHxW" line per non-warm-up run.
         if input.iter().any(|&v| v != 0.0) {
             use std::io::Write;
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir) {
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir)
+            {
                 // One write per line so lines from parallel runs don't interleave.
-                let line = format!("{stem} {}x{}x{}x{}\n", shape[0], shape[1], shape[2], shape[3]);
+                let line = format!(
+                    "{stem} {}x{}x{}x{}\n",
+                    shape[0], shape[1], shape[2], shape[3]
+                );
                 let _ = f.write_all(line.as_bytes());
             }
         }
         return;
     }
-    let name = format!("{stem}_{n:06}_{}x{}x{}x{}.f32", shape[0], shape[1], shape[2], shape[3]);
+    let name = format!(
+        "{stem}_{n:06}_{}x{}x{}x{}.f32",
+        shape[0], shape[1], shape[2], shape[3]
+    );
     let bytes: Vec<u8> = input.iter().flat_map(|v| v.to_le_bytes()).collect();
     let _ = std::fs::create_dir_all(dir);
     let _ = std::fs::write(dir.join(name), bytes);
@@ -172,7 +185,10 @@ impl OrtSession {
     pub fn load(path: &Path, prefer_gpu: bool) -> Result<Self, Tier1Error> {
         let env = ort_env()?;
         let kind = ModelKind::from_file_name(
-            &path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            &path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
         );
 
         #[cfg(windows)]
@@ -218,7 +234,11 @@ impl OrtSession {
     /// The DirectML session for `shape` when the main session is busy with another shape.
     /// `None` means use the main session.
     #[cfg(windows)]
-    fn shape_session(&self, main_first_shape: Option<ShapeKey>, shape: ShapeKey) -> Option<Arc<Mutex<Session>>> {
+    fn shape_session(
+        &self,
+        main_first_shape: Option<ShapeKey>,
+        shape: ShapeKey,
+    ) -> Option<Arc<Mutex<Session>>> {
         let level = self.dml_level?;
         if low_memory() || main_first_shape.is_none_or(|first| first == shape) {
             return None;
@@ -235,17 +255,21 @@ impl OrtSession {
         let session = Arc::new(Mutex::new(session));
         map.insert(shape, Arc::clone(&session));
         if crate::profile_enabled() {
-            let name = self.model_path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
-            eprintln!("[t1] new-shape-session {name} {shape:?} (total {})", map.len());
+            let name = self
+                .model_path
+                .file_name()
+                .map(|n| n.to_string_lossy())
+                .unwrap_or_default();
+            eprintln!(
+                "[t1] new-shape-session {name} {shape:?} (total {})",
+                map.len()
+            );
         }
         Some(session)
     }
 
     pub fn provider_name(&self) -> &'static str {
-        self.inner
-            .lock()
-            .map(|guard| guard.1)
-            .unwrap_or("cpu")
+        self.inner.lock().map(|guard| guard.1).unwrap_or("cpu")
     }
 
     pub fn run_nchw(
@@ -274,7 +298,11 @@ impl OrtSession {
             if guard.2.is_none() {
                 guard.2 = Some(shape);
                 if crate::profile_enabled() {
-                    let name = self.model_path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+                    let name = self
+                        .model_path
+                        .file_name()
+                        .map(|n| n.to_string_lossy())
+                        .unwrap_or_default();
                     eprintln!("[t1] main-session-shape {name} {shape:?}");
                 }
             }
@@ -284,7 +312,8 @@ impl OrtSession {
                 let mut session = shaped
                     .lock()
                     .map_err(|_| Tier1Error::Inference("ORT session mutex poisoned".to_string()))?;
-                if let Ok(out) = Self::run_once(&mut session, shape, input, &self.prefer_f16_input) {
+                if let Ok(out) = Self::run_once(&mut session, shape, input, &self.prefer_f16_input)
+                {
                     return Ok(out);
                 }
             }
@@ -300,7 +329,8 @@ impl OrtSession {
                 // Transparent runtime fallback from DirectML to CPU if a dynamic-shape operator fails on a driver.
                 let env = ort_env()?;
                 if let Ok(mut cpu_session) = build_cpu_session(env, &self.model_path) {
-                    let retry = Self::run_once(&mut cpu_session, shape, input, &self.prefer_f16_input);
+                    let retry =
+                        Self::run_once(&mut cpu_session, shape, input, &self.prefer_f16_input);
                     if let Ok(out) = retry {
                         *guard = (cpu_session, "cpu", None);
                         return Ok(out);

@@ -6,8 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::contracts::{
     BoundingBox, CoreError, ElementRole, FrameHealth, ObservationEnvelope, RawFrameView,
-    SessionRevision,
-    UiElement,
+    SessionRevision, UiElement,
 };
 use crate::math::{fabsf, sqrtf};
 
@@ -461,10 +460,12 @@ fn compute_diff(
         return (changes, truncated);
     };
 
-    if prev.health != current.health && !push(DiffChange::HealthChanged {
-        previous: prev.health.clone(),
-        current: current.health.clone(),
-    }) {
+    if prev.health != current.health
+        && !push(DiffChange::HealthChanged {
+            previous: prev.health.clone(),
+            current: current.health.clone(),
+        })
+    {
         return (changes, truncated);
     }
 
@@ -483,8 +484,7 @@ fn compute_diff(
             let curr_norm = normalize_diff_label(curr.label.as_deref());
 
             let same_stable_id = !old_volatile && !curr.id.starts_with("t1:") && old.id == curr.id;
-            let same_label_near =
-                !old_norm.is_empty() && old_norm == curr_norm && dist <= 120.0;
+            let same_label_near = !old_norm.is_empty() && old_norm == curr_norm && dist <= 120.0;
             let spatial_overlap = iou >= 0.45 && roles_compatible(old.role, curr.role);
 
             if !same_stable_id && !same_label_near && !spatial_overlap {
@@ -574,10 +574,7 @@ fn normalize_diff_label(label: Option<&str>) -> String {
     let Some(raw) = label else {
         return String::new();
     };
-    raw.trim()
-        .chars()
-        .flat_map(char::to_lowercase)
-        .collect()
+    raw.trim().chars().flat_map(char::to_lowercase).collect()
 }
 
 #[inline]
@@ -688,12 +685,22 @@ mod tests {
             )
             .unwrap();
 
-        let batch = store.replay(Some(Cursor { epoch: 1, sequence: 1 }), 10);
+        let batch = store.replay(
+            Some(Cursor {
+                epoch: 1,
+                sequence: 1,
+            }),
+            10,
+        );
         assert_eq!(batch.status, ReplayStatus::Replay);
         assert_eq!(batch.events.len(), 1);
         let changes = &batch.events[0].changes;
-        assert!(changes.iter().any(|c| matches!(c, DiffChange::ElementMoved { id, .. } if id == "chrome")));
-        assert!(changes.iter().any(|c| matches!(c, DiffChange::LabelChanged { id, .. } if id == "chrome")));
+        assert!(changes
+            .iter()
+            .any(|c| matches!(c, DiffChange::ElementMoved { id, .. } if id == "chrome")));
+        assert!(changes
+            .iter()
+            .any(|c| matches!(c, DiffChange::LabelChanged { id, .. } if id == "chrome")));
 
         // Push 2 more events into capacity-2 ring buffer -> evicts seq 1 and 2.
         store
@@ -712,23 +719,55 @@ mod tests {
 
         // Both cursor=1 and cursor=None must report Gap (no silent history loss!).
         assert_eq!(
-            store.replay(Some(Cursor { epoch: 1, sequence: 1 }), 10).status,
+            store
+                .replay(
+                    Some(Cursor {
+                        epoch: 1,
+                        sequence: 1
+                    }),
+                    10
+                )
+                .status,
             ReplayStatus::Gap
         );
         assert_eq!(store.replay(None, 10).status, ReplayStatus::Gap);
 
         // Sequence 3..4 replay cleanly from cursor=2.
-        let ok = store.replay(Some(Cursor { epoch: 1, sequence: 2 }), 10);
+        let ok = store.replay(
+            Some(Cursor {
+                epoch: 1,
+                sequence: 2,
+            }),
+            10,
+        );
         assert_eq!(ok.status, ReplayStatus::Replay);
         assert_eq!(ok.events.len(), 2);
-        assert!(ok.events[0].changes.iter().any(|c| matches!(c, DiffChange::ElementRemoved { id } if id == "chrome")));
-        assert!(ok.events[0].changes.iter().any(|c| matches!(c, DiffChange::HealthChanged { .. })));
+        assert!(ok.events[0]
+            .changes
+            .iter()
+            .any(|c| matches!(c, DiffChange::ElementRemoved { id } if id == "chrome")));
+        assert!(ok.events[0]
+            .changes
+            .iter()
+            .any(|c| matches!(c, DiffChange::HealthChanged { .. })));
 
         // Epoch change detected explicitly.
         store.advance_epoch().unwrap();
-        let epoch_batch = store.replay(Some(Cursor { epoch: 1, sequence: 4 }), 10);
+        let epoch_batch = store.replay(
+            Some(Cursor {
+                epoch: 1,
+                sequence: 4,
+            }),
+            10,
+        );
         assert_eq!(epoch_batch.status, ReplayStatus::EpochChanged);
-        assert_eq!(epoch_batch.latest_cursor, Cursor { epoch: 2, sequence: 0 });
+        assert_eq!(
+            epoch_batch.latest_cursor,
+            Cursor {
+                epoch: 2,
+                sequence: 0
+            }
+        );
     }
 
     #[test]
@@ -766,10 +805,20 @@ mod tests {
             )
             .unwrap();
 
-        let batch = store.replay(Some(Cursor { epoch: 1, sequence: 1 }), 10);
+        let batch = store.replay(
+            Some(Cursor {
+                epoch: 1,
+                sequence: 1,
+            }),
+            10,
+        );
         assert_eq!(batch.events.len(), 1);
         let changes = &batch.events[0].changes;
-        assert_eq!(changes.len(), 1, "expected only 1 ElementAdded, got {changes:?}");
+        assert_eq!(
+            changes.len(),
+            1,
+            "expected only 1 ElementAdded, got {changes:?}"
+        );
         assert!(matches!(
             &changes[0],
             DiffChange::ElementAdded { id, bounds, .. }

@@ -11,6 +11,11 @@ fn main() {
         .map(|p| decode_encoded_frame(&std::fs::read(p).expect("read image"), 0).expect("decode"))
         .collect();
     for (i, pair) in frames.windows(2).enumerate() {
-        println!("{} -> {}: {}", paths[i], paths[i + 1], sight_tier1::explain_change(&pair[0], &pair[1]));
+        println!(
+            "{} -> {}: {}",
+            paths[i],
+            paths[i + 1],
+            sight_tier1::explain_change(&pair[0], &pair[1])
+        );
     }
 }

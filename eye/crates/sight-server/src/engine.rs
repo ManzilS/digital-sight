@@ -13,12 +13,14 @@ use sight_capture::{
 };
 use sight_core::{
     fuzzy_match_score, BoundingBox, ClassicalProposer, CoordinateSpace, CoreError, Cursor,
-    DecisionContext, DecisionFeatures, DecisionRouter, DiffEvent, ElementRole, FrameHealth,
-    ElementGroup, Homography3x3, MemoryEntry, ObservationEnvelope, PartKind, QueryRequest, Region, QueryResult, QueryStatus,
-    RawFrame, ReadResult, ReplayBatch, RouteAction, SessionStore, TierLevel, TileDiffGate,
-    UiElement, VisualMemory,
+    DecisionContext, DecisionFeatures, DecisionRouter, DiffEvent, ElementGroup, ElementRole,
+    FrameHealth, Homography3x3, MemoryEntry, ObservationEnvelope, PartKind, QueryRequest,
+    QueryResult, QueryStatus, RawFrame, ReadResult, Region, ReplayBatch, RouteAction, SessionStore,
+    TierLevel, TileDiffGate, UiElement, VisualMemory,
 };
-use sight_tier1::{SceneMode, SceneStats, Tier1Config, Tier1Engine, Tier1Error, Tier1Scene, Tier1Status};
+use sight_tier1::{
+    SceneMode, SceneStats, Tier1Config, Tier1Engine, Tier1Error, Tier1Scene, Tier1Status,
+};
 use sight_tier2::{Tier2Client, Tier2Config, Tier2Error};
 use std::sync::Mutex as StdMutex;
 use tokio::sync::{broadcast, Mutex, RwLock};
@@ -173,8 +175,13 @@ fn default_max_tier() -> u8 {
 
 impl QueryApiRequest {
     pub fn into_core(self) -> Result<QueryRequest, CoreError> {
-        QueryRequest::new(self.target, self.role_hint, self.min_confidence, self.max_tier)
-            .map(|q| q.with_part(self.part))
+        QueryRequest::new(
+            self.target,
+            self.role_hint,
+            self.min_confidence,
+            self.max_tier,
+        )
+        .map(|q| q.with_part(self.part))
     }
 }
 
@@ -490,11 +497,12 @@ impl SightEngine {
         let session = self.get_session(id).await?;
         let source = Arc::clone(&session.source);
         let timestamp_ms = now_epoch_ms();
-        let frame = tokio::task::spawn_blocking(move || {
-            source.push_encoded_frame(&bytes, timestamp_ms)
-        })
-        .await
-        .map_err(|err| EngineError::Internal(format!("frame decode task failed: {err}")))??;
+        let frame =
+            tokio::task::spawn_blocking(move || source.push_encoded_frame(&bytes, timestamp_ms))
+                .await
+                .map_err(|err| {
+                    EngineError::Internal(format!("frame decode task failed: {err}"))
+                })??;
 
         let resp = FrameUploadResponse {
             session_id: session.id.clone(),
@@ -607,15 +615,14 @@ impl SightEngine {
             (snapshot, count)
         };
 
-        let persisted = if let (Some(path), Some(entries)) =
-            (self.persistent_memory_path.clone(), entries)
-        {
-            tokio::task::spawn_blocking(move || save_persistent_memory(&path, &entries))
-                .await
-                .unwrap_or(false)
-        } else {
-            false
-        };
+        let persisted =
+            if let (Some(path), Some(entries)) = (self.persistent_memory_path.clone(), entries) {
+                tokio::task::spawn_blocking(move || save_persistent_memory(&path, &entries))
+                    .await
+                    .unwrap_or(false)
+            } else {
+                false
+            };
 
         (persisted, count)
     }
@@ -665,8 +672,8 @@ impl SightEngine {
         }
 
         if let (Some(path), Some(entries)) = (self.persistent_memory_path.clone(), entries) {
-            let _ = tokio::task::spawn_blocking(move || save_persistent_memory(&path, &entries))
-                .await;
+            let _ =
+                tokio::task::spawn_blocking(move || save_persistent_memory(&path, &entries)).await;
         }
 
         Ok(DeleteIconResponse {
@@ -804,8 +811,11 @@ impl SightEngine {
 
         if max_tier == 0 {
             let mut state = session.state.lock().await;
-            let mut diff_report =
-                cpu_bound(|| state.tile_gate.evaluate_pending(frame.as_view(), frame_hash));
+            let mut diff_report = cpu_bound(|| {
+                state
+                    .tile_gate
+                    .evaluate_pending(frame.as_view(), frame_hash)
+            });
             normalize_health_for_source(session.source.kind(), &mut diff_report);
             if !diff_report.health.is_unstable() {
                 state.tile_gate.commit_pending(frame_hash);
@@ -845,7 +855,11 @@ impl SightEngine {
 
         let mut diff_report = {
             let mut state = session.state.lock().await;
-            cpu_bound(|| state.tile_gate.evaluate_pending(frame.as_view(), frame_hash))
+            cpu_bound(|| {
+                state
+                    .tile_gate
+                    .evaluate_pending(frame.as_view(), frame_hash)
+            })
         };
         normalize_health_for_source(session.source.kind(), &mut diff_report);
 
@@ -907,7 +921,11 @@ impl SightEngine {
         let state = session.state.lock().await;
         // Groups are found when a scene is published; give each candidate the group of the
         // matching scene element (same frame only) and return those groups with the answer.
-        if let Some(scene) = state.store.latest().filter(|env| env.revision == resp.result.revision) {
+        if let Some(scene) = state
+            .store
+            .latest()
+            .filter(|env| env.revision == resp.result.revision)
+        {
             for el in &mut resp.result.candidates {
                 let twin = scene
                     .elements
@@ -1000,384 +1018,397 @@ impl SightEngine {
         ) = {
             let mut state = session.state.lock().await;
             cpu_bound(|| -> Result<_, EngineError> {
-            state.total_queries = state.total_queries.saturating_add(1);
+                state.total_queries = state.total_queries.saturating_add(1);
 
-            let mut diff_report = state.tile_gate.evaluate_pending(frame.as_view(), frame_hash);
-            normalize_health_for_source(session.source.kind(), &mut diff_report);
-            route_trace.push(format!(
-                "T0:tile_diff changed={:.1}% dirty={} health={:?}",
-                diff_report.changed_tile_ratio * 100.0,
-                diff_report.dirty_regions.len(),
-                diff_report.health
-            ));
-
-            let unchanged_t1_cached = diff_report.changed_tile_ratio == 0.0
-                && state.last_tier1_observed_frame_hash == frame_hash
-                && state.store.latest().is_some();
-            let cached_scene_elements: Vec<UiElement> = state
-                .store
-                .latest()
-                .map(|env| env.elements.clone())
-                .unwrap_or_default();
-
-            // Check cached scene elements BEFORE letting T0Memory short-circuit to a single Found:
-            // if >= 2 distinct elements match req.target within 0.08 of the top score, return Ambiguous!
-            let cached_ranked = rank_elements_for_query(&cached_scene_elements, &req, Some(frame.as_view()));
-            let mut skip_t0_memory = false;
-            let mut cached_ambiguous: Option<QueryApiResponse> = None;
-            if cached_ranked.len() >= 2 {
-                let top_score = cached_ranked[0].0;
-                let close_floor = (top_score - 0.08).max((req.min_confidence * 0.85).min(0.60));
-                let mut close_matches: Vec<UiElement> = cached_ranked
-                    .iter()
-                    .filter(|(s, _, _)| *s >= close_floor)
-                    .map(|(s, el, _)| {
-                        let mut c = el.clone();
-                        c.confidence = s.clamp(0.0, 1.0);
-                        c.provenance = TierLevel::T0Classical;
-                        c
-                    })
-                    .collect();
-                if close_matches.len() >= 2 && top_score >= req.min_confidence {
-                    skip_t0_memory = true;
-                    if diff_report.changed_tile_ratio == 0.0 {
-                        apply_calibration_and_sanitize(
-                            &mut close_matches,
-                            &frame,
-                            state.homography.as_ref(),
-                        );
-                        route_trace.push(format!(
-                            "T0:scene_ambiguous matches={} top={:.3}",
-                            close_matches.len(),
-                            top_score
-                        ));
-                        let revision = state
-                            .store
-                            .latest()
-                            .map(|env| env.revision.clone())
-                            .ok_or_else(|| {
-                                EngineError::Internal(String::from("missing cached revision"))
-                            })?;
-                        let latency_us = started.elapsed().as_micros() as u64;
-                        state.last_tier_used = Some(TierLevel::T0Classical);
-                        state.last_latency_us = Some(latency_us);
-                        cached_ambiguous = Some(QueryApiResponse {
-                            result: QueryResult {
-                                status: QueryStatus::Ambiguous,
-                                revision,
-                                health: diff_report.health.clone(),
-                                candidates: close_matches,
-                                tier_used: TierLevel::T0Classical,
-                                route_trace: route_trace.clone(),
-                                latency_us,
-                            },
-                            memory_entries: state.memory.len(),
-                            memory_hits: state.memory_hits,
-                            calibrated: state.homography.is_some(),
-                            groups: Vec::new(),
-                            regions: Vec::new(),
-                        });
-                    }
-                }
-            }
-
-            let proposals = state.proposer.propose(frame.as_view(), None);
-            let mut mem_matches = if skip_t0_memory {
-                Vec::new()
-            } else {
-                // Probe known element boxes first: moved list rows land on them.
-                let hints: Vec<BoundingBox> = cached_scene_elements
-                    .iter()
-                    .map(|e| e.bounds)
-                    .chain(proposals.iter().map(|p| p.bounds))
-                    .collect();
-                state
-                    .memory
-                    .locate_with_hints(&req.target, frame.as_view(), 4, req.role_hint, &hints)
-            };
-            let mut from_persistent_memory = false;
-
-            if !skip_t0_memory && mem_matches.is_empty() {
-                let mut persistent = lock_ignore_poison(&self.persistent_icons);
-                let persistent_hits: Vec<_> = persistent
-                    .locate_with_role(&req.target, frame.as_view(), 4, req.role_hint)
-                    .into_iter()
-                    .filter(|m| m.ncc_score >= 0.90 && m.color_similarity >= 0.88)
-                    .collect();
-                if !persistent_hits.is_empty() {
-                    from_persistent_memory = true;
-                    mem_matches = persistent_hits;
-                }
-            }
-            if let Some(hint) = req.role_hint {
-                mem_matches.retain(|m| m.role == hint);
-            }
-
-            route_trace.push(format!(
-                "T0:memory_lookup entries={} matches={} persistent={} proposals={}",
-                state.memory.len(),
-                mem_matches.len(),
-                from_persistent_memory,
-                proposals.len()
-            ));
-
-            // Build Tier 0 candidates (VisualMemory hits take precedence; else static cached elements).
-            let mut candidates: Vec<UiElement> = Vec::new();
-            let mut features = DecisionFeatures {
-                changed_tile_ratio: diff_report.changed_tile_ratio,
-                motion_blur_score: diff_report.motion_blur_score,
-                occlusion_score: diff_report.occlusion_coverage,
-                glare_dark_ratio: diff_report.glare_dark_ratio,
-                ..DecisionFeatures::default()
-            };
-            let mut current_tier = TierLevel::T0Classical;
-            let mut top1_top2_margin = 0.0_f32;
-            let mut competing_above = 0usize;
-
-            if !mem_matches.is_empty() {
-                current_tier = TierLevel::T0Memory;
-                let m0 = &mem_matches[0];
-                top1_top2_margin = if mem_matches.len() >= 2 {
-                    (m0.combined_score - mem_matches[1].combined_score).max(0.0)
-                } else {
-                    m0.combined_score
-                };
-                competing_above = mem_matches
-                    .iter()
-                    .filter(|m| m.combined_score >= (req.min_confidence * 0.85).min(0.65))
-                    .count();
-
-                let overlapping_edge = proposals
-                    .iter()
-                    .find(|p| p.bounds.iou(&m0.bounds) > 0.25)
-                    .map(|p| p.edge_density)
-                    .unwrap_or(if m0.ncc_score > 0.85 { 0.72 } else { 0.35 });
-                let role_compat = match req.role_hint {
-                    Some(hint) if hint == m0.role => 1.0,
-                    Some(_) => 0.45,
-                    None => 0.90,
-                };
-                let sp = m0.bounds.safe_interior_point(2.0);
-                let hit_margin = sp
-                    .map(|p| (p.edge_margin_px / 12.0).clamp(0.0, 1.0))
-                    .unwrap_or(0.2);
-                let crop_adequacy = (m0.bounds.width.min(m0.bounds.height) / 24.0).clamp(0.0, 1.0);
-
-                features.memory_ncc_score = m0.ncc_score;
-                features.classical_edge_density = overlapping_edge;
-                features.aspect_ratio_compat = role_compat;
-                features.color_similarity = m0.color_similarity;
-                features.spatial_prior_proximity = (1.0 - m0.spatial_distance_norm).clamp(0.25, 1.0);
-                features.hit_margin_score = hit_margin;
-                features.top1_top2_margin = top1_top2_margin;
-                features.competing_candidates_norm =
-                    ((competing_above.saturating_sub(1)) as f32 / 4.0).clamp(0.0, 1.0);
-                features.crop_resolution_adequacy = crop_adequacy;
-
-                let slug: String = req
-                    .target
-                    .chars()
-                    .filter(|c| c.is_ascii_alphanumeric())
-                    .map(|c| c.to_ascii_lowercase())
-                    .collect();
-                let base_id = if slug.is_empty() {
-                    String::from("target")
-                } else {
-                    slug
-                };
-                for (idx, m) in mem_matches
-                    .iter()
-                    .filter(|m| m.combined_score >= 0.78)
-                    .enumerate()
-                {
-                    let safe_point = m.bounds.safe_interior_point(2.0);
-                    let id = if idx == 0 {
-                        format!("mem-{base_id}")
-                    } else {
-                        format!("mem-{base_id}-{idx}")
-                    };
-                    candidates.push(UiElement {
-                        id,
-                        role: m.role,
-                        label: m.label.clone().or_else(|| Some(req.target.clone())),
-                        bounds: m.bounds,
-                        safe_point,
-                        calibrated: None,
-                        confidence: m.combined_score.clamp(0.0, 1.0),
-                        provenance: TierLevel::T0Memory,
-                        state: None,
-                        // Memory matches only know the icon; take the parts (e.g. the caption)
-                        // from the same element in the current scene, when it's the same frame.
-                        parts: if diff_report.changed_tile_ratio == 0.0 {
-                            parts_from_scene(&m.bounds, &cached_scene_elements)
-                        } else {
-                            Vec::new()
-                        },
-                        group: None,
-                        region: None,
-                    });
-                }
+                let mut diff_report = state
+                    .tile_gate
+                    .evaluate_pending(frame.as_view(), frame_hash);
+                normalize_health_for_source(session.source.kind(), &mut diff_report);
                 route_trace.push(format!(
-                    "T0:memory_top ncc={:.3} color={:.3} combined={:.3} margin={:.3}",
-                    m0.ncc_score, m0.color_similarity, m0.combined_score, top1_top2_margin
+                    "T0:tile_diff changed={:.1}% dirty={} health={:?}",
+                    diff_report.changed_tile_ratio * 100.0,
+                    diff_report.dirty_regions.len(),
+                    diff_report.health
                 ));
-            } else if diff_report.dirty_regions.is_empty() {
-                // Static frame: check cached elements from latest observation before escalating.
-                if let Some(latest) = state.store.latest() {
-                    let mut raw_scored: Vec<(f32, UiElement, f32)> = latest
-                        .elements
+
+                let unchanged_t1_cached = diff_report.changed_tile_ratio == 0.0
+                    && state.last_tier1_observed_frame_hash == frame_hash
+                    && state.store.latest().is_some();
+                let cached_scene_elements: Vec<UiElement> = state
+                    .store
+                    .latest()
+                    .map(|env| env.elements.clone())
+                    .unwrap_or_default();
+
+                // Check cached scene elements BEFORE letting T0Memory short-circuit to a single Found:
+                // if >= 2 distinct elements match req.target within 0.08 of the top score, return Ambiguous!
+                let cached_ranked =
+                    rank_elements_for_query(&cached_scene_elements, &req, Some(frame.as_view()));
+                let mut skip_t0_memory = false;
+                let mut cached_ambiguous: Option<QueryApiResponse> = None;
+                if cached_ranked.len() >= 2 {
+                    let top_score = cached_ranked[0].0;
+                    let close_floor = (top_score - 0.08).max((req.min_confidence * 0.85).min(0.60));
+                    let mut close_matches: Vec<UiElement> = cached_ranked
                         .iter()
-                        .filter_map(|el| {
-                            if let Some(hint) = req.role_hint {
-                                if el.role != hint {
-                                    return None;
-                                }
-                            }
-                            let label = el.label.as_deref()?;
-                            // Answer from the cached scene only on an exact label: a fuzzy
-                            // near-miss ("Forgot password?" for "Password") escalates, where
-                            // Tier 1 ranks all candidates the way a cold query does.
-                            if !sight_core::label_agrees(&req.target, label) {
-                                return None;
-                            }
-                            let s = fuzzy_match_score(&req.target, label);
-                            if s >= 0.72 {
-                                let role_bonus = match req.role_hint {
-                                    Some(hint) if hint == el.role => 0.06,
-                                    Some(_) => -0.18,
-                                    None => 0.0,
-                                };
-                                let conf = (0.82 * s + 0.18 * el.confidence + role_bonus)
-                                    .clamp(0.0, 1.0);
-                                let mut cloned = localized_for_query(el, &req.target, Some(frame.as_view()));
-                                cloned.confidence = conf;
-                                cloned.provenance = TierLevel::T0Classical;
-                                Some((conf, cloned, s))
-                            } else {
-                                None
-                            }
+                        .filter(|(s, _, _)| *s >= close_floor)
+                        .map(|(s, el, _)| {
+                            let mut c = el.clone();
+                            c.confidence = s.clamp(0.0, 1.0);
+                            c.provenance = TierLevel::T0Classical;
+                            c
                         })
                         .collect();
-                    raw_scored.sort_by(|a, b| {
-                        let a_key = a.0
-                            + if !matches!(a.1.role, ElementRole::TextLabel | ElementRole::Unknown)
-                            {
-                                0.025
-                            } else {
-                                0.0
-                            };
-                        let b_key = b.0
-                            + if !matches!(b.1.role, ElementRole::TextLabel | ElementRole::Unknown)
-                            {
-                                0.025
-                            } else {
-                                0.0
-                            };
-                        b_key
-                            .total_cmp(&a_key)
-                            .then_with(|| b.0.total_cmp(&a.0))
-                            .then_with(|| a.1.id.cmp(&b.1.id))
-                    });
-
-                    let mut scored: Vec<(f32, UiElement, f32)> =
-                        Vec::with_capacity(raw_scored.len());
-                    for cand in raw_scored {
-                        if !scored
-                            .iter()
-                            .any(|(_, kept, _)| is_same_visual_element(&kept.bounds, &cand.1.bounds))
-                        {
-                            scored.push(cand);
+                    if close_matches.len() >= 2 && top_score >= req.min_confidence {
+                        skip_t0_memory = true;
+                        if diff_report.changed_tile_ratio == 0.0 {
+                            apply_calibration_and_sanitize(
+                                &mut close_matches,
+                                &frame,
+                                state.homography.as_ref(),
+                            );
+                            route_trace.push(format!(
+                                "T0:scene_ambiguous matches={} top={:.3}",
+                                close_matches.len(),
+                                top_score
+                            ));
+                            let revision = state
+                                .store
+                                .latest()
+                                .map(|env| env.revision.clone())
+                                .ok_or_else(|| {
+                                    EngineError::Internal(String::from("missing cached revision"))
+                                })?;
+                            let latency_us = started.elapsed().as_micros() as u64;
+                            state.last_tier_used = Some(TierLevel::T0Classical);
+                            state.last_latency_us = Some(latency_us);
+                            cached_ambiguous = Some(QueryApiResponse {
+                                result: QueryResult {
+                                    status: QueryStatus::Ambiguous,
+                                    revision,
+                                    health: diff_report.health.clone(),
+                                    candidates: close_matches,
+                                    tier_used: TierLevel::T0Classical,
+                                    route_trace: route_trace.clone(),
+                                    latency_us,
+                                },
+                                memory_entries: state.memory.len(),
+                                memory_hits: state.memory_hits,
+                                calibrated: state.homography.is_some(),
+                                groups: Vec::new(),
+                                regions: Vec::new(),
+                            });
                         }
                     }
+                }
 
-                    if !scored.is_empty() {
-                        let (s0, ref best_el, ocr_s0) = scored[0];
-                        top1_top2_margin = if scored.len() >= 2 {
-                            (s0 - scored[1].0).max(0.0)
-                        } else {
-                            s0
-                        };
-                        competing_above = scored
-                            .iter()
-                            .filter(|(s, _, _)| *s >= (req.min_confidence * 0.85).min(0.65))
-                            .count();
+                let proposals = state.proposer.propose(frame.as_view(), None);
+                let mut mem_matches = if skip_t0_memory {
+                    Vec::new()
+                } else {
+                    // Probe known element boxes first: moved list rows land on them.
+                    let hints: Vec<BoundingBox> = cached_scene_elements
+                        .iter()
+                        .map(|e| e.bounds)
+                        .chain(proposals.iter().map(|p| p.bounds))
+                        .collect();
+                    state.memory.locate_with_hints(
+                        &req.target,
+                        frame.as_view(),
+                        4,
+                        req.role_hint,
+                        &hints,
+                    )
+                };
+                let mut from_persistent_memory = false;
 
-                        let overlapping_edge = proposals
-                            .iter()
-                            .find(|p| p.bounds.iou(&best_el.bounds) > 0.25)
-                            .map(|p| p.edge_density)
-                            .unwrap_or(0.70);
-                        let role_compat = match req.role_hint {
-                            Some(hint) if hint == best_el.role => 1.0,
-                            Some(_) => 0.45,
-                            None => 0.92,
-                        };
-                        let sp = best_el
-                            .safe_point
-                            .or_else(|| best_el.bounds.safe_interior_point(2.0));
-                        let hit_margin = sp
-                            .map(|p| (p.edge_margin_px / 12.0).clamp(0.0, 1.0))
-                            .unwrap_or(0.5);
-                        let crop_adequacy =
-                            (best_el.bounds.width.min(best_el.bounds.height) / 24.0)
-                                .clamp(0.35, 1.0);
-
-                        features.classical_edge_density = overlapping_edge;
-                        features.aspect_ratio_compat = role_compat;
-                        features.spatial_prior_proximity = 0.90;
-                        features.tier1_detector_score = best_el.confidence;
-                        features.tier1_ocr_match_score = ocr_s0;
-                        features.label_association_score = s0;
-                        features.hit_margin_score = hit_margin;
-                        features.top1_top2_margin = top1_top2_margin;
-                        features.competing_candidates_norm =
-                            ((competing_above.saturating_sub(1)) as f32 / 4.0).clamp(0.0, 1.0);
-                        features.crop_resolution_adequacy = crop_adequacy;
-
-                        candidates = scored.into_iter().take(4).map(|(_, el, _)| el).collect();
-                        route_trace.push(format!(
-                            "T0:static_cache_hit candidates={} top={:.3} margin={:.3}",
-                            candidates.len(),
-                            s0,
-                            top1_top2_margin
-                        ));
+                if !skip_t0_memory && mem_matches.is_empty() {
+                    let mut persistent = lock_ignore_poison(&self.persistent_icons);
+                    let persistent_hits: Vec<_> = persistent
+                        .locate_with_role(&req.target, frame.as_view(), 4, req.role_hint)
+                        .into_iter()
+                        .filter(|m| m.ncc_score >= 0.90 && m.color_similarity >= 0.88)
+                        .collect();
+                    if !persistent_hits.is_empty() {
+                        from_persistent_memory = true;
+                        mem_matches = persistent_hits;
                     }
                 }
-            }
+                if let Some(hint) = req.role_hint {
+                    mem_matches.retain(|m| m.role == hint);
+                }
 
-            let candidate_rois = if !candidates.is_empty() {
-                candidates.iter().map(|c| c.bounds).collect()
-            } else {
-                build_tier1_rois(&frame, &proposals, &diff_report.dirty_regions, true)
-            };
+                route_trace.push(format!(
+                    "T0:memory_lookup entries={} matches={} persistent={} proposals={}",
+                    state.memory.len(),
+                    mem_matches.len(),
+                    from_persistent_memory,
+                    proposals.len()
+                ));
 
-            let ctx = DecisionContext {
-                health: diff_report.health.clone(),
-                target_bounds: candidates.first().map(|c| c.bounds),
-                candidate_rois,
-                current_tier,
-                min_confidence: req.min_confidence,
-                max_tier: req.max_tier,
-                top1_top2_margin,
-                competing_above_threshold: competing_above,
-            };
+                // Build Tier 0 candidates (VisualMemory hits take precedence; else static cached elements).
+                let mut candidates: Vec<UiElement> = Vec::new();
+                let mut features = DecisionFeatures {
+                    changed_tile_ratio: diff_report.changed_tile_ratio,
+                    motion_blur_score: diff_report.motion_blur_score,
+                    occlusion_score: diff_report.occlusion_coverage,
+                    glare_dark_ratio: diff_report.glare_dark_ratio,
+                    ..DecisionFeatures::default()
+                };
+                let mut current_tier = TierLevel::T0Classical;
+                let mut top1_top2_margin = 0.0_f32;
+                let mut competing_above = 0usize;
 
-            let decision = state.router.evaluate(&features, &ctx);
-            route_trace.push(format!(
-                "T0:router conf={:.3} action={:?} reason=\"{}\"",
-                decision.confidence, decision.action, decision.reason
-            ));
+                if !mem_matches.is_empty() {
+                    current_tier = TierLevel::T0Memory;
+                    let m0 = &mem_matches[0];
+                    top1_top2_margin = if mem_matches.len() >= 2 {
+                        (m0.combined_score - mem_matches[1].combined_score).max(0.0)
+                    } else {
+                        m0.combined_score
+                    };
+                    competing_above = mem_matches
+                        .iter()
+                        .filter(|m| m.combined_score >= (req.min_confidence * 0.85).min(0.65))
+                        .count();
 
-            Ok((
-                diff_report,
-                candidates,
-                decision,
-                current_tier,
-                proposals,
-                unchanged_t1_cached,
-                cached_scene_elements,
-                cached_ambiguous,
-            ))
+                    let overlapping_edge = proposals
+                        .iter()
+                        .find(|p| p.bounds.iou(&m0.bounds) > 0.25)
+                        .map(|p| p.edge_density)
+                        .unwrap_or(if m0.ncc_score > 0.85 { 0.72 } else { 0.35 });
+                    let role_compat = match req.role_hint {
+                        Some(hint) if hint == m0.role => 1.0,
+                        Some(_) => 0.45,
+                        None => 0.90,
+                    };
+                    let sp = m0.bounds.safe_interior_point(2.0);
+                    let hit_margin = sp
+                        .map(|p| (p.edge_margin_px / 12.0).clamp(0.0, 1.0))
+                        .unwrap_or(0.2);
+                    let crop_adequacy =
+                        (m0.bounds.width.min(m0.bounds.height) / 24.0).clamp(0.0, 1.0);
+
+                    features.memory_ncc_score = m0.ncc_score;
+                    features.classical_edge_density = overlapping_edge;
+                    features.aspect_ratio_compat = role_compat;
+                    features.color_similarity = m0.color_similarity;
+                    features.spatial_prior_proximity =
+                        (1.0 - m0.spatial_distance_norm).clamp(0.25, 1.0);
+                    features.hit_margin_score = hit_margin;
+                    features.top1_top2_margin = top1_top2_margin;
+                    features.competing_candidates_norm =
+                        ((competing_above.saturating_sub(1)) as f32 / 4.0).clamp(0.0, 1.0);
+                    features.crop_resolution_adequacy = crop_adequacy;
+
+                    let slug: String = req
+                        .target
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric())
+                        .map(|c| c.to_ascii_lowercase())
+                        .collect();
+                    let base_id = if slug.is_empty() {
+                        String::from("target")
+                    } else {
+                        slug
+                    };
+                    for (idx, m) in mem_matches
+                        .iter()
+                        .filter(|m| m.combined_score >= 0.78)
+                        .enumerate()
+                    {
+                        let safe_point = m.bounds.safe_interior_point(2.0);
+                        let id = if idx == 0 {
+                            format!("mem-{base_id}")
+                        } else {
+                            format!("mem-{base_id}-{idx}")
+                        };
+                        candidates.push(UiElement {
+                            id,
+                            role: m.role,
+                            label: m.label.clone().or_else(|| Some(req.target.clone())),
+                            bounds: m.bounds,
+                            safe_point,
+                            calibrated: None,
+                            confidence: m.combined_score.clamp(0.0, 1.0),
+                            provenance: TierLevel::T0Memory,
+                            state: None,
+                            // Memory matches only know the icon; take the parts (e.g. the caption)
+                            // from the same element in the current scene, when it's the same frame.
+                            parts: if diff_report.changed_tile_ratio == 0.0 {
+                                parts_from_scene(&m.bounds, &cached_scene_elements)
+                            } else {
+                                Vec::new()
+                            },
+                            group: None,
+                            region: None,
+                        });
+                    }
+                    route_trace.push(format!(
+                        "T0:memory_top ncc={:.3} color={:.3} combined={:.3} margin={:.3}",
+                        m0.ncc_score, m0.color_similarity, m0.combined_score, top1_top2_margin
+                    ));
+                } else if diff_report.dirty_regions.is_empty() {
+                    // Static frame: check cached elements from latest observation before escalating.
+                    if let Some(latest) = state.store.latest() {
+                        let mut raw_scored: Vec<(f32, UiElement, f32)> = latest
+                            .elements
+                            .iter()
+                            .filter_map(|el| {
+                                if let Some(hint) = req.role_hint {
+                                    if el.role != hint {
+                                        return None;
+                                    }
+                                }
+                                let label = el.label.as_deref()?;
+                                // Answer from the cached scene only on an exact label: a fuzzy
+                                // near-miss ("Forgot password?" for "Password") escalates, where
+                                // Tier 1 ranks all candidates the way a cold query does.
+                                if !sight_core::label_agrees(&req.target, label) {
+                                    return None;
+                                }
+                                let s = fuzzy_match_score(&req.target, label);
+                                if s >= 0.72 {
+                                    let role_bonus = match req.role_hint {
+                                        Some(hint) if hint == el.role => 0.06,
+                                        Some(_) => -0.18,
+                                        None => 0.0,
+                                    };
+                                    let conf = (0.82 * s + 0.18 * el.confidence + role_bonus)
+                                        .clamp(0.0, 1.0);
+                                    let mut cloned =
+                                        localized_for_query(el, &req.target, Some(frame.as_view()));
+                                    cloned.confidence = conf;
+                                    cloned.provenance = TierLevel::T0Classical;
+                                    Some((conf, cloned, s))
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect();
+                        raw_scored.sort_by(|a, b| {
+                            let a_key = a.0
+                                + if !matches!(
+                                    a.1.role,
+                                    ElementRole::TextLabel | ElementRole::Unknown
+                                ) {
+                                    0.025
+                                } else {
+                                    0.0
+                                };
+                            let b_key = b.0
+                                + if !matches!(
+                                    b.1.role,
+                                    ElementRole::TextLabel | ElementRole::Unknown
+                                ) {
+                                    0.025
+                                } else {
+                                    0.0
+                                };
+                            b_key
+                                .total_cmp(&a_key)
+                                .then_with(|| b.0.total_cmp(&a.0))
+                                .then_with(|| a.1.id.cmp(&b.1.id))
+                        });
+
+                        let mut scored: Vec<(f32, UiElement, f32)> =
+                            Vec::with_capacity(raw_scored.len());
+                        for cand in raw_scored {
+                            if !scored.iter().any(|(_, kept, _)| {
+                                is_same_visual_element(&kept.bounds, &cand.1.bounds)
+                            }) {
+                                scored.push(cand);
+                            }
+                        }
+
+                        if !scored.is_empty() {
+                            let (s0, ref best_el, ocr_s0) = scored[0];
+                            top1_top2_margin = if scored.len() >= 2 {
+                                (s0 - scored[1].0).max(0.0)
+                            } else {
+                                s0
+                            };
+                            competing_above = scored
+                                .iter()
+                                .filter(|(s, _, _)| *s >= (req.min_confidence * 0.85).min(0.65))
+                                .count();
+
+                            let overlapping_edge = proposals
+                                .iter()
+                                .find(|p| p.bounds.iou(&best_el.bounds) > 0.25)
+                                .map(|p| p.edge_density)
+                                .unwrap_or(0.70);
+                            let role_compat = match req.role_hint {
+                                Some(hint) if hint == best_el.role => 1.0,
+                                Some(_) => 0.45,
+                                None => 0.92,
+                            };
+                            let sp = best_el
+                                .safe_point
+                                .or_else(|| best_el.bounds.safe_interior_point(2.0));
+                            let hit_margin = sp
+                                .map(|p| (p.edge_margin_px / 12.0).clamp(0.0, 1.0))
+                                .unwrap_or(0.5);
+                            let crop_adequacy = (best_el.bounds.width.min(best_el.bounds.height)
+                                / 24.0)
+                                .clamp(0.35, 1.0);
+
+                            features.classical_edge_density = overlapping_edge;
+                            features.aspect_ratio_compat = role_compat;
+                            features.spatial_prior_proximity = 0.90;
+                            features.tier1_detector_score = best_el.confidence;
+                            features.tier1_ocr_match_score = ocr_s0;
+                            features.label_association_score = s0;
+                            features.hit_margin_score = hit_margin;
+                            features.top1_top2_margin = top1_top2_margin;
+                            features.competing_candidates_norm =
+                                ((competing_above.saturating_sub(1)) as f32 / 4.0).clamp(0.0, 1.0);
+                            features.crop_resolution_adequacy = crop_adequacy;
+
+                            candidates = scored.into_iter().take(4).map(|(_, el, _)| el).collect();
+                            route_trace.push(format!(
+                                "T0:static_cache_hit candidates={} top={:.3} margin={:.3}",
+                                candidates.len(),
+                                s0,
+                                top1_top2_margin
+                            ));
+                        }
+                    }
+                }
+
+                let candidate_rois = if !candidates.is_empty() {
+                    candidates.iter().map(|c| c.bounds).collect()
+                } else {
+                    build_tier1_rois(&frame, &proposals, &diff_report.dirty_regions, true)
+                };
+
+                let ctx = DecisionContext {
+                    health: diff_report.health.clone(),
+                    target_bounds: candidates.first().map(|c| c.bounds),
+                    candidate_rois,
+                    current_tier,
+                    min_confidence: req.min_confidence,
+                    max_tier: req.max_tier,
+                    top1_top2_margin,
+                    competing_above_threshold: competing_above,
+                };
+
+                let decision = state.router.evaluate(&features, &ctx);
+                route_trace.push(format!(
+                    "T0:router conf={:.3} action={:?} reason=\"{}\"",
+                    decision.confidence, decision.action, decision.reason
+                ));
+
+                Ok((
+                    diff_report,
+                    candidates,
+                    decision,
+                    current_tier,
+                    proposals,
+                    unchanged_t1_cached,
+                    cached_scene_elements,
+                    cached_ambiguous,
+                ))
             })?
         };
 
@@ -1577,9 +1608,9 @@ impl SightEngine {
                     })
                 }
             };
-            let (mut detected, scene) = t1_job
-                .await
-                .map_err(|err| EngineError::Internal(format!("tier1 query task failed: {err}")))??;
+            let (mut detected, scene) = t1_job.await.map_err(|err| {
+                EngineError::Internal(format!("tier1 query task failed: {err}"))
+            })??;
             profile_stage("t1-done", started);
             if let Some((scene, stats)) = scene {
                 route_trace.push(scene_trace(&stats));
@@ -1620,38 +1651,39 @@ impl SightEngine {
                 ..DecisionFeatures::default()
             };
 
-            let (top1_top2_margin, competing_above, top_ocr) = if let Some((best_score, best_el, ocr_s)) =
-                ranked.first()
-            {
-                let margin = if ranked.len() >= 2 {
-                    (*best_score - ranked[1].0).max(0.0)
+            let (top1_top2_margin, competing_above, top_ocr) =
+                if let Some((best_score, best_el, ocr_s)) = ranked.first() {
+                    let margin = if ranked.len() >= 2 {
+                        (*best_score - ranked[1].0).max(0.0)
+                    } else {
+                        *best_score
+                    };
+                    let competing = ranked
+                        .iter()
+                        .filter(|(s, _, _)| *s >= (req.min_confidence * 0.85).min(0.60))
+                        .count();
+                    let sp = best_el
+                        .safe_point
+                        .or_else(|| best_el.bounds.safe_interior_point(2.0));
+                    let hit_margin = sp
+                        .map(|p| (p.edge_margin_px / 12.0).clamp(0.0, 1.0))
+                        .unwrap_or(0.2);
+                    let crop_adequacy =
+                        (best_el.bounds.width.min(best_el.bounds.height) / 24.0).clamp(0.0, 1.0);
+
+                    features.tier1_detector_score = best_el.confidence;
+                    features.tier1_ocr_match_score = *ocr_s;
+                    features.label_association_score = *best_score;
+                    features.hit_margin_score = hit_margin;
+                    features.top1_top2_margin = margin;
+                    features.competing_candidates_norm =
+                        ((competing.saturating_sub(1)) as f32 / 4.0).clamp(0.0, 1.0);
+                    features.crop_resolution_adequacy = crop_adequacy;
+
+                    (margin, competing, *ocr_s)
                 } else {
-                    *best_score
+                    (0.0, 0, 0.0)
                 };
-                let competing = ranked
-                    .iter()
-                    .filter(|(s, _, _)| *s >= (req.min_confidence * 0.85).min(0.60))
-                    .count();
-                let sp = best_el.safe_point.or_else(|| best_el.bounds.safe_interior_point(2.0));
-                let hit_margin = sp
-                    .map(|p| (p.edge_margin_px / 12.0).clamp(0.0, 1.0))
-                    .unwrap_or(0.2);
-                let crop_adequacy =
-                    (best_el.bounds.width.min(best_el.bounds.height) / 24.0).clamp(0.0, 1.0);
-
-                features.tier1_detector_score = best_el.confidence;
-                features.tier1_ocr_match_score = *ocr_s;
-                features.label_association_score = *best_score;
-                features.hit_margin_score = hit_margin;
-                features.top1_top2_margin = margin;
-                features.competing_candidates_norm =
-                    ((competing.saturating_sub(1)) as f32 / 4.0).clamp(0.0, 1.0);
-                features.crop_resolution_adequacy = crop_adequacy;
-
-                (margin, competing, *ocr_s)
-            } else {
-                (0.0, 0, 0.0)
-            };
 
             let candidate_rois: Vec<BoundingBox> = if !ranked.is_empty() {
                 ranked.iter().take(6).map(|(_, el, _)| el.bounds).collect()
@@ -1770,10 +1802,8 @@ impl SightEngine {
                             // and a wrong answer saved there would be reused everywhere.
                             if status == QueryStatus::Found {
                                 if let Some(best) = vlm_candidates.first() {
-                                    let learned_label = best
-                                        .label
-                                        .clone()
-                                        .unwrap_or_else(|| req.target.clone());
+                                    let learned_label =
+                                        best.label.clone().unwrap_or_else(|| req.target.clone());
                                     let remembered = state.memory.remember(
                                         &req.target,
                                         frame.as_view(),
@@ -1893,11 +1923,8 @@ impl SightEngine {
             }
         }
 
-        let mut published_elements = merge_roi_elements_with_cached(
-            state.store.latest(),
-            all_t1_elements,
-            &tier1_rois,
-        );
+        let mut published_elements =
+            merge_roi_elements_with_cached(state.store.latest(), all_t1_elements, &tier1_rois);
         apply_calibration_and_sanitize(&mut published_elements, &frame, state.homography.as_ref());
         let envelope = publish_and_broadcast(
             &mut state,
@@ -1969,9 +1996,7 @@ impl SightEngine {
     }
 }
 
-async fn capture_session_frame(
-    session: &ObservationSession,
-) -> Result<Arc<RawFrame>, EngineError> {
+async fn capture_session_frame(session: &ObservationSession) -> Result<Arc<RawFrame>, EngineError> {
     if session.source.kind() == SourceKind::Push {
         let state = session.state.lock().await;
         if let Some(frame) = &state.last_frame {
@@ -2019,10 +2044,9 @@ fn build_tier1_rois(
 
     for region in extra_regions.iter().take(12) {
         if let Some(padded) = expand_and_clamp(region, pad, frame.width, frame.height) {
-            if !rois
-                .iter()
-                .any(|existing| existing.iou(&padded) > 0.85 || is_mostly_contained(&padded, existing))
-            {
+            if !rois.iter().any(|existing| {
+                existing.iou(&padded) > 0.85 || is_mostly_contained(&padded, existing)
+            }) {
                 rois.push(padded);
             }
         }
@@ -2030,10 +2054,9 @@ fn build_tier1_rois(
 
     for prop in proposals.iter().take(16) {
         if let Some(padded) = expand_and_clamp(&prop.bounds, pad, frame.width, frame.height) {
-            if !rois
-                .iter()
-                .any(|existing| existing.iou(&padded) > 0.85 || is_mostly_contained(&padded, existing))
-            {
+            if !rois.iter().any(|existing| {
+                existing.iou(&padded) > 0.85 || is_mostly_contained(&padded, existing)
+            }) {
                 rois.push(padded);
             }
         }
@@ -2060,7 +2083,9 @@ fn scene_trace(stats: &SceneStats) -> String {
         stats.changed_fraction * 100.0,
         stats.processed_fraction * 100.0,
         stats.regions.len(),
-        stats.scroll_dy.map_or_else(|| String::from("-"), |d| d.to_string()),
+        stats
+            .scroll_dy
+            .map_or_else(|| String::from("-"), |d| d.to_string()),
         stats.work.total_flops as f64 / 1e9
     )
 }
@@ -2102,7 +2127,10 @@ fn perceived_all_changes(
 fn profile_stage(stage: &str, started: Instant) {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *ON.get_or_init(|| std::env::var_os("SIGHT_PROFILE").is_some()) {
-        eprintln!("[q]  {stage:<10} {:>8.1} ms", started.elapsed().as_secs_f64() * 1000.0);
+        eprintln!(
+            "[q]  {stage:<10} {:>8.1} ms",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
     }
 }
 
@@ -2289,7 +2317,12 @@ fn rank_elements_for_query(
         // better label box than the detector gives; see bench/edge/NOTES.md.)
         let is_control = matches!(
             el.role,
-            ElementRole::Toggle | ElementRole::Checkbox | ElementRole::Slider | ElementRole::TextBox | ElementRole::Dropdown | ElementRole::Radio
+            ElementRole::Toggle
+                | ElementRole::Checkbox
+                | ElementRole::Slider
+                | ElementRole::TextBox
+                | ElementRole::Dropdown
+                | ElementRole::Radio
         );
         if !is_control && ocr_score > 0.0 && names_control {
             combined *= 0.75;
@@ -2302,16 +2335,25 @@ fn rank_elements_for_query(
         }
 
         if combined >= 0.35 {
-            ranked.push((combined, localized_for_query(el, &req.target, frame), ocr_score));
+            ranked.push((
+                combined,
+                localized_for_query(el, &req.target, frame),
+                ocr_score,
+            ));
         }
     }
 
-    let has_dialog_cand = ranked
-        .iter()
-        .any(|(_, e, _)| e.region.as_deref().is_some_and(|r| r.starts_with("dialog@")));
+    let has_dialog_cand = ranked.iter().any(|(_, e, _)| {
+        e.region
+            .as_deref()
+            .is_some_and(|r| r.starts_with("dialog@"))
+    });
     if has_dialog_cand {
         for (score, e, _) in &mut ranked {
-            if e.region.as_deref().is_some_and(|r| r.starts_with("dialog@")) {
+            if e.region
+                .as_deref()
+                .is_some_and(|r| r.starts_with("dialog@"))
+            {
                 *score = (*score + 0.08).clamp(0.0, 1.0);
             } else {
                 *score = (*score * 0.82).clamp(0.0, 1.0);
@@ -2452,8 +2494,12 @@ fn matched_text_subbox(
         let words = word_char_ranges(&chars);
         let runs = ink_runs(frame, &b);
         if words.len() >= 2 && runs.len() >= 2 {
-            let w0 = words.iter().position(|&(s, e)| first_char >= s && first_char < e)?;
-            let w1 = words.iter().position(|&(s, e)| last_char >= s && last_char < e)?;
+            let w0 = words
+                .iter()
+                .position(|&(s, e)| first_char >= s && first_char < e)?;
+            let w1 = words
+                .iter()
+                .position(|&(s, e)| last_char >= s && last_char < e)?;
             let map = align_words_to_runs(&chars, &words, &runs);
             if let (Some(r0), Some(r1)) = (map[w0], map[w1]) {
                 let pad = (b.height * 0.15).max(1.0);
@@ -2943,7 +2989,13 @@ fn map_calibrated_bounds(h: &Homography3x3, bounds: &BoundingBox) -> Option<Boun
         min_y = min_y.min(cy);
         max_y = max_y.max(cy);
     }
-    BoundingBox::new(min_x, min_y, (max_x - min_x).max(0.01), (max_y - min_y).max(0.01)).ok()
+    BoundingBox::new(
+        min_x,
+        min_y,
+        (max_x - min_x).max(0.01),
+        (max_y - min_y).max(0.01),
+    )
+    .ok()
 }
 
 fn now_epoch_ms() -> u64 {

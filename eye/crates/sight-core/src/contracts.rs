@@ -123,7 +123,9 @@ impl BoundingBox {
             ));
         }
         if !(x + width).is_finite() || !(y + height).is_finite() {
-            return Err(CoreError::InvalidBounds("box right/bottom edge must be finite"));
+            return Err(CoreError::InvalidBounds(
+                "box right/bottom edge must be finite",
+            ));
         }
         Ok(Self {
             x,
@@ -333,7 +335,12 @@ impl ElementPart {
         let safe_point = bounds
             .safe_interior_point(1.0)
             .or_else(|| bounds.safe_interior_point(0.0));
-        Self { kind, label, bounds, safe_point }
+        Self {
+            kind,
+            label,
+            bounds,
+            safe_point,
+        }
     }
 }
 

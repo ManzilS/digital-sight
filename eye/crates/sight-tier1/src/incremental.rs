@@ -63,8 +63,7 @@ pub(crate) fn changed_regions(prev: &RawFrame, cur: &RawFrame) -> Option<(Vec<Bo
                 let x1 = ((tx + 1) * DIFF_TILE as usize * 4).min(row_bytes);
                 let (a, b) = (&a_row[x0..x1], &b_row[x0..x1]);
                 if a != b
-                    && a
-                        .iter()
+                    && a.iter()
                         .zip(b)
                         .any(|(&p, &q)| p.abs_diff(q) > DIFF_THRESHOLD)
                 {
@@ -115,7 +114,10 @@ pub(crate) fn changed_regions(prev: &RawFrame, cur: &RawFrame) -> Option<(Vec<Bo
 }
 
 fn touches(a: &BoundingBox, b: &BoundingBox, gap: f32) -> bool {
-    a.x <= b.right() + gap && b.x <= a.right() + gap && a.y <= b.bottom() + gap && b.y <= a.bottom() + gap
+    a.x <= b.right() + gap
+        && b.x <= a.right() + gap
+        && a.y <= b.bottom() + gap
+        && b.y <= a.bottom() + gap
 }
 
 /// Strictly overlapping (positive area).
@@ -177,12 +179,20 @@ pub(crate) fn plan_regions(
 ) -> Vec<BoundingBox> {
     let cap = frame_w as f32 * frame_h as f32 * MAX_GROW_BOX_FRACTION;
     let dirty_share = |b: &BoundingBox| {
-        let changed: f32 = dirty.iter().filter_map(|d| d.intersection(b)).map(|i| i.area()).sum();
+        let changed: f32 = dirty
+            .iter()
+            .filter_map(|d| d.intersection(b))
+            .map(|i| i.area())
+            .sum();
         changed / b.area().max(1.0)
     };
     let growable: Vec<&BoundingBox> = cached_lines
         .iter()
-        .chain(cached_controls.iter().filter(|b| min_control_share.is_none_or(|m| dirty_share(b) >= m)))
+        .chain(
+            cached_controls
+                .iter()
+                .filter(|b| min_control_share.is_none_or(|m| dirty_share(b) >= m)),
+        )
         .filter(|b| b.area() <= cap)
         .collect();
     let mut regions: Vec<BoundingBox> = dirty
@@ -193,7 +203,9 @@ pub(crate) fn plan_regions(
         let mut grew = false;
         for r in &mut regions {
             for b in &growable {
-                if overlaps(r, b) && (b.x < r.x || b.y < r.y || b.right() > r.right() || b.bottom() > r.bottom()) {
+                if overlaps(r, b)
+                    && (b.x < r.x || b.y < r.y || b.right() > r.right() || b.bottom() > r.bottom())
+                {
                     *r = r.union(b);
                     grew = true;
                 }
@@ -215,7 +227,11 @@ pub(crate) fn plan_regions(
 
 /// UI detector windows covering `region` at the scale the full frame is detected at: the
 /// whole frame for frames the detector reads in one pass, else SAHI-sized windows.
-pub(crate) fn detector_windows(region: &BoundingBox, frame_w: u32, frame_h: u32) -> Vec<BoundingBox> {
+pub(crate) fn detector_windows(
+    region: &BoundingBox,
+    frame_w: u32,
+    frame_h: u32,
+) -> Vec<BoundingBox> {
     let (fw, fh) = (frame_w as f32, frame_h as f32);
     if fw <= SAHI_TRIGGER_DIM && fh <= SAHI_TRIGGER_DIM {
         return BoundingBox::new(0.0, 0.0, fw, fh).into_iter().collect();
@@ -242,7 +258,11 @@ pub(crate) struct Scroll {
 /// Finds a scroll explaining most of the change: the band is the changed area's bounding
 /// box, and `dy` is the row offset most of its (non-blank) rows agree on, from exact row
 /// hashes over the band's columns.
-pub(crate) fn detect_scroll(prev: &RawFrame, cur: &RawFrame, dirty: &[BoundingBox]) -> Option<Scroll> {
+pub(crate) fn detect_scroll(
+    prev: &RawFrame,
+    cur: &RawFrame,
+    dirty: &[BoundingBox],
+) -> Option<Scroll> {
     let first = dirty.first()?;
     let u = dirty.iter().skip(1).fold(*first, |a, b| a.union(b));
     if u.height < 64.0 || u.width < 64.0 {
@@ -270,7 +290,8 @@ pub(crate) fn detect_scroll(prev: &RawFrame, cur: &RawFrame, dirty: &[BoundingBo
         }
         Some(h)
     };
-    let mut prev_rows: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
+    let mut prev_rows: std::collections::HashMap<u64, Vec<usize>> =
+        std::collections::HashMap::new();
     for y in y0..y1 {
         if let Some(h) = hash_row(prev, y) {
             prev_rows.entry(h).or_default().push(y);
@@ -293,7 +314,11 @@ pub(crate) fn detect_scroll(prev: &RawFrame, cur: &RawFrame, dirty: &[BoundingBo
         }
     }
     let (dy, n) = votes.into_iter().max_by_key(|&(dy, n)| (n, -dy.abs()))?;
-    (n >= 16 && n * 2 >= textured).then(|| Scroll { band: u, dy, moved_rows: Vec::new() })
+    (n >= 16 && n * 2 >= textured).then(|| Scroll {
+        band: u,
+        dy,
+        moved_rows: Vec::new(),
+    })
 }
 
 /// The previous frame with the band moved by the scroll, row by row where the moved row
@@ -324,7 +349,8 @@ pub(crate) fn scrolled_frame(prev: &RawFrame, cur: &RawFrame, s: &mut Scroll) ->
 /// it lands on was moved, is dropped when it would leave the band, and otherwise stays.
 pub(crate) fn scroll_box(b: &BoundingBox, s: &Scroll) -> Option<BoundingBox> {
     let band = &s.band;
-    let inside = b.x >= band.x && b.right() <= band.right() && b.y >= band.y && b.bottom() <= band.bottom();
+    let inside =
+        b.x >= band.x && b.right() <= band.right() && b.y >= band.y && b.bottom() <= band.bottom();
     if !inside {
         return Some(*b);
     }
@@ -332,7 +358,10 @@ pub(crate) fn scroll_box(b: &BoundingBox, s: &Scroll) -> Option<BoundingBox> {
     if y < band.y || y + b.height > band.bottom() {
         return None;
     }
-    let (r0, r1) = (y.floor().max(0.0) as usize, ((y + b.height).ceil() as usize).min(s.moved_rows.len()));
+    let (r0, r1) = (
+        y.floor().max(0.0) as usize,
+        ((y + b.height).ceil() as usize).min(s.moved_rows.len()),
+    );
     if r0 < r1 && s.moved_rows[r0..r1].iter().all(|&m| m) {
         BoundingBox::new(b.x, y, b.width, b.height).ok()
     } else {
@@ -393,14 +422,20 @@ pub(crate) fn plan_mosaics(
     let (cw, ch) = if fw as f32 <= SAHI_TRIGGER_DIM && fh as f32 <= SAHI_TRIGGER_DIM {
         (fw, fh)
     } else {
-        (SAHI_TILE_W.min(fw as f32) as u32, SAHI_TILE_H.min(fh as f32) as u32)
+        (
+            SAHI_TILE_W.min(fw as f32) as u32,
+            SAHI_TILE_H.min(fh as f32) as u32,
+        )
     };
     let mut crops: Vec<BoundingBox> = Vec::new();
     let mut too_big = Vec::new();
     for r in regions {
         let c = pad_box(r, MOSAIC_CONTEXT, fw, fh);
         let (x0, y0) = (c.x.floor().max(0.0), c.y.floor().max(0.0));
-        let (x1, y1) = (c.right().ceil().min(fw as f32), c.bottom().ceil().min(fh as f32));
+        let (x1, y1) = (
+            c.right().ceil().min(fw as f32),
+            c.bottom().ceil().min(fh as f32),
+        );
         let Ok(c) = BoundingBox::new(x0, y0, x1 - x0, y1 - y0) else {
             continue;
         };
@@ -436,7 +471,11 @@ pub(crate) fn plan_mosaics(
         let mut done = false;
         for (shelves, placed) in &mut layouts {
             for shelf in shelves.iter_mut() {
-                let x = if shelf.2 == 0 { 0 } else { shelf.2 + MOSAIC_GAP };
+                let x = if shelf.2 == 0 {
+                    0
+                } else {
+                    shelf.2 + MOSAIC_GAP
+                };
                 if h <= shelf.1 && x + w <= cw {
                     placed.push((c, (x, shelf.0)));
                     shelf.2 = x + w;
@@ -525,9 +564,10 @@ pub(crate) fn merge_detections(
 ) -> Vec<RawDetection> {
     let touches_dirty = |b: &BoundingBox| dirty.iter().any(|d| overlaps(d, b));
     let inside_region = |b: &BoundingBox| {
-        regions
-            .iter()
-            .any(|r| b.intersection(r).is_some_and(|i| i.area() >= 0.9 * b.area()))
+        regions.iter().any(|r| {
+            b.intersection(r)
+                .is_some_and(|i| i.area() >= 0.9 * b.area())
+        })
     };
     let mut out: Vec<RawDetection> = cached
         .iter()
@@ -632,18 +672,33 @@ mod tests {
         assert!(frac2 < frac * 0.2, "{frac2} vs {frac}");
         assert!(dirty2.iter().all(|d| d.y >= 560.0), "{dirty2:?}");
         // A text line inside the band moves with it; one leaving the band is dropped.
-        assert_eq!(scroll_box(&bb(120.0, 300.0, 80.0, 20.0), &s), Some(bb(120.0, 270.0, 80.0, 20.0)));
+        assert_eq!(
+            scroll_box(&bb(120.0, 300.0, 80.0, 20.0), &s),
+            Some(bb(120.0, 270.0, 80.0, 20.0))
+        );
         assert_eq!(scroll_box(&bb(120.0, 100.0, 80.0, 20.0), &s), None);
-        assert_eq!(scroll_box(&bb(10.0, 10.0, 80.0, 20.0), &s), Some(bb(10.0, 10.0, 80.0, 20.0)));
+        assert_eq!(
+            scroll_box(&bb(10.0, 10.0, 80.0, 20.0), &s),
+            Some(bb(10.0, 10.0, 80.0, 20.0))
+        );
     }
 
     #[test]
     fn mosaics_pack_small_and_split_wide_regions_into_one_run() {
         let frame = RawFrame::solid(1440, 900, [255, 255, 255, 255], 0);
-        let regions = [bb(240.0, 300.0, 1184.0, 90.0), bb(40.0, 40.0, 120.0, 40.0), bb(1200.0, 820.0, 200.0, 50.0)];
+        let regions = [
+            bb(240.0, 300.0, 1184.0, 90.0),
+            bb(40.0, 40.0, 120.0, 40.0),
+            bb(1200.0, 820.0, 200.0, 50.0),
+        ];
         let (mosaics, too_big) = plan_mosaics(&frame, &regions);
         assert!(too_big.is_empty());
-        assert_eq!(mosaics.len(), 1, "{:?}", mosaics.iter().map(|m| m.placed.clone()).collect::<Vec<_>>());
+        assert_eq!(
+            mosaics.len(),
+            1,
+            "{:?}",
+            mosaics.iter().map(|m| m.placed.clone()).collect::<Vec<_>>()
+        );
         let m = &mosaics[0];
         assert_eq!((m.canvas.width, m.canvas.height), (800, 640));
         // A detection inside the second-placed crop maps back to the frame.

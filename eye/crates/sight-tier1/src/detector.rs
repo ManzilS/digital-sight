@@ -217,7 +217,9 @@ impl OnnxUiDetector {
                     std::mem::swap(&mut cur, &mut next);
                 }
                 Some(Err(_)) => {
-                    result = Err(Tier1Error::Inference("letterbox thread panicked".to_string()));
+                    result = Err(Tier1Error::Inference(
+                        "letterbox thread panicked".to_string(),
+                    ));
                     break;
                 }
                 None => {}
@@ -326,8 +328,9 @@ pub(crate) fn merge_sahi_detections(
         let mut i = 0usize;
         while i < kept.len() {
             let existing = &kept[i];
-            let same_group =
-                cand.single_class_model || existing.single_class_model || existing.role == cand.role;
+            let same_group = cand.single_class_model
+                || existing.single_class_model
+                || existing.role == cand.role;
             if same_group {
                 if existing.bounds.iou(&cand.bounds) > iou_threshold {
                     drop_cand = true;
@@ -807,7 +810,10 @@ mod tests {
             let t = letterbox_into(frame, roi, &mut buf);
             assert_eq!(t.scale.to_bits(), t_ref.scale.to_bits());
             assert_eq!(buf.len(), expected.len());
-            assert!(buf.iter().zip(&expected).all(|(a, b)| a.to_bits() == b.to_bits()));
+            assert!(buf
+                .iter()
+                .zip(&expected)
+                .all(|(a, b)| a.to_bits() == b.to_bits()));
         }
     }
 

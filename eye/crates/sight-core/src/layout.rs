@@ -43,7 +43,13 @@ pub fn group_elements(elements: &mut [UiElement]) -> Vec<ElementGroup> {
 
     let mut groups = Vec::new();
     for members in window_controls(elements, &taken) {
-        add_group(elements, &mut taken, &mut groups, GroupKind::WindowControls, members);
+        add_group(
+            elements,
+            &mut taken,
+            &mut groups,
+            GroupKind::WindowControls,
+            members,
+        );
     }
     for members in grids(elements, &taken) {
         add_group(elements, &mut taken, &mut groups, GroupKind::Grid, members);
@@ -52,7 +58,13 @@ pub fn group_elements(elements: &mut [UiElement]) -> Vec<ElementGroup> {
         add_group(elements, &mut taken, &mut groups, GroupKind::Row, members);
     }
     for members in lines(elements, &taken, column_neighbor) {
-        add_group(elements, &mut taken, &mut groups, GroupKind::Column, members);
+        add_group(
+            elements,
+            &mut taken,
+            &mut groups,
+            GroupKind::Column,
+            members,
+        );
     }
     groups
 }
@@ -101,7 +113,9 @@ fn add_group(
     let bounds = members
         .iter()
         .skip(1)
-        .fold(elements[members[0]].bounds, |acc, &i| acc.union(&elements[i].bounds));
+        .fold(elements[members[0]].bounds, |acc, &i| {
+            acc.union(&elements[i].bounds)
+        });
     let id = format!(
         "{}@{},{}",
         kind.slug(),
@@ -126,7 +140,11 @@ fn add_group(
 }
 
 fn label_lower(el: &UiElement) -> String {
-    el.label.as_deref().unwrap_or("").trim().to_ascii_lowercase()
+    el.label
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase()
 }
 
 fn window_controls(elements: &[UiElement], taken: &[bool]) -> Vec<Vec<usize>> {
@@ -156,8 +174,12 @@ fn window_controls(elements: &[UiElement], taken: &[bool]) -> Vec<Vec<usize>> {
                 })
                 .min_by(|&a, &b| elements[a].bounds.x.total_cmp(&elements[b].bounds.x))
         };
-        let Some(mx) = next_right(&maxs, b0, &used) else { continue };
-        let Some(cl) = next_right(&closes, elements[mx].bounds, &used) else { continue };
+        let Some(mx) = next_right(&maxs, b0, &used) else {
+            continue;
+        };
+        let Some(cl) = next_right(&closes, elements[mx].bounds, &used) else {
+            continue;
+        };
         for i in [mn, mx, cl] {
             used[i] = true;
         }
@@ -280,10 +302,22 @@ fn grids(elements: &[UiElement], taken: &[bool]) -> Vec<Vec<usize>> {
             if c.len() < MIN_GRID_MEMBERS {
                 return false;
             }
-            let w = c.iter().map(|&i| elements[i].bounds.width).fold(f32::MAX, f32::min);
-            let h = c.iter().map(|&i| elements[i].bounds.height).fold(f32::MAX, f32::min);
-            let rows = distinct(c.iter().map(|&i| elements[i].bounds.center().1).collect(), h * 0.5);
-            let cols = distinct(c.iter().map(|&i| elements[i].bounds.center().0).collect(), w * 0.5);
+            let w = c
+                .iter()
+                .map(|&i| elements[i].bounds.width)
+                .fold(f32::MAX, f32::min);
+            let h = c
+                .iter()
+                .map(|&i| elements[i].bounds.height)
+                .fold(f32::MAX, f32::min);
+            let rows = distinct(
+                c.iter().map(|&i| elements[i].bounds.center().1).collect(),
+                h * 0.5,
+            );
+            let cols = distinct(
+                c.iter().map(|&i| elements[i].bounds.center().0).collect(),
+                w * 0.5,
+            );
             rows >= 2 && cols >= 2
         })
         .collect()
@@ -323,7 +357,11 @@ mod tests {
         UiElement {
             id: id.to_string(),
             role,
-            label: if label.is_empty() { None } else { Some(label.to_string()) },
+            label: if label.is_empty() {
+                None
+            } else {
+                Some(label.to_string())
+            },
             bounds: BoundingBox::new(x, y, w, h).unwrap(),
             safe_point: None,
             calibrated: None,
@@ -353,16 +391,64 @@ mod tests {
             el("copy", ElementRole::Icon, "", 306.0, 60.0, 28.0, 28.0),
             el("paste", ElementRole::Icon, "", 342.0, 60.0, 28.0, 28.0),
             // Sidebar column.
-            el("home", ElementRole::Button, "Home", 200.0, 120.0, 140.0, 26.0),
-            el("gallery", ElementRole::Button, "Gallery", 200.0, 150.0, 120.0, 26.0),
-            el("desktop", ElementRole::Button, "Desktop", 202.0, 180.0, 130.0, 26.0),
+            el(
+                "home",
+                ElementRole::Button,
+                "Home",
+                200.0,
+                120.0,
+                140.0,
+                26.0,
+            ),
+            el(
+                "gallery",
+                ElementRole::Button,
+                "Gallery",
+                200.0,
+                150.0,
+                120.0,
+                26.0,
+            ),
+            el(
+                "desktop",
+                ElementRole::Button,
+                "Desktop",
+                202.0,
+                180.0,
+                130.0,
+                26.0,
+            ),
             // Desktop shortcut grid, 2x2.
-            el("bin", ElementRole::Icon, "Recycle Bin", 0.0, 400.0, 70.0, 74.0),
-            el("discord", ElementRole::Icon, "Discord", 70.0, 400.0, 70.0, 74.0),
+            el(
+                "bin",
+                ElementRole::Icon,
+                "Recycle Bin",
+                0.0,
+                400.0,
+                70.0,
+                74.0,
+            ),
+            el(
+                "discord",
+                ElementRole::Icon,
+                "Discord",
+                70.0,
+                400.0,
+                70.0,
+                74.0,
+            ),
             el("edge", ElementRole::Icon, "Edge", 0.0, 485.0, 70.0, 74.0),
             el("steam", ElementRole::Icon, "Steam", 70.0, 485.0, 70.0, 74.0),
             // A lone label far away joins nothing.
-            el("lonely", ElementRole::TextLabel, "Footer", 600.0, 700.0, 80.0, 18.0),
+            el(
+                "lonely",
+                ElementRole::TextLabel,
+                "Footer",
+                600.0,
+                700.0,
+                80.0,
+                18.0,
+            ),
         ];
         let groups = group_elements(&mut els);
 

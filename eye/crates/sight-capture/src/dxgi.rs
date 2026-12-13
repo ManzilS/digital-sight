@@ -11,8 +11,8 @@ use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
-    D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication,
@@ -167,7 +167,9 @@ impl DxgiDuplicator {
 
             let res_result = (|| -> Result<RawFrame, CaptureError> {
                 let res = resource.ok_or_else(|| {
-                    CaptureError::CaptureFailed("DXGI AcquireNextFrame returned null resource".into())
+                    CaptureError::CaptureFailed(
+                        "DXGI AcquireNextFrame returned null resource".into(),
+                    )
                 })?;
                 let tex: ID3D11Texture2D = res.cast().map_err(|e| {
                     CaptureError::CaptureFailed(format!("cast desktop resource to texture: {e}"))

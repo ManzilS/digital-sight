@@ -81,11 +81,7 @@ impl Homography3x3 {
         }
 
         let h = solve_8x8(a, b).ok_or(CoreError::SingularHomography)?;
-        let h_norm = [
-            [h[0], h[1], h[2]],
-            [h[3], h[4], h[5]],
-            [h[6], h[7], 1.0],
-        ];
+        let h_norm = [[h[0], h[1], h[2]], [h[3], h[4], h[5]], [h[6], h[7], 1.0]];
 
         // Denormalize: H = T_dst^-1 * H_norm * T_src
         let mut matrix = matmul_3x3(&t_dst_inv, &matmul_3x3(&h_norm, &t_src));
@@ -126,7 +122,9 @@ impl Homography3x3 {
 
     pub fn project(&self, x: f32, y: f32) -> Result<(f32, f32), CoreError> {
         if !x.is_finite() || !y.is_finite() {
-            return Err(CoreError::InvalidArgument("input coordinates must be finite"));
+            return Err(CoreError::InvalidArgument(
+                "input coordinates must be finite",
+            ));
         }
         let (tx, ty) = apply_3x3(&self.matrix, x as f64, y as f64)?;
         Ok((tx as f32, ty as f32))
@@ -134,7 +132,9 @@ impl Homography3x3 {
 
     pub fn inverse_project(&self, target_x: f32, target_y: f32) -> Result<(f32, f32), CoreError> {
         if !target_x.is_finite() || !target_y.is_finite() {
-            return Err(CoreError::InvalidArgument("target coordinates must be finite"));
+            return Err(CoreError::InvalidArgument(
+                "target coordinates must be finite",
+            ));
         }
         let (sx, sy) = apply_3x3(&self.inverse, target_x as f64, target_y as f64)?;
         Ok((sx as f32, sy as f32))
@@ -368,14 +368,8 @@ mod tests {
             (1160.0_f32, 720.0_f32), // BR
             (120.0_f32, 680.0_f32),  // BL
         ];
-        let h = Homography3x3::from_quad(
-            quad,
-            300.0,
-            200.0,
-            CoordinateSpace::CalibratedPlaneMm,
-            1,
-        )
-        .unwrap();
+        let h = Homography3x3::from_quad(quad, 300.0, 200.0, CoordinateSpace::CalibratedPlaneMm, 1)
+            .unwrap();
 
         assert!(
             h.reprojection_error() < 0.01,

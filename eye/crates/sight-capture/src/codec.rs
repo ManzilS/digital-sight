@@ -27,11 +27,13 @@ pub fn decode_encoded_frame(bytes: &[u8], timestamp_ms: u64) -> Result<RawFrame,
 
     let reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
-        .map_err(|err| CaptureError::DecodeFailed(format!("failed to sniff image format: {err}")))?;
+        .map_err(|err| {
+            CaptureError::DecodeFailed(format!("failed to sniff image format: {err}"))
+        })?;
 
-    let (width, height) = reader
-        .into_dimensions()
-        .map_err(|err| CaptureError::DecodeFailed(format!("failed to read image dimensions: {err}")))?;
+    let (width, height) = reader.into_dimensions().map_err(|err| {
+        CaptureError::DecodeFailed(format!("failed to read image dimensions: {err}"))
+    })?;
 
     validate_dimensions(width, height)?;
 
@@ -45,13 +47,19 @@ pub fn decode_encoded_frame(bytes: &[u8], timestamp_ms: u64) -> Result<RawFrame,
     if let DynamicImage::ImageRgb8(rgb) = &dynamic {
         let (sw, sh) = rgb.dimensions();
         let orient = Orientation::from_exif(exif_orientation);
-        let (oriented_w, oriented_h) = if orient.transposed { (sh, sw) } else { (sw, sh) };
+        let (oriented_w, oriented_h) = if orient.transposed {
+            (sh, sw)
+        } else {
+            (sw, sh)
+        };
         validate_dimensions(oriented_w, oriented_h)?;
         let (target_w, target_h) =
             compute_downscaled_dimensions(oriented_w, oriented_h, MAX_WORKING_DIMENSION);
         if (target_w, target_h) != (oriented_w, oriented_h) {
-            let rgba = resize_oriented_rgb_triangle(rgb.as_raw(), sw, sh, orient, target_w, target_h);
-            return RawFrame::new(target_w, target_h, rgba, timestamp_ms).map_err(CaptureError::from);
+            let rgba =
+                resize_oriented_rgb_triangle(rgb.as_raw(), sw, sh, orient, target_w, target_h);
+            return RawFrame::new(target_w, target_h, rgba, timestamp_ms)
+                .map_err(CaptureError::from);
         }
     }
 
@@ -242,7 +250,11 @@ impl Orientation {
             8 => (true, true, false),
             _ => (false, false, false),
         };
-        Self { transposed, flip_x, flip_y }
+        Self {
+            transposed,
+            flip_x,
+            flip_y,
+        }
     }
 }
 
@@ -312,7 +324,11 @@ fn resize_oriented_rgb_triangle(
 ) -> Vec<u8> {
     let (sw_us, sh_us) = (sw as usize, sh as usize);
     // Displayed (oriented) size.
-    let (rw, rh) = if orient.transposed { (sh, sw) } else { (sw, sh) };
+    let (rw, rh) = if orient.transposed {
+        (sh, sw)
+    } else {
+        (sw, sh)
+    };
     let rw_us = rw as usize;
     let sx_of = |x: usize| if orient.flip_x { sw_us - 1 - x } else { x };
     let sy_of = |y: usize| if orient.flip_y { sh_us - 1 - y } else { y };
@@ -527,7 +543,10 @@ mod tests {
         assert_eq!((decoded_le.width, decoded_le.height), (20, 40));
         let top_px = decoded_le.as_view().rgba_at(10, 5);
         let bottom_px = decoded_le.as_view().rgba_at(10, 35);
-        assert!(top_px[0] > 200 && top_px[2] < 60, "expected red at top: {top_px:?}");
+        assert!(
+            top_px[0] > 200 && top_px[2] < 60,
+            "expected red at top: {top_px:?}"
+        );
         assert!(
             bottom_px[2] > 200 && bottom_px[0] < 60,
             "expected blue at bottom: {bottom_px:?}"
@@ -549,8 +568,9 @@ mod tests {
             .collect();
         let rgb = image::RgbImage::from_raw(sw, sh, data.clone()).expect("rgb image");
         for orientation in 1..=8_u8 {
-            let oriented = apply_exif_orientation(DynamicImage::ImageRgb8(rgb.clone()), orientation)
-                .to_rgba8();
+            let oriented =
+                apply_exif_orientation(DynamicImage::ImageRgb8(rgb.clone()), orientation)
+                    .to_rgba8();
             let (ow, oh) = oriented.dimensions();
             for (tw, th) in [(ow / 3, oh / 3), (ow / 2 + 1, oh / 4 + 2), (ow - 1, oh - 1)] {
                 let expected = imageops::resize(&oriented, tw, th, FilterType::Triangle).into_raw();
@@ -562,15 +582,24 @@ mod tests {
                     tw,
                     th,
                 );
-                assert!(got == expected, "orientation {orientation} -> {tw}x{th} differs");
+                assert!(
+                    got == expected,
+                    "orientation {orientation} -> {tw}x{th} differs"
+                );
             }
         }
     }
 
     #[test]
     fn oversized_frames_auto_downscale_preserving_aspect_ratio_after_exif_rotation() {
-        assert_eq!(compute_downscaled_dimensions(8160, 6120, 2560), (2560, 1920));
-        assert_eq!(compute_downscaled_dimensions(6120, 8160, 2560), (1920, 2560));
+        assert_eq!(
+            compute_downscaled_dimensions(8160, 6120, 2560),
+            (2560, 1920)
+        );
+        assert_eq!(
+            compute_downscaled_dimensions(6120, 8160, 2560),
+            (1920, 2560)
+        );
 
         // 3200x2400 landscape JPEG with EXIF 6 -> rotated to 2400x3200 -> downscaled to 1920x2560
         let big = RawFrame::solid(3200, 2400, [30, 180, 90, 255], 500);

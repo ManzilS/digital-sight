@@ -576,8 +576,8 @@ fn a_spinner_far_away_does_not_make_a_real_result_uncertain() {
     {
         let mut st = eye.0.lock().unwrap();
         st.auto_until = 3;
-        for i in 1..=3 {
-            st.dirty[i] = Some(vec![bb(600.0, 600.0, 32.0, 32.0)]);
+        for d in &mut st.dirty[1..=3] {
+            *d = Some(vec![bb(600.0, 600.0, 32.0, 32.0)]);
         }
         st.dirty[4] = Some(vec![
             bb(600.0, 600.0, 32.0, 32.0),
@@ -604,8 +604,8 @@ fn a_change_right_next_to_a_busy_spot_is_uncertain() {
     {
         let mut st = eye.0.lock().unwrap();
         st.auto_until = 3;
-        for i in 1..=3 {
-            st.dirty[i] = Some(vec![bb(300.0, 300.0 + 32.0 * i as f32, 400.0, 32.0)]);
+        for (i, d) in st.dirty.iter_mut().enumerate().take(4).skip(1) {
+            *d = Some(vec![bb(300.0, 300.0 + 32.0 * i as f32, 400.0, 32.0)]);
         }
         st.dirty[4] = Some(vec![bb(300.0, 448.0, 400.0, 32.0)]);
     }

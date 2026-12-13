@@ -317,11 +317,7 @@ impl DecisionRouter {
     pub fn forward_mlp(&self, features: &DecisionFeatures) -> (f32, [f32; OUTPUT_DIM]) {
         let x = features.to_array();
         let mut hidden = [0.0_f32; HIDDEN_DIM];
-        for ((h_out, weights), &bias) in hidden
-            .iter_mut()
-            .zip(self.w1.iter())
-            .zip(self.b1.iter())
-        {
+        for ((h_out, weights), &bias) in hidden.iter_mut().zip(self.w1.iter()).zip(self.b1.iter()) {
             let mut sum = bias;
             for (&w, &xi) in weights.iter().zip(x.iter()) {
                 sum += w * xi;
@@ -338,10 +334,7 @@ impl DecisionRouter {
             *logit = sum;
         }
 
-        let max_logit = logits
-            .iter()
-            .copied()
-            .fold(f32::NEG_INFINITY, f32::max);
+        let max_logit = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
         let mut exps = [0.0_f32; OUTPUT_DIM];
         let mut exp_sum = 0.0_f32;
         for (e_out, &logit) in exps.iter_mut().zip(logits.iter()) {
@@ -363,11 +356,7 @@ impl DecisionRouter {
         (calibrated, probs)
     }
 
-    pub fn evaluate(
-        &self,
-        features: &DecisionFeatures,
-        ctx: &DecisionContext,
-    ) -> DecisionOutput {
+    pub fn evaluate(&self, features: &DecisionFeatures, ctx: &DecisionContext) -> DecisionOutput {
         let (mlp_conf, probs) = self.forward_mlp(features);
 
         // Hard safety rule 1: Frame instability / occlusion overlapping target or >25% frame.
@@ -526,7 +515,11 @@ mod tests {
 
         let out = router.evaluate(&features, &ctx);
         assert_eq!(out.action, RouteAction::ReturnImmediate);
-        assert!(out.confidence >= 0.80, "expected >= 0.80, got {}", out.confidence);
+        assert!(
+            out.confidence >= 0.80,
+            "expected >= 0.80, got {}",
+            out.confidence
+        );
     }
 
     #[test]
@@ -554,14 +547,18 @@ mod tests {
             competing_above_threshold: 2,
         };
         let out_t0 = router.evaluate(&features, &ctx_t0);
-        assert!(matches!(out_t0.action, RouteAction::EscalateTier1Roi(ref rois) if rois.len() == 2));
+        assert!(
+            matches!(out_t0.action, RouteAction::EscalateTier1Roi(ref rois) if rois.len() == 2)
+        );
 
         let ctx_t1 = DecisionContext {
             current_tier: TierLevel::T1Onnx,
             ..ctx_t0
         };
         let out_t1 = router.evaluate(&features, &ctx_t1);
-        assert!(matches!(out_t1.action, RouteAction::EscalateTier2Vlm(ref rois) if rois.len() == 2));
+        assert!(
+            matches!(out_t1.action, RouteAction::EscalateTier2Vlm(ref rois) if rois.len() == 2)
+        );
     }
 
     #[test]

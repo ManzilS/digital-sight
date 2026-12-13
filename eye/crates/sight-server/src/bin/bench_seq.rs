@@ -385,8 +385,13 @@ async fn run_query(
     (sx, sy): (f32, f32),
     args: &Args,
 ) -> Result<Outcome, String> {
-    let req = QueryRequest::new(case.target.clone(), None, args.min_confidence, args.max_tier)
-        .map_err(|e| format!("invalid query: {e}"))?;
+    let req = QueryRequest::new(
+        case.target.clone(),
+        None,
+        args.min_confidence,
+        args.max_tier,
+    )
+    .map_err(|e| format!("invalid query: {e}"))?;
     let started = Instant::now();
     let resp = engine
         .query_session(session_id, req)
@@ -462,7 +467,10 @@ async fn run_frame(
         outcomes.push(o);
     }
     timing.total_ms = started.elapsed().as_secs_f64() * 1000.0;
-    timing.gflops = sight_tier1::cost::snapshot().since(&work_before).total_flops as f64 / 1e9;
+    timing.gflops = sight_tier1::cost::snapshot()
+        .since(&work_before)
+        .total_flops as f64
+        / 1e9;
     Ok((timing, outcomes))
 }
 
@@ -489,7 +497,11 @@ fn summarize(results: &[SequenceResult], reference: bool) -> PassSummary {
                 fq_later.extend(timing.first_query_ms);
             }
             for c in &f.cases {
-                let o = if reference { &c.reference } else { &c.incremental };
+                let o = if reference {
+                    &c.reference
+                } else {
+                    &c.incremental
+                };
                 let Some(o) = o else { continue };
                 s.all.add(o);
                 s.by_sequence.entry(seq.name.clone()).or_default().add(o);
@@ -506,9 +518,17 @@ fn summarize(results: &[SequenceResult], reference: bool) -> PassSummary {
     let mut g_later: Vec<f64> = Vec::new();
     for seq in results {
         for f in &seq.frames {
-            let t = if reference { f.reference.as_ref() } else { Some(&f.incremental) };
+            let t = if reference {
+                f.reference.as_ref()
+            } else {
+                Some(&f.incremental)
+            };
             if let Some(t) = t {
-                if f.index == 0 { g_first.push(t.gflops) } else { g_later.push(t.gflops) }
+                if f.index == 0 {
+                    g_first.push(t.gflops)
+                } else {
+                    g_later.push(t.gflops)
+                }
             }
         }
     }
@@ -545,9 +565,18 @@ fn print_pass(name: &str, s: &PassSummary) {
     println!("{}", gflops_row("GFLOPs/frame, later", &s.gflops_later));
     println!("{}", stats_row("frame total, first", &s.frame_total_first));
     println!("{}", stats_row("frame total, later", &s.frame_total_later));
-    println!("{}", stats_row("1st query, first frame", &s.first_query_first));
-    println!("{}", stats_row("1st query, later frames", &s.first_query_later));
-    println!("{}", stats_row("any query, later frames", &s.per_query_later));
+    println!(
+        "{}",
+        stats_row("1st query, first frame", &s.first_query_first)
+    );
+    println!(
+        "{}",
+        stats_row("1st query, later frames", &s.first_query_later)
+    );
+    println!(
+        "{}",
+        stats_row("any query, later frames", &s.per_query_later)
+    );
 }
 
 #[tokio::main]
@@ -559,7 +588,11 @@ async fn main() {
     let sequences: Vec<&Sequence> = file
         .sequences
         .iter()
-        .filter(|s| args.filter.as_ref().is_none_or(|f| s.name.contains(f.as_str())))
+        .filter(|s| {
+            args.filter
+                .as_ref()
+                .is_none_or(|f| s.name.contains(f.as_str()))
+        })
         .collect();
 
     let tier2 = if args.max_tier >= 2 {
@@ -578,7 +611,10 @@ async fn main() {
     .expect("engine init failed");
     if args.warmup {
         let started = Instant::now();
-        engine.warm_up_in_background().join().expect("warm-up thread panicked");
+        engine
+            .warm_up_in_background()
+            .join()
+            .expect("warm-up thread panicked");
         println!("Tier 1 warm-up: {:.1} s", started.elapsed().as_secs_f64());
     }
     let health = engine.health().await;
@@ -605,7 +641,12 @@ async fn main() {
     let total_start = Instant::now();
     let mut results: Vec<SequenceResult> = Vec::new();
     for seq in &sequences {
-        println!("-- {} ({} frames): {}", seq.name, seq.frames.len(), seq.description);
+        println!(
+            "-- {} ({} frames): {}",
+            seq.name,
+            seq.frames.len(),
+            seq.description
+        );
         let session = engine
             .create_session(CaptureConfig::Push)
             .await
@@ -647,7 +688,16 @@ async fn main() {
             };
 
             // Incremental: the sequence's one long-lived session.
-            match run_frame(&engine, &session.id, frame, bytes.clone(), file.viewport, &args).await {
+            match run_frame(
+                &engine,
+                &session.id,
+                frame,
+                bytes.clone(),
+                file.viewport,
+                &args,
+            )
+            .await
+            {
                 Ok((timing, outcomes)) => {
                     fr.incremental = timing;
                     for (c, o) in fr.cases.iter_mut().zip(outcomes) {

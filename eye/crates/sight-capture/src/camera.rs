@@ -7,7 +7,9 @@ mod platform {
     use std::thread::{self, JoinHandle};
 
     use nokhwa::pixel_format::RgbFormat;
-    use nokhwa::utils::{ApiBackend, CameraIndex, RequestedFormat, RequestedFormatType, Resolution};
+    use nokhwa::utils::{
+        ApiBackend, CameraIndex, RequestedFormat, RequestedFormatType, Resolution,
+    };
     use nokhwa::{query, Camera};
     use sight_core::RawFrame;
 
@@ -73,11 +75,14 @@ mod platform {
         height: Option<u32>,
     ) -> Result<Box<dyn FrameSource>, CaptureError> {
         let index_u32 = u32::try_from(device_index).map_err(|_| {
-            CaptureError::InvalidArgument(format!("camera device_index {device_index} out of range"))
+            CaptureError::InvalidArgument(format!(
+                "camera device_index {device_index} out of range"
+            ))
         })?;
 
-        let cameras = query(ApiBackend::Auto)
-            .map_err(|err| CaptureError::CaptureFailed(format!("failed to query cameras: {err}")))?;
+        let cameras = query(ApiBackend::Auto).map_err(|err| {
+            CaptureError::CaptureFailed(format!("failed to query cameras: {err}"))
+        })?;
         if cameras.is_empty() {
             return Err(CaptureError::NotFound(
                 "no camera devices are attached".to_string(),
@@ -173,8 +178,16 @@ mod platform {
             id: format!("camera:{device_index}"),
             kind: SourceKind::Camera,
             name: camera_name,
-            width: if resolved_w > 0 { Some(resolved_w) } else { width },
-            height: if resolved_h > 0 { Some(resolved_h) } else { height },
+            width: if resolved_w > 0 {
+                Some(resolved_w)
+            } else {
+                width
+            },
+            height: if resolved_h > 0 {
+                Some(resolved_h)
+            } else {
+                height
+            },
         };
 
         Ok(Box::new(CameraSource {
@@ -188,9 +201,9 @@ mod platform {
     }
 
     fn capture_once(camera: &mut Camera) -> Result<RawFrame, CaptureError> {
-        let buffer = camera
-            .frame()
-            .map_err(|err| CaptureError::CaptureFailed(format!("camera frame read failed: {err}")))?;
+        let buffer = camera.frame().map_err(|err| {
+            CaptureError::CaptureFailed(format!("camera frame read failed: {err}"))
+        })?;
         let decoded = buffer.decode_image::<RgbFormat>().map_err(|err| {
             CaptureError::DecodeFailed(format!("camera frame decode failed: {err}"))
         })?;
@@ -224,7 +237,9 @@ mod platform {
                 CaptureError::CaptureFailed("camera worker thread is no longer running".to_string())
             })?;
             worker.rx.recv().map_err(|_| {
-                CaptureError::CaptureFailed("camera worker disconnected before sending frame".to_string())
+                CaptureError::CaptureFailed(
+                    "camera worker disconnected before sending frame".to_string(),
+                )
             })?
         }
     }

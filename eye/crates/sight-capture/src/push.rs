@@ -54,10 +54,7 @@ impl FrameSource for PushSource {
             .latest
             .read()
             .map_err(|_| CaptureError::CaptureFailed("push frame lock poisoned".to_string()))?;
-        guard
-            .as_deref()
-            .cloned()
-            .ok_or(CaptureError::NoFrameYet)
+        guard.as_deref().cloned().ok_or(CaptureError::NoFrameYet)
     }
 
     fn push_encoded_frame(

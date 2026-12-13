@@ -197,7 +197,10 @@ pub fn build_router(engine: Arc<SightEngine>, config: ServerConfig) -> Router {
     // by the browser. The origin/host guard runs first so a rebound or foreign page is
     // refused before auth is even considered.
     api_routes
-        .layer(middleware::from_fn_with_state(state.clone(), auth_middleware))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth_middleware,
+        ))
         .layer(middleware::from_fn(origin_guard))
         .with_state(state)
 }
@@ -248,11 +251,7 @@ fn forbidden(detail: &str) -> Response {
         .into_response()
 }
 
-async fn auth_middleware(
-    State(state): State<AppState>,
-    req: Request,
-    next: Next,
-) -> Response {
+async fn auth_middleware(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let Some(expected) = &state.token else {
         return next.run(req).await;
     };
@@ -278,10 +277,8 @@ async fn auth_middleware(
                 }),
             )
                 .into_response();
-            resp.headers_mut().insert(
-                header::WWW_AUTHENTICATE,
-                HeaderValue::from_static("Bearer"),
-            );
+            resp.headers_mut()
+                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
             resp
         }
     }
@@ -312,10 +309,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 async fn serve_hud() -> impl IntoResponse {
     let mut headers = HeaderMap::new();
-    headers.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-store"),
-    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     (headers, Html(HUD_HTML))
 }
 
@@ -363,7 +357,10 @@ async fn load_test_image(
 
     state.engine.reset_session_visual_state(&id).await?;
     state.engine.push_frame_bytes(&id, bytes).await?;
-    let read = state.engine.observe_session(&id, None, None, 10_000).await?;
+    let read = state
+        .engine
+        .observe_session(&id, None, None, 10_000)
+        .await?;
     let envelope = read.observation.ok_or_else(|| {
         EngineError::Internal(String::from("observation missing after loading test image"))
     })?;
@@ -736,11 +733,11 @@ async fn watch_session(
         Ok(diff_event) => serde_json::to_string(&diff_event)
             .ok()
             .map(|json| Ok(Event::default().event("diff").data(json))),
-        Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(missed)) => Some(Ok(
-            Event::default()
+        Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(missed)) => {
+            Some(Ok(Event::default()
                 .event("lagged")
-                .data(format!("{{\"missed\":{missed}}}")),
-        )),
+                .data(format!("{{\"missed\":{missed}}}"))))
+        }
     });
 
     let stream = tokio_stream::iter(initial_events).chain(live_stream);
@@ -750,9 +747,6 @@ async fn watch_session(
 
 fn no_store_headers() -> HeaderMap {
     let mut headers = HeaderMap::new();
-    headers.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-store"),
-    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers
 }

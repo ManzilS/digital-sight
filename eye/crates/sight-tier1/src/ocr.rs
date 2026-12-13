@@ -56,7 +56,8 @@ fn rec_cache_enabled() -> bool {
 }
 
 /// Text lines answered from the recognition cache instead of the recognizer (cumulative).
-pub(crate) static REC_CACHE_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) static REC_CACHE_HITS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 
 impl OnnxOcrEngine {
     pub fn load(
@@ -96,7 +97,11 @@ impl OnnxOcrEngine {
         // The text detector is left out on purpose: its large inputs make each extra session
         // cost 50+ MB, and in the benchmark warming its full-frame shapes saved under 5% of
         // query time. Its sessions are built on first use instead.
-        if let Some(det) = self.det_session.as_ref().filter(|d| d.provider_name() == "directml") {
+        if let Some(det) = self
+            .det_session
+            .as_ref()
+            .filter(|d| d.provider_name() == "directml")
+        {
             // The main session takes the first shape it sees at full speed: make that the
             // full-frame tile size.
             let (h, w) = (det_max_side(), det_max_side());
@@ -152,7 +157,10 @@ impl OnnxOcrEngine {
         frame: RawFrameView<'_>,
         roi: BoundingBox,
     ) -> Result<Option<Vec<BoundingBox>>, Tier1Error> {
-        match (&self.det_session, roi.clamp_to_frame(frame.width, frame.height)) {
+        match (
+            &self.det_session,
+            roi.clamp_to_frame(frame.width, frame.height),
+        ) {
             (Some(det), Some(r)) => detect_text_boxes_dbnet(det, frame, r).map(Some),
             _ => Ok(None),
         }
@@ -180,8 +188,7 @@ impl OnnxOcrEngine {
         let mut fresh: Vec<(u64, Option<(String, f32)>)> = Vec::new();
         // Per width bucket: (orig_idx, chunk_idx, chunk box, content width at height 48, cache key).
         type RecItem = (usize, usize, BoundingBox, usize, u64);
-        let mut buckets: [Vec<RecItem>; REC_WIDTH_BUCKETS.len()] =
-            Default::default();
+        let mut buckets: [Vec<RecItem>; REC_WIDTH_BUCKETS.len()] = Default::default();
         let mut orig_bounds: Vec<Option<BoundingBox>> = vec![None; boxes.len()];
         for (orig_idx, &b) in boxes.iter().enumerate() {
             let Some(clamped) = b.clamp_to_frame(frame.width, frame.height) else {
@@ -199,25 +206,39 @@ impl OnnxOcrEngine {
                 // A line whose exact input was recognized before is not recognized again.
                 let key = rec_input_key(frame, chunk_box);
                 let cached = if rec_cache_enabled() {
-                    self.rec_cache.lock().ok().and_then(|c| c.get(&key).cloned())
+                    self.rec_cache
+                        .lock()
+                        .ok()
+                        .and_then(|c| c.get(&key).cloned())
                 } else {
                     None
                 };
                 if let Some(hit) = cached {
                     REC_CACHE_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     if let Some((text, confidence)) = hit {
-                        let span = TextSpan { bounds: chunk_box, text, confidence };
-                        chunk_results.entry(orig_idx).or_default().push((chunk_idx, span));
+                        let span = TextSpan {
+                            bounds: chunk_box,
+                            text,
+                            confidence,
+                        };
+                        chunk_results
+                            .entry(orig_idx)
+                            .or_default()
+                            .push((chunk_idx, span));
                     }
                     continue;
                 }
                 let cw = rec_content_width(chunk_box);
-                let k = REC_WIDTH_BUCKETS.iter().position(|&w| cw <= w).unwrap_or(REC_WIDTH_BUCKETS.len() - 1);
+                let k = REC_WIDTH_BUCKETS
+                    .iter()
+                    .position(|&w| cw <= w)
+                    .unwrap_or(REC_WIDTH_BUCKETS.len() - 1);
                 buckets[k].push((orig_idx, chunk_idx, chunk_box, cw, key));
             }
         }
 
-        let dml = self.rec_session.provider_name() == "directml" && !crate::ort_backend::low_memory();
+        let dml =
+            self.rec_session.provider_name() == "directml" && !crate::ort_backend::low_memory();
         let mut calls = 0usize;
         let mut batch_buf: Vec<f32> = Vec::new();
         for (k, items) in buckets.iter().enumerate() {
@@ -246,7 +267,9 @@ impl OnnxOcrEngine {
                     render_rec_crop(frame, crop, cw, dst, bucket_w);
                 }
                 let t_batch = std::time::Instant::now();
-                let out = self.rec_session.run_nchw([run_n, 3, REC_HEIGHT, bucket_w], &batch_buf);
+                let out = self
+                    .rec_session
+                    .run_nchw([run_n, 3, REC_HEIGHT, bucket_w], &batch_buf);
                 crate::profile(
                     "rec-batch",
                     t_batch,
@@ -257,7 +280,8 @@ impl OnnxOcrEngine {
                         return;
                     }
                     let (steps, classes) = (shape[1], shape[2]);
-                    let Some(slice) = out.get(row * steps * classes..(row + 1) * steps * classes) else {
+                    let Some(slice) = out.get(row * steps * classes..(row + 1) * steps * classes)
+                    else {
                         return;
                     };
                     let span = self.span_from_steps(slice, steps, classes, it.2);
@@ -305,7 +329,11 @@ impl OnnxOcrEngine {
                 .zip(REC_WIDTH_BUCKETS)
                 .map(|(v, w)| format!("{w}x{}", v.len()))
                 .collect();
-            crate::profile("rec-pre", t_pre, format_args!("{} calls={calls}", lines.join(" ")));
+            crate::profile(
+                "rec-pre",
+                t_pre,
+                format_args!("{} calls={calls}", lines.join(" ")),
+            );
         }
         Ok(assemble_chunk_spans(chunk_results, &orig_bounds))
     }
@@ -329,7 +357,6 @@ impl OnnxOcrEngine {
             })
         }
     }
-
 }
 
 static REC_DUMP_TAG: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
@@ -365,7 +392,11 @@ fn dump_rec_crop(dir: &Path, item: &[f32], row_w: usize, w: usize, span: Option<
             let idx = y * row_w + x + dx;
             // Planes are B, G, R; PPM wants R, G, B.
             for c in [2usize, 1, 0] {
-                ppm.push(((item[c * plane + idx] + 1.0) * 127.5).round().clamp(0.0, 255.0) as u8);
+                ppm.push(
+                    ((item[c * plane + idx] + 1.0) * 127.5)
+                        .round()
+                        .clamp(0.0, 255.0) as u8,
+                );
             }
         }
     }
@@ -375,8 +406,14 @@ fn dump_rec_crop(dir: &Path, item: &[f32], row_w: usize, w: usize, span: Option<
         return;
     }
     let tag = REC_DUMP_TAG.lock().map(|t| t.clone()).unwrap_or_default();
-    let (text, conf) = span.map_or((String::new(), 0.0), |s| (s.text.replace(['\t', '\n'], " "), s.confidence));
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("labels.tsv")) {
+    let (text, conf) = span.map_or((String::new(), 0.0), |s| {
+        (s.text.replace(['\t', '\n'], " "), s.confidence)
+    });
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("labels.tsv"))
+    {
         let _ = writeln!(f, "{name}\t{tag}\t{text}\t{conf:.4}");
     }
 }
@@ -468,8 +505,8 @@ fn assemble_chunk_spans(
         } else {
             let texts: Vec<&str> = parts.iter().map(|(_, s)| s.text.as_str()).collect();
             let stitched = stitch_overlapping_ocr_chunks(&texts);
-            let mean_conf = parts.iter().map(|(_, s)| s.confidence).sum::<f32>()
-                / (parts.len() as f32);
+            let mean_conf =
+                parts.iter().map(|(_, s)| s.confidence).sum::<f32>() / (parts.len() as f32);
             if !stitched.is_empty() {
                 out_spans.push(TextSpan {
                     bounds,
@@ -614,7 +651,10 @@ pub(crate) fn rec_input_key(frame: RawFrameView<'_>, crop: BoundingBox) -> u64 {
     h = mix(h, (crop.x - x0 as f32).to_bits() as u64);
     h = mix(h, (crop.y - y0 as f32).to_bits() as u64);
     // Sampling clamps at the frame's right and bottom edges, so where those are matters.
-    h = mix(h, (((frame.width - x0) as u64) << 32) | (frame.height - y0) as u64);
+    h = mix(
+        h,
+        (((frame.width - x0) as u64) << 32) | (frame.height - y0) as u64,
+    );
     let row_bytes = frame.width as usize * 4;
     for y in y0..y1 {
         let start = y as usize * row_bytes + x0 as usize * 4;
@@ -846,7 +886,8 @@ fn fill_det_input(
     for dy in 0..det_h {
         let row = dy * det_w;
         let clamped_dy = dy.min(content_h - 1);
-        let sy = (roi.y + ((clamped_dy as f32) + 0.5) * sy_scale).clamp(0.0, max_fy) as u32 as usize;
+        let sy =
+            (roi.y + ((clamped_dy as f32) + 0.5) * sy_scale).clamp(0.0, max_fy) as u32 as usize;
         if sy == prev_sy {
             // Same source row as the row above (upscaling, or the bottom padding).
             for p in [&mut *p0, &mut *p1, &mut *p2] {
@@ -927,7 +968,12 @@ fn dbnet_components(
                 x += 1;
             }
             let id = runs.len() as u32;
-            runs.push(Run { x0, x1: x - 1, y, sum });
+            runs.push(Run {
+                x0,
+                x1: x - 1,
+                y,
+                sum,
+            });
             parent.push(id);
             // Join every run of the row above that touches [x0 - 1, x1 + 1].
             for j in prev_row.clone() {
@@ -1024,7 +1070,13 @@ fn snap_det_bucket(v: usize) -> usize {
     let max_side = det_max_side();
     if max_side < DET_MAX_SIDE && v <= max_side {
         // Reduced-resolution sweep: never pad past the configured side.
-        let bucket = if v <= 640 { 640 } else if v <= 960 { 960 } else { 1280 };
+        let bucket = if v <= 640 {
+            640
+        } else if v <= 960 {
+            960
+        } else {
+            1280
+        };
         return bucket.min(max_side);
     }
     if v <= 640 {
@@ -1232,47 +1284,252 @@ pub(crate) fn decode_ctc_greedy(
 // ============================================================================
 
 const FONT_5X7: &[(char, [u8; 7])] = &[
-    ('A', [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001]),
-    ('B', [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110]),
-    ('C', [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110]),
-    ('D', [0b11100, 0b10010, 0b10001, 0b10001, 0b10001, 0b10010, 0b11100]),
-    ('E', [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111]),
-    ('F', [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000]),
-    ('G', [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110]),
-    ('H', [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001]),
-    ('I', [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110]),
-    ('J', [0b00111, 0b00010, 0b00010, 0b00010, 0b10010, 0b10010, 0b01100]),
-    ('K', [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001]),
-    ('L', [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111]),
-    ('M', [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001]),
-    ('N', [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001]),
-    ('O', [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110]),
-    ('P', [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000]),
-    ('Q', [0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101]),
-    ('R', [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001]),
-    ('S', [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110]),
-    ('T', [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100]),
-    ('U', [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110]),
-    ('V', [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100]),
-    ('W', [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001]),
-    ('X', [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001]),
-    ('Y', [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100]),
-    ('Z', [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111]),
-    ('0', [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110]),
-    ('1', [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110]),
-    ('2', [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111]),
-    ('3', [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110]),
-    ('4', [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010]),
-    ('5', [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110]),
-    ('6', [0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110]),
-    ('7', [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000]),
-    ('8', [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110]),
-    ('9', [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110]),
-    ('-', [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000]),
-    ('+', [0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000]),
-    ('.', [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100]),
-    (':', [0b00000, 0b01100, 0b01100, 0b00000, 0b01100, 0b01100, 0b00000]),
-    ('/', [0b00001, 0b00010, 0b00100, 0b00100, 0b01000, 0b10000, 0b00000]),
+    (
+        'A',
+        [
+            0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+        ],
+    ),
+    (
+        'B',
+        [
+            0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110,
+        ],
+    ),
+    (
+        'C',
+        [
+            0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110,
+        ],
+    ),
+    (
+        'D',
+        [
+            0b11100, 0b10010, 0b10001, 0b10001, 0b10001, 0b10010, 0b11100,
+        ],
+    ),
+    (
+        'E',
+        [
+            0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111,
+        ],
+    ),
+    (
+        'F',
+        [
+            0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000,
+        ],
+    ),
+    (
+        'G',
+        [
+            0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110,
+        ],
+    ),
+    (
+        'H',
+        [
+            0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+        ],
+    ),
+    (
+        'I',
+        [
+            0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+    ),
+    (
+        'J',
+        [
+            0b00111, 0b00010, 0b00010, 0b00010, 0b10010, 0b10010, 0b01100,
+        ],
+    ),
+    (
+        'K',
+        [
+            0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001,
+        ],
+    ),
+    (
+        'L',
+        [
+            0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111,
+        ],
+    ),
+    (
+        'M',
+        [
+            0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001,
+        ],
+    ),
+    (
+        'N',
+        [
+            0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001,
+        ],
+    ),
+    (
+        'O',
+        [
+            0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+    ),
+    (
+        'P',
+        [
+            0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000,
+        ],
+    ),
+    (
+        'Q',
+        [
+            0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101,
+        ],
+    ),
+    (
+        'R',
+        [
+            0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001,
+        ],
+    ),
+    (
+        'S',
+        [
+            0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110,
+        ],
+    ),
+    (
+        'T',
+        [
+            0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100,
+        ],
+    ),
+    (
+        'U',
+        [
+            0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+    ),
+    (
+        'V',
+        [
+            0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100,
+        ],
+    ),
+    (
+        'W',
+        [
+            0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001,
+        ],
+    ),
+    (
+        'X',
+        [
+            0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001,
+        ],
+    ),
+    (
+        'Y',
+        [
+            0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100,
+        ],
+    ),
+    (
+        'Z',
+        [
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111,
+        ],
+    ),
+    (
+        '0',
+        [
+            0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110,
+        ],
+    ),
+    (
+        '1',
+        [
+            0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+    ),
+    (
+        '2',
+        [
+            0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111,
+        ],
+    ),
+    (
+        '3',
+        [
+            0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110,
+        ],
+    ),
+    (
+        '4',
+        [
+            0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010,
+        ],
+    ),
+    (
+        '5',
+        [
+            0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110,
+        ],
+    ),
+    (
+        '6',
+        [
+            0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+    ),
+    (
+        '7',
+        [
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
+        ],
+    ),
+    (
+        '8',
+        [
+            0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
+        ],
+    ),
+    (
+        '9',
+        [
+            0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110,
+        ],
+    ),
+    (
+        '-',
+        [
+            0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000,
+        ],
+    ),
+    (
+        '+',
+        [
+            0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000,
+        ],
+    ),
+    (
+        '.',
+        [
+            0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100,
+        ],
+    ),
+    (
+        ':',
+        [
+            0b00000, 0b01100, 0b01100, 0b00000, 0b01100, 0b01100, 0b00000,
+        ],
+    ),
+    (
+        '/',
+        [
+            0b00001, 0b00010, 0b00100, 0b00100, 0b01000, 0b10000, 0b00000,
+        ],
+    ),
 ];
 
 pub fn render_text_5x7(
@@ -1300,8 +1557,9 @@ pub fn render_text_5x7(
                                 let px = cursor_x + rx * s + sx;
                                 let py = y0 + (ry as u32) * s + sy;
                                 if px < frame.width && py < frame.height {
-                                    let idx =
-                                        ((py as usize) * (frame.width as usize) + (px as usize)) * 4;
+                                    let idx = ((py as usize) * (frame.width as usize)
+                                        + (px as usize))
+                                        * 4;
                                     frame.rgba[idx..idx + 4].copy_from_slice(&color);
                                 }
                             }
@@ -1387,7 +1645,11 @@ impl GlyphOcr {
             let mut cnt = 0usize;
             for x in 0..iw {
                 let l = luma[y * iw + x];
-                let is_fg = if dark_ink { l < threshold } else { l > threshold };
+                let is_fg = if dark_ink {
+                    l < threshold
+                } else {
+                    l > threshold
+                };
                 if is_fg {
                     fg[y * iw + x] = true;
                     cnt += 1;
@@ -1417,14 +1679,9 @@ impl GlyphOcr {
 
         let mut spans = Vec::new();
         for (by0, by1) in bands {
-            if let Some(span) = recognize_line_band(
-                &fg,
-                iw,
-                x0 + inset_x as u32,
-                y0 + inset_y as u32,
-                by0,
-                by1,
-            ) {
+            if let Some(span) =
+                recognize_line_band(&fg, iw, x0 + inset_x as u32, y0 + inset_y as u32, by0, by1)
+            {
                 spans.push(span);
             }
         }
@@ -1590,7 +1847,11 @@ fn match_glyph_5x7(
                     tot += 1;
                 }
             }
-            grid[gy * 5 + gx] = if tot > 0 { (on as f32) / (tot as f32) } else { 0.0 };
+            grid[gy * 5 + gx] = if tot > 0 {
+                (on as f32) / (tot as f32)
+            } else {
+                0.0
+            };
         }
     }
 
@@ -2089,7 +2350,9 @@ mod tests {
 
     /// Small deterministic PRNG so the tests need no extra crate.
     fn lcg(state: &mut u64) -> u32 {
-        *state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        *state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         (*state >> 33) as u32
     }
 
@@ -2104,8 +2367,14 @@ mod tests {
             // Blobby map: mostly low, with clusters of high values.
             let mut prob = vec![0.0_f32; out_w * out_h];
             for _ in 0..(6 + case % 9) {
-                let (cx, cy) = (lcg(&mut seed) as usize % out_w, lcg(&mut seed) as usize % out_h);
-                let (rw, rh) = (1 + lcg(&mut seed) as usize % 9, 1 + lcg(&mut seed) as usize % 4);
+                let (cx, cy) = (
+                    lcg(&mut seed) as usize % out_w,
+                    lcg(&mut seed) as usize % out_h,
+                );
+                let (rw, rh) = (
+                    1 + lcg(&mut seed) as usize % 9,
+                    1 + lcg(&mut seed) as usize % 4,
+                );
                 for y in cy.saturating_sub(rh)..(cy + rh).min(out_h) {
                     for x in cx.saturating_sub(rw)..(cx + rw).min(out_w) {
                         prob[y * out_w + x] = (lcg(&mut seed) % 1000) as f32 / 1000.0;
@@ -2150,7 +2419,10 @@ mod tests {
             let got = dbnet_components(&prob, out_w, valid_w, valid_h, 0.30);
             assert_eq!(got.len(), want.len(), "case {case}");
             for (g, w) in got.iter().zip(&want) {
-                assert_eq!((g.min_x, g.max_x, g.min_y, g.max_y, g.count), (w.0, w.1, w.2, w.3, w.4));
+                assert_eq!(
+                    (g.min_x, g.max_x, g.min_y, g.max_y, g.count),
+                    (w.0, w.1, w.2, w.3, w.4)
+                );
                 assert!((g.score_sum as f64 - w.5).abs() < 1e-3, "case {case}");
             }
         }
@@ -2191,7 +2463,10 @@ mod tests {
                 }
             }
             assert_eq!(buf.len(), want.len());
-            assert!(buf.iter().zip(&want).all(|(a, b)| a.to_bits() == b.to_bits()));
+            assert!(buf
+                .iter()
+                .zip(&want)
+                .all(|(a, b)| a.to_bits() == b.to_bits()));
         }
     }
 
@@ -2248,4 +2523,3 @@ mod tests {
         assert_eq!(split_c[0].text, "Save changes");
     }
 }
-

@@ -283,7 +283,16 @@ pub fn debug_text_line_parts(
         .collect();
     let lines = group_lines(blobs, cfg)
         .iter()
-        .map(|l| [l.x0 as u32, l.y0 as u32, l.x1 as u32, l.y1 as u32, l.pixels, l.members as u32])
+        .map(|l| {
+            [
+                l.x0 as u32,
+                l.y0 as u32,
+                l.x1 as u32,
+                l.y1 as u32,
+                l.pixels,
+                l.members as u32,
+            ]
+        })
         .collect();
     (b, lines)
 }
@@ -485,8 +494,15 @@ fn collect_blobs(
                 .filter(|b| b.x0 >= g.x0 && b.x1 <= g.x1 && b.y0 >= g.y0 && b.y1 <= g.y1)
                 .collect();
             let (gx, gy) = (g.x0 as usize, g.y0 as usize);
-            let (sub, sub_giants) =
-                extract_blobs(frame, rx0 + gx, ry0 + gy, g.w() as usize, g.h() as usize, &c2, stats);
+            let (sub, sub_giants) = extract_blobs(
+                frame,
+                rx0 + gx,
+                ry0 + gy,
+                g.w() as usize,
+                g.h() as usize,
+                &c2,
+                stats,
+            );
             let shift = |mut b: Blob| {
                 b.x0 += g.x0;
                 b.x1 += g.x0;
@@ -644,7 +660,10 @@ fn rebuild_lines(blobs: &[Blob], owner: &[u32], parent: &mut [u32]) -> Vec<Line>
         while end < order.len() && order[end].0 == order[start].0 {
             end += 1;
         }
-        let group: Vec<&Blob> = order[start..end].iter().map(|&(_, i)| &blobs[i as usize]).collect();
+        let group: Vec<&Blob> = order[start..end]
+            .iter()
+            .map(|&(_, i)| &blobs[i as usize])
+            .collect();
         let full_h = group.iter().map(|b| b.h()).max().unwrap_or(1);
         let is_main = |b: &Blob| b.h() * 5 >= full_h * 2;
         let mains: Vec<&Blob> = group.iter().copied().filter(|b| is_main(b)).collect();
@@ -664,8 +683,11 @@ fn rebuild_lines(blobs: &[Blob], owner: &[u32], parent: &mut [u32]) -> Vec<Line>
                 || h * 16 >= median_h * 30
         };
         for _ in 0..2 {
-            let inner: Vec<&Blob> =
-                mains.iter().copied().filter(|b| b.x0 >= lo_x && b.x1 <= hi_x).collect();
+            let inner: Vec<&Blob> = mains
+                .iter()
+                .copied()
+                .filter(|b| b.x0 >= lo_x && b.x1 <= hi_x)
+                .collect();
             if inner.len() < 3 {
                 break;
             }
@@ -803,14 +825,11 @@ fn filter_lines(lines: Vec<Line>, cfg: &TextLineConfig) -> Vec<Line> {
     let mut keep = alloc::vec![true; lines.len()];
     for i in 0..lines.len() {
         let a = lines[i];
-        let frames = lines[i + 1..]
-            .iter()
-            .take_while(|b| b.x0 <= a.x1)
-            .any(|b| {
-                // `b` is text (several glyphs, or one wide connected word), not a counter.
-                let text = b.h() >= cfg.min_line_h as u32 && (b.members >= 2 || b.w() >= 2 * b.h());
-                text && inside(b, &a) && (a.members == 1 || b.h() * 2 <= a.h())
-            });
+        let frames = lines[i + 1..].iter().take_while(|b| b.x0 <= a.x1).any(|b| {
+            // `b` is text (several glyphs, or one wide connected word), not a counter.
+            let text = b.h() >= cfg.min_line_h as u32 && (b.members >= 2 || b.w() >= 2 * b.h());
+            text && inside(b, &a) && (a.members == 1 || b.h() * 2 <= a.h())
+        });
         if frames {
             keep[i] = false;
         }
@@ -825,9 +844,8 @@ fn filter_lines(lines: Vec<Line>, cfg: &TextLineConfig) -> Vec<Line> {
         if a.members >= 2 || a.w() >= 2 * a.h() {
             continue;
         }
-        let contained = (0..lines.len()).any(|j| {
-            j != i && keep[j] && inside(&a, &lines[j]) && (lines[j] != a || j < i)
-        });
+        let contained = (0..lines.len())
+            .any(|j| j != i && keep[j] && inside(&a, &lines[j]) && (lines[j] != a || j < i));
         if contained {
             keep[i] = false;
         }
@@ -1061,6 +1079,4 @@ mod tests {
         assert!(boxes[0].x < 32.0 && boxes[0].right() > 200.0, "{boxes:?}");
         assert!(boxes[0].y > 80.0 && boxes[0].height < 30.0, "{boxes:?}");
     }
-
 }
-

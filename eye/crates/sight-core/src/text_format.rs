@@ -92,7 +92,12 @@ fn format_region_header(region: &Region) -> String {
         RegionKind::Window => "Window",
         RegionKind::SystemBar => "SystemBar",
     };
-    match region.label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    match region
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(lbl) => format!("[{kind_name} \"{lbl}\"]"),
         None => format!("[{kind_name}]"),
     }
@@ -353,14 +358,30 @@ mod tests {
 
     #[test]
     fn formats_hierarchical_regions_groups_states_and_parts() {
-        let mut cb = make_el("cb", ElementRole::Checkbox, Some("Remember me"), 220.0, 200.0, 18.0, 18.0);
+        let mut cb = make_el(
+            "cb",
+            ElementRole::Checkbox,
+            Some("Remember me"),
+            220.0,
+            200.0,
+            18.0,
+            18.0,
+        );
         cb.state = Some(ElementState {
             enabled: true,
             checked: Some(true),
         });
         cb.parts = vec![
-            ElementPart::new(PartKind::Control, None, BoundingBox::new(220.0, 200.0, 18.0, 18.0).unwrap()),
-            ElementPart::new(PartKind::Text, Some("Remember me".to_string()), BoundingBox::new(244.0, 200.0, 90.0, 18.0).unwrap()),
+            ElementPart::new(
+                PartKind::Control,
+                None,
+                BoundingBox::new(220.0, 200.0, 18.0, 18.0).unwrap(),
+            ),
+            ElementPart::new(
+                PartKind::Text,
+                Some("Remember me".to_string()),
+                BoundingBox::new(244.0, 200.0, 90.0, 18.0).unwrap(),
+            ),
         ];
         cb.region = Some("dialog@200,120".to_string());
 
@@ -371,14 +392,35 @@ mod tests {
         });
         tb.region = Some("dialog@200,120".to_string());
 
-        let mut win_btn = make_el("save", ElementRole::Button, Some("Save"), 40.0, 60.0, 80.0, 28.0);
+        let mut win_btn = make_el(
+            "save",
+            ElementRole::Button,
+            Some("Save"),
+            40.0,
+            60.0,
+            80.0,
+            28.0,
+        );
         win_btn.region = Some("window@0,0".to_string());
         win_btn.group = Some("row@40,60".to_string());
 
-        let desk = make_el("desk", ElementRole::Icon, Some("Trash"), 10.0, 10.0, 48.0, 48.0);
+        let desk = make_el(
+            "desk",
+            ElementRole::Icon,
+            Some("Trash"),
+            10.0,
+            10.0,
+            48.0,
+            48.0,
+        );
 
         let obs = ObservationEnvelope {
-            revision: SessionRevision { session_id: "s".to_string(), epoch: 1, sequence: 4, timestamp_ms: 0 },
+            revision: SessionRevision {
+                session_id: "s".to_string(),
+                epoch: 1,
+                sequence: 4,
+                timestamp_ms: 0,
+            },
             frame_width: 800,
             frame_height: 600,
             health: FrameHealth::Clear,
@@ -423,21 +465,47 @@ mod tests {
     #[test]
     fn formats_structural_diff_against_previous_observation() {
         let prev = ObservationEnvelope {
-            revision: SessionRevision { session_id: "s".to_string(), epoch: 1, sequence: 1, timestamp_ms: 0 },
+            revision: SessionRevision {
+                session_id: "s".to_string(),
+                epoch: 1,
+                sequence: 1,
+                timestamp_ms: 0,
+            },
             frame_width: 640,
             frame_height: 480,
             health: FrameHealth::Clear,
-            elements: vec![make_el("b1", ElementRole::Button, Some("Cancel"), 100.0, 100.0, 80.0, 30.0)],
+            elements: vec![make_el(
+                "b1",
+                ElementRole::Button,
+                Some("Cancel"),
+                100.0,
+                100.0,
+                80.0,
+                30.0,
+            )],
             dirty_regions: Vec::new(),
             groups: Vec::new(),
             regions: Vec::new(),
         };
         let curr = ObservationEnvelope {
-            revision: SessionRevision { session_id: "s".to_string(), epoch: 1, sequence: 2, timestamp_ms: 0 },
+            revision: SessionRevision {
+                session_id: "s".to_string(),
+                epoch: 1,
+                sequence: 2,
+                timestamp_ms: 0,
+            },
             frame_width: 640,
             frame_height: 480,
             health: FrameHealth::Clear,
-            elements: vec![make_el("b2", ElementRole::Button, Some("Confirm"), 200.0, 100.0, 80.0, 30.0)],
+            elements: vec![make_el(
+                "b2",
+                ElementRole::Button,
+                Some("Confirm"),
+                200.0,
+                100.0,
+                80.0,
+                30.0,
+            )],
             dirty_regions: Vec::new(),
             groups: Vec::new(),
             regions: Vec::new(),

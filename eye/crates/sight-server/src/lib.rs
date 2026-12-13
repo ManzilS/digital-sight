@@ -7,4 +7,3 @@ pub use engine::{
     HealthResponse, PersistentIconItem, QueryApiRequest, QueryApiResponse, SessionSummary,
     SightEngine, TeachIconRequest, TeachIconResponse, Tier2Status,
 };
-

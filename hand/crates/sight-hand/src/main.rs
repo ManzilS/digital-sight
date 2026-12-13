@@ -158,7 +158,8 @@ async fn main() {
         gate_mode.as_str(),
         match gate_mode {
             GateMode::Strict => " (human approval required for gated actions)",
-            GateMode::Guarded => " (routine submit/send/confirm auto-approved; financial/destructive still gated)",
+            GateMode::Guarded =>
+                " (routine submit/send/confirm auto-approved; financial/destructive still gated)",
             GateMode::Risky => " (WARNING: ALL GATED ACTIONS AUTO-APPROVED WITHOUT HUMAN INPUT)",
         }
     );

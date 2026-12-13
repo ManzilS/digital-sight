@@ -1060,7 +1060,10 @@ fn is_chrome_label_mutable(el: &UiElement) -> bool {
     }
     if let Some(lbl) = el.label.as_deref() {
         let trimmed = lbl.trim();
-        matches!(trimmed, "-" | "_" | "x" | "X" | "o" | "O" | "[]" | "×" | "—")
+        matches!(
+            trimmed,
+            "-" | "_" | "x" | "X" | "o" | "O" | "[]" | "×" | "—"
+        )
     } else {
         true
     }
@@ -1231,7 +1234,8 @@ fn apply_nav_cluster_prior(elements: &mut [UiElement], frame: RawFrameView<'_>) 
                 continue;
             }
 
-            let boosted = (0.86 + ((s_back + s_fwd) * 0.5 - 0.52).max(0.0) * 0.15).clamp(0.86, 0.93);
+            let boosted =
+                (0.86 + ((s_back + s_fwd) * 0.5 - 0.52).max(0.0) * 0.15).clamp(0.86, 0.93);
             updates.push((ia, CommonIcon::Back, boosted));
             updates.push((ib, CommonIcon::Forward, boosted));
 
@@ -1410,11 +1414,7 @@ fn assign_icon_prior(el: &mut UiElement, icon: CommonIcon, conf: f32) {
     el.confidence = el.confidence.max(conf);
 }
 
-fn score_glyph_or_label(
-    glyph: Option<&ExtractedGlyph>,
-    el: &UiElement,
-    target: CommonIcon,
-) -> f32 {
+fn score_glyph_or_label(glyph: Option<&ExtractedGlyph>, el: &UiElement, target: CommonIcon) -> f32 {
     let mut score = glyph.map_or(0.0, |g| score_single_icon(g, target));
     if el
         .label
@@ -1489,7 +1489,11 @@ fn extract_glyph(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<Extract
             if off + 2 >= frame.rgba.len() {
                 continue;
             }
-            let (r, g, b) = (frame.rgba[off] as f32, frame.rgba[off + 1] as f32, frame.rgba[off + 2] as f32);
+            let (r, g, b) = (
+                frame.rgba[off] as f32,
+                frame.rgba[off + 1] as f32,
+                frame.rgba[off + 2] as f32,
+            );
             let max_c = r.max(g).max(b);
             let min_c = r.min(g).min(b);
             let delta = max_c - min_c;
@@ -1505,7 +1509,11 @@ fn extract_glyph(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<Extract
                 } else {
                     60.0 * ((r - g) / delta + 4.0)
                 };
-                let shifted = if hue + 30.0 >= 360.0 { hue + 30.0 - 360.0 } else { hue + 30.0 };
+                let shifted = if hue + 30.0 >= 360.0 {
+                    hue + 30.0 - 360.0
+                } else {
+                    hue + 30.0
+                };
                 hue_counts[((shifted / 60.0) as usize).min(5)] += 1;
             }
         }
@@ -1513,7 +1521,10 @@ fn extract_glyph(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<Extract
     // A hue counts only if it covers a real area of the crop. ClearType draws text and thin
     // glyphs with red and blue edge pixels, which made gray "─ ▢ ✕" look like a rainbow logo.
     let min_hue_cells = (((WORK_DIM * WORK_DIM) as f32) * 0.03) as u16;
-    let sat_bucket_count = hue_counts.iter().filter(|&&n| n >= min_hue_cells.max(3)).count();
+    let sat_bucket_count = hue_counts
+        .iter()
+        .filter(|&&n| n >= min_hue_cells.max(3))
+        .count();
     if sat_bucket_count >= 3 {
         return None;
     }
@@ -1539,12 +1550,17 @@ fn extract_glyph(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<Extract
                         if o + 2 >= frame.rgba.len() {
                             continue;
                         }
-                        let (r, g, b) = (frame.rgba[o] as f32, frame.rgba[o + 1] as f32, frame.rgba[o + 2] as f32);
+                        let (r, g, b) = (
+                            frame.rgba[o] as f32,
+                            frame.rgba[o + 1] as f32,
+                            frame.rgba[o + 2] as f32,
+                        );
                         let luma = 0.299 * r + 0.587 * g + 0.114 * b;
                         let mut near = f32::MAX;
                         for bg in bgs {
                             let luma_diff = fabsf(luma - bg[3]);
-                            let rgb_diff = (fabsf(r - bg[0]) + fabsf(g - bg[1]) + fabsf(b - bg[2])) / 3.0;
+                            let rgb_diff =
+                                (fabsf(r - bg[0]) + fabsf(g - bg[1]) + fabsf(b - bg[2])) / 3.0;
                             near = near.min(luma_diff.max(rgb_diff));
                         }
                         c = c.max(near);
@@ -1567,7 +1583,8 @@ fn extract_glyph(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<Extract
     // as ink against the page around it. Then also measure against the button's own fill, the
     // most common color in the middle of the crop, so only the glyph stands out.
     if ink_share(&contrasts, max_contrast) > 0.55 {
-        let mut freq: alloc::collections::BTreeMap<u16, (u32, f32, f32, f32)> = alloc::collections::BTreeMap::new();
+        let mut freq: alloc::collections::BTreeMap<u16, (u32, f32, f32, f32)> =
+            alloc::collections::BTreeMap::new();
         for qy in (y0 + h / 5)..(y1 - h / 5) {
             for qx in (x0 + w / 5)..(x1 - w / 5) {
                 let o = (qy * fw + qx) * 4;
@@ -2055,7 +2072,10 @@ fn score_single_icon(glyph: &ExtractedGlyph, icon: CommonIcon) -> f32 {
 
 /// Every common icon's score for a crop, best first (`None` if no glyph could be extracted).
 /// For diagnostics and tuning; `classify_icon_crop` is the decision.
-pub fn icon_scores(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<Vec<(&'static str, f32)>> {
+pub fn icon_scores(
+    frame: RawFrameView<'_>,
+    bounds: BoundingBox,
+) -> Option<Vec<(&'static str, f32)>> {
     let glyph = extract_glyph(frame, bounds)?;
     let mut out: Vec<(&'static str, f32)> = ALL_ICONS
         .iter()

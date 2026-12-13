@@ -515,7 +515,9 @@ impl VisualMemory {
                     let (cx, cy) = scaled.last_bounds.center();
                     let w = scaled.last_bounds.width * scale;
                     let h = scaled.last_bounds.height * scale;
-                    let Ok(b) = BoundingBox::new((cx - w / 2.0).max(0.0), (cy - h / 2.0).max(0.0), w, h) else {
+                    let Ok(b) =
+                        BoundingBox::new((cx - w / 2.0).max(0.0), (cy - h / 2.0).max(0.0), w, h)
+                    else {
                         continue;
                     };
                     scaled.last_bounds = b;
@@ -852,7 +854,13 @@ fn locate_entry(
     // Phase 1: the last known position, exactly, then a +/- 48 px window around it.
     let lx = (entry_snapshot.last_bounds.x.max(0.0) as u32).min(max_x);
     let ly = (entry_snapshot.last_bounds.y.max(0.0) as u32).min(max_y);
-    if let Some(m) = full_match(frame, entry_snapshot, &mut scratch, (lx as f32, ly as f32), true) {
+    if let Some(m) = full_match(
+        frame,
+        entry_snapshot,
+        &mut scratch,
+        (lx as f32, ly as f32),
+        true,
+    ) {
         candidates.push(m);
     }
     if !strong(&candidates) {
@@ -881,7 +889,10 @@ fn locate_entry(
     if !strong(&candidates) && !hints.is_empty() {
         let mut coarse: Vec<(f32, u32, u32)> = Vec::new();
         for hb in hints {
-            if hb.width < w * 0.6 || hb.height < h * 0.6 || hb.width > w * 4.0 || hb.height > h * 3.0
+            if hb.width < w * 0.6
+                || hb.height < h * 0.6
+                || hb.width > w * 4.0
+                || hb.height > h * 3.0
             {
                 continue;
             }
@@ -1043,19 +1054,17 @@ mod tests {
                 if x >= frame.width || y >= frame.height {
                     continue;
                 }
-                let color = if dx > size / 4
-                    && dx < (3 * size) / 4
-                    && dy > size / 4
-                    && dy < (3 * size) / 4
-                {
-                    [45, 130, 235, 255] // blue center
-                } else if dy < half {
-                    [230, 65, 55, 255] // red top
-                } else if dx < half {
-                    [55, 175, 85, 255] // green bottom-left
-                } else {
-                    [245, 195, 45, 255] // yellow bottom-right
-                };
+                let color =
+                    if dx > size / 4 && dx < (3 * size) / 4 && dy > size / 4 && dy < (3 * size) / 4
+                    {
+                        [45, 130, 235, 255] // blue center
+                    } else if dy < half {
+                        [230, 65, 55, 255] // red top
+                    } else if dx < half {
+                        [55, 175, 85, 255] // green bottom-left
+                    } else {
+                        [245, 195, 45, 255] // yellow bottom-right
+                    };
                 let idx = ((y as usize) * (frame.width as usize) + (x as usize)) * 4;
                 frame.rgba[idx..idx + 4].copy_from_slice(&color);
             }
@@ -1103,7 +1112,9 @@ mod tests {
         let m1 = memory.locate("close", light.as_view(), 2);
         assert!(m1.first().is_some_and(|m| (m.bounds.x - 24.0).abs() <= 2.0));
         let m2 = memory.locate("close", other.as_view(), 2);
-        assert!(m2.first().is_some_and(|m| (m.bounds.x - 100.0).abs() <= 2.0));
+        assert!(m2
+            .first()
+            .is_some_and(|m| (m.bounds.x - 100.0).abs() <= 2.0));
 
         // Removing the label removes every look.
         assert!(memory.remove("CLOSE"));
@@ -1124,7 +1135,10 @@ mod tests {
         let matches = memory.locate("chrome", frame2.as_view(), 2);
         let top = matches.first().expect("scaled icon should be found");
         let (cx, cy) = top.bounds.center();
-        assert!((cx - 220.0).abs() <= 4.0 && (cy - 170.0).abs() <= 4.0, "got {cx},{cy}");
+        assert!(
+            (cx - 220.0).abs() <= 4.0 && (cy - 170.0).abs() <= 4.0,
+            "got {cx},{cy}"
+        );
     }
 
     #[test]
@@ -1149,10 +1163,22 @@ mod tests {
         let matches = memory.locate("  google   chrome ", frame2.as_view(), 2);
         assert!(!matches.is_empty());
         let top = &matches[0];
-        assert!(top.ncc_score > 0.90, "expected ncc > 0.90, got {}", top.ncc_score);
+        assert!(
+            top.ncc_score > 0.90,
+            "expected ncc > 0.90, got {}",
+            top.ncc_score
+        );
         assert!(top.combined_score > 0.90);
-        assert!((top.bounds.x - 220.0).abs() <= 2.0, "got x={}", top.bounds.x);
-        assert!((top.bounds.y - 160.0).abs() <= 2.0, "got y={}", top.bounds.y);
+        assert!(
+            (top.bounds.x - 220.0).abs() <= 2.0,
+            "got x={}",
+            top.bounds.x
+        );
+        assert!(
+            (top.bounds.y - 160.0).abs() <= 2.0,
+            "got y={}",
+            top.bounds.y
+        );
     }
 
     #[test]

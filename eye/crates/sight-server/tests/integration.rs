@@ -34,34 +34,59 @@ fn draw_rect_border(
     color: [u8; 4],
 ) {
     draw_rect(frame, x0, y0, w, thickness, color);
-    draw_rect(frame, x0, y0 + h.saturating_sub(thickness), w, thickness, color);
+    draw_rect(
+        frame,
+        x0,
+        y0 + h.saturating_sub(thickness),
+        w,
+        thickness,
+        color,
+    );
     draw_rect(frame, x0, y0, thickness, h, color);
-    draw_rect(frame, x0 + w.saturating_sub(thickness), y0, thickness, h, color);
+    draw_rect(
+        frame,
+        x0 + w.saturating_sub(thickness),
+        y0,
+        thickness,
+        h,
+        color,
+    );
 }
 
 fn glyph_5x7(ch: char) -> [u8; 7] {
     match ch {
-        'S' => [0b01110, 0b10001, 0b10000, 0b01110, 0b00001, 0b10001, 0b01110],
-        'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
-        'V' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
-        'E' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
-        'C' => [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
-        'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
-        'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
-        'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
-        'M' => [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001],
+        'S' => [
+            0b01110, 0b10001, 0b10000, 0b01110, 0b00001, 0b10001, 0b01110,
+        ],
+        'A' => [
+            0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+        ],
+        'V' => [
+            0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100,
+        ],
+        'E' => [
+            0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111,
+        ],
+        'C' => [
+            0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110,
+        ],
+        'H' => [
+            0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+        ],
+        'R' => [
+            0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001,
+        ],
+        'O' => [
+            0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+        'M' => [
+            0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001,
+        ],
         _ => [0; 7],
     }
 }
 
-fn draw_button_with_text(
-    frame: &mut RawFrame,
-    x0: u32,
-    y0: u32,
-    w: u32,
-    h: u32,
-    text: &str,
-) {
+fn draw_button_with_text(frame: &mut RawFrame, x0: u32, y0: u32, w: u32, h: u32, text: &str) {
     // High-contrast solid primary button with crisp white 2x-scaled 5x7 glyphs.
     draw_rect(frame, x0, y0, w, h, [30, 110, 230, 255]);
 
@@ -125,7 +150,13 @@ async fn send_json(
     let resp = app.clone().oneshot(req).await.unwrap();
     let status = resp.status();
     let headers = resp.headers().clone();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes().to_vec();
+    let bytes = resp
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes()
+        .to_vec();
     (status, headers, bytes)
 }
 
@@ -224,8 +255,16 @@ async fn full_push_calibrate_query_memory_relocation_observe_jpeg_and_hud() {
     let top1 = &q1.result.candidates[0];
     let cal1 = top1.calibrated.expect("calibrated target expected");
     assert_eq!(cal1.space, CoordinateSpace::CalibratedPlaneMm);
-    assert!((cal1.target_x - 86.0).abs() < 25.0, "got target_x={}", cal1.target_x);
-    assert!((cal1.target_y - 69.0).abs() < 25.0, "got target_y={}", cal1.target_y);
+    assert!(
+        (cal1.target_x - 86.0).abs() < 25.0,
+        "got target_x={}",
+        cal1.target_x
+    );
+    assert!(
+        (cal1.target_y - 69.0).abs() < 25.0,
+        "got target_y={}",
+        cal1.target_y
+    );
 
     // 7. Push Frame 2 where the "SAVE" button MOVED across the screen to (176, 148, 108, 42)!
     let mut frame2 = RawFrame::solid(320, 240, [238, 241, 246, 255], 2_000);
@@ -275,9 +314,19 @@ async fn full_push_calibrate_query_memory_relocation_observe_jpeg_and_hud() {
         "expected relocated y near 148, got {}",
         top2.bounds.y
     );
-    let cal2 = top2.calibrated.expect("calibrated target expected on frame 2");
-    assert!((cal2.target_x - 230.0).abs() < 25.0, "got target_x={}", cal2.target_x);
-    assert!((cal2.target_y - 169.0).abs() < 25.0, "got target_y={}", cal2.target_y);
+    let cal2 = top2
+        .calibrated
+        .expect("calibrated target expected on frame 2");
+    assert!(
+        (cal2.target_x - 230.0).abs() < 25.0,
+        "got target_x={}",
+        cal2.target_x
+    );
+    assert!(
+        (cal2.target_y - 169.0).abs() < 25.0,
+        "got target_y={}",
+        cal2.target_y
+    );
 
     // 9. Verify GET /sessions/{id}/observe returns ObservationEnvelope.
     let (status, headers, bytes) =
@@ -290,8 +339,13 @@ async fn full_push_calibrate_query_memory_relocation_observe_jpeg_and_hud() {
     assert!(!env.elements.is_empty());
 
     // 10. Verify GET /sessions/{id}/frame.jpg returns JPEG with Cache-Control: no-store.
-    let (status, headers, jpeg) =
-        send_json(&app, Method::GET, &format!("/sessions/{sid}/frame.jpg"), None).await;
+    let (status, headers, jpeg) = send_json(
+        &app,
+        Method::GET,
+        &format!("/sessions/{sid}/frame.jpg"),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers.get(header::CONTENT_TYPE).unwrap(), "image/jpeg");
     assert_eq!(headers.get(header::CACHE_CONTROL).unwrap(), "no-store");
@@ -310,16 +364,24 @@ async fn full_push_calibrate_query_memory_relocation_observe_jpeg_and_hud() {
     assert!(!batch.events.is_empty());
 
     // 12. Delete session cleanly.
-    let (status, _, _) =
-        send_json(&app, Method::DELETE, &format!("/sessions/{sid}"), None).await;
+    let (status, _, _) = send_json(&app, Method::DELETE, &format!("/sessions/{sid}"), None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
-async fn send_raw(app: &axum::Router, req: Request<Body>) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+async fn send_raw(
+    app: &axum::Router,
+    req: Request<Body>,
+) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
     let resp = app.clone().oneshot(req).await.unwrap();
     let status = resp.status();
     let headers = resp.headers().clone();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes().to_vec();
+    let bytes = resp
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes()
+        .to_vec();
     (status, headers, bytes)
 }
 
@@ -350,10 +412,16 @@ async fn auth_host_and_origin_guards() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, _, _) = send_raw(
         &app,
-        get("/sessions?token=secret-token").body(Body::empty()).unwrap(),
+        get("/sessions?token=secret-token")
+            .body(Body::empty())
+            .unwrap(),
     )
     .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "query-string tokens must not work");
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "query-string tokens must not work"
+    );
 
     // The right header works, and no CORS headers are sent back to a same-origin page.
     let (status, headers, _) = send_raw(
@@ -394,7 +462,10 @@ async fn auth_host_and_origin_guards() {
     for host in ["localhost:48721", "[::1]:48721", "127.0.0.1"] {
         let (status, _, _) = send_raw(
             &app,
-            get("/health").header(header::HOST, host).body(Body::empty()).unwrap(),
+            get("/health")
+                .header(header::HOST, host)
+                .body(Body::empty())
+                .unwrap(),
         )
         .await;
         assert_eq!(status, StatusCode::OK, "host {host}");
@@ -420,7 +491,13 @@ async fn auth_host_and_origin_guards() {
 async fn conditional_observe_respects_epoch_and_frame_changes() {
     let engine = Arc::new(SightEngine::new(Tier1Config::default(), None).unwrap());
     let app = build_router(engine, ServerConfig::default());
-    let (_, _, bytes) = send_json(&app, Method::POST, "/sessions", Some(json!({ "mode": "push" }))).await;
+    let (_, _, bytes) = send_json(
+        &app,
+        Method::POST,
+        "/sessions",
+        Some(json!({ "mode": "push" })),
+    )
+    .await;
     let sid = serde_json::from_slice::<SessionSummary>(&bytes).unwrap().id;
 
     let push = |frame: RawFrame, reset: bool| {
@@ -439,18 +516,29 @@ async fn conditional_observe_respects_epoch_and_frame_changes() {
 
     let mut a = RawFrame::solid(320, 240, [238, 241, 246, 255], 1);
     draw_button_with_text(&mut a, 32, 48, 108, 42, "SAVE");
-    assert_eq!(send_raw(&app, push(a.clone(), false)).await.0, StatusCode::OK);
-    let (status, _, bytes) = send_json(&app, Method::GET, &format!("/sessions/{sid}/observe"), None).await;
+    assert_eq!(
+        send_raw(&app, push(a.clone(), false)).await.0,
+        StatusCode::OK
+    );
+    let (status, _, bytes) =
+        send_json(&app, Method::GET, &format!("/sessions/{sid}/observe"), None).await;
     assert_eq!(status, StatusCode::OK);
     let obs: ObservationEnvelope = serde_json::from_slice(&bytes).unwrap();
     let (epoch, seq) = (obs.revision.epoch, obs.revision.sequence);
 
     // Same frame: 304, and a repeat observe without a condition is served from the cache.
     let uri = format!("/sessions/{sid}/observe?if_sequence={seq}&if_epoch={epoch}");
-    assert_eq!(send_json(&app, Method::GET, &uri, None).await.0, StatusCode::NOT_MODIFIED);
-    let (_, _, bytes) = send_json(&app, Method::GET, &format!("/sessions/{sid}/observe"), None).await;
+    assert_eq!(
+        send_json(&app, Method::GET, &uri, None).await.0,
+        StatusCode::NOT_MODIFIED
+    );
+    let (_, _, bytes) =
+        send_json(&app, Method::GET, &format!("/sessions/{sid}/observe"), None).await;
     let again: ObservationEnvelope = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(again.revision.sequence, seq, "unchanged frame must not re-run perception");
+    assert_eq!(
+        again.revision.sequence, seq,
+        "unchanged frame must not re-run perception"
+    );
 
     // A different frame after a reset can reuse the same sequence number in a new epoch.
     // The old (epoch, sequence) must not get a 304.
@@ -458,19 +546,35 @@ async fn conditional_observe_respects_epoch_and_frame_changes() {
     draw_button_with_text(&mut b, 150, 150, 108, 42, "SAVE");
     assert_eq!(send_raw(&app, push(b, true)).await.0, StatusCode::OK);
     let (status, _, bytes) = send_json(&app, Method::GET, &uri, None).await;
-    assert_eq!(status, StatusCode::OK, "a frame from a new epoch is not 'not modified'");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a frame from a new epoch is not 'not modified'"
+    );
     let newer: ObservationEnvelope = serde_json::from_slice(&bytes).unwrap();
     assert!(newer.revision.epoch > epoch);
     // The legacy form without if_epoch can't tell epochs apart, so it never gets 304 now.
-    let legacy = format!("/sessions/{sid}/observe?if_sequence={}", newer.revision.sequence);
-    assert_eq!(send_json(&app, Method::GET, &legacy, None).await.0, StatusCode::OK);
+    let legacy = format!(
+        "/sessions/{sid}/observe?if_sequence={}",
+        newer.revision.sequence
+    );
+    assert_eq!(
+        send_json(&app, Method::GET, &legacy, None).await.0,
+        StatusCode::OK
+    );
 }
 
 #[tokio::test]
 async fn occluded_frame_keeps_scene_and_stays_unstable_until_clear() {
     let engine = Arc::new(SightEngine::new(Tier1Config::default(), None).unwrap());
     let app = build_router(engine, ServerConfig::default());
-    let (_, _, bytes) = send_json(&app, Method::POST, "/sessions", Some(json!({ "mode": "push" }))).await;
+    let (_, _, bytes) = send_json(
+        &app,
+        Method::POST,
+        "/sessions",
+        Some(json!({ "mode": "push" })),
+    )
+    .await;
     let sid = serde_json::from_slice::<SessionSummary>(&bytes).unwrap().id;
     let push = |frame: &RawFrame| {
         Request::builder()
@@ -486,7 +590,13 @@ async fn occluded_frame_keeps_scene_and_stays_unstable_until_clear() {
     draw_button_with_text(&mut clear, 190, 48, 108, 42, "SAVE");
     draw_button_with_text(&mut clear, 20, 150, 108, 42, "SAVE");
     send_raw(&app, push(&clear)).await;
-    let (_, _, bytes) = send_json(&app, Method::POST, &format!("/sessions/{sid}/query"), Some(query.clone())).await;
+    let (_, _, bytes) = send_json(
+        &app,
+        Method::POST,
+        &format!("/sessions/{sid}/query"),
+        Some(query.clone()),
+    )
+    .await;
     let first: QueryApiResponse = serde_json::from_slice(&bytes).unwrap();
     assert_ne!(first.result.status, QueryStatus::FrameUnstable);
 
@@ -497,13 +607,25 @@ async fn occluded_frame_keeps_scene_and_stays_unstable_until_clear() {
     send_raw(&app, push(&arm)).await;
     for _ in 0..2 {
         // Twice: an occluder that holds still must stay reported.
-        let (_, _, bytes) = send_json(&app, Method::POST, &format!("/sessions/{sid}/query"), Some(query.clone())).await;
+        let (_, _, bytes) = send_json(
+            &app,
+            Method::POST,
+            &format!("/sessions/{sid}/query"),
+            Some(query.clone()),
+        )
+        .await;
         let r: QueryApiResponse = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(r.result.status, QueryStatus::FrameUnstable);
     }
 
     // No element was reported removed while the frame was unstable.
-    let (_, _, bytes) = send_json(&app, Method::GET, &format!("/sessions/{sid}/watch?after_sequence=0"), None).await;
+    let (_, _, bytes) = send_json(
+        &app,
+        Method::GET,
+        &format!("/sessions/{sid}/watch?after_sequence=0"),
+        None,
+    )
+    .await;
     let batch: ReplayBatch = serde_json::from_slice(&bytes).unwrap();
     let removed = batch
         .events
@@ -518,7 +640,13 @@ async fn occluded_frame_keeps_scene_and_stays_unstable_until_clear() {
 async fn observe_supports_tier0_and_text_format() {
     let engine = Arc::new(SightEngine::new(Tier1Config::default(), None).unwrap());
     let app = build_router(engine, ServerConfig::default());
-    let (_, _, bytes) = send_json(&app, Method::POST, "/sessions", Some(json!({ "mode": "push" }))).await;
+    let (_, _, bytes) = send_json(
+        &app,
+        Method::POST,
+        "/sessions",
+        Some(json!({ "mode": "push" })),
+    )
+    .await;
     let sid = serde_json::from_slice::<SessionSummary>(&bytes).unwrap().id;
 
     let mut f1 = RawFrame::solid(320, 240, [238, 241, 246, 255], 1);
@@ -572,7 +700,11 @@ async fn observe_supports_tier0_and_text_format() {
     assert_eq!(status, StatusCode::OK);
     let text2 = String::from_utf8(bytes).unwrap();
     assert!(text2.starts_with("Frame 320x240 rev=1:"));
-    assert_ne!(text1.lines().next(), text2.lines().next(), "rev should advance");
+    assert_ne!(
+        text1.lines().next(),
+        text2.lines().next(),
+        "rev should advance"
+    );
     assert_eq!(
         text1.lines().skip(1).collect::<Vec<_>>(),
         text2.lines().skip(1).collect::<Vec<_>>(),
@@ -580,13 +712,22 @@ async fn observe_supports_tier0_and_text_format() {
     );
 
     // Subsequent ?if_sequence=<seq>&if_epoch=1 returns 304.
-    let (status, _, bytes) = send_json(&app, Method::GET, &format!("/sessions/{sid}/observe?tier=0"), None).await;
+    let (status, _, bytes) = send_json(
+        &app,
+        Method::GET,
+        &format!("/sessions/{sid}/observe?tier=0"),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     let obs: ObservationEnvelope = serde_json::from_slice(&bytes).unwrap();
     let (status, _, _) = send_json(
         &app,
         Method::GET,
-        &format!("/sessions/{sid}/observe?tier=0&if_sequence={}&if_epoch={}&format=text", obs.revision.sequence, obs.revision.epoch),
+        &format!(
+            "/sessions/{sid}/observe?tier=0&if_sequence={}&if_epoch={}&format=text",
+            obs.revision.sequence, obs.revision.epoch
+        ),
         None,
     )
     .await;

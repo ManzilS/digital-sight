@@ -259,9 +259,7 @@ mod tests {
 
         let next = RawFrame::solid(20, 10, [255, 0, 128, 255], 200);
         let png = encode_frame_png(&next).expect("encode next");
-        let pushed = source
-            .push_encoded_frame(&png, 200)
-            .expect("push encoded");
+        let pushed = source.push_encoded_frame(&png, 200).expect("push encoded");
         assert_eq!(*pushed, next);
         assert_eq!(source.capture_frame().expect("capture next"), next);
     }
@@ -290,10 +288,9 @@ mod tests {
             }
         );
 
-        let camera: CaptureConfig = serde_json::from_str(
-            r#"{"mode":"camera","device_index":0,"width":1280,"height":720}"#,
-        )
-        .expect("parse camera");
+        let camera: CaptureConfig =
+            serde_json::from_str(r#"{"mode":"camera","device_index":0,"width":1280,"height":720}"#)
+                .expect("parse camera");
         assert_eq!(
             camera,
             CaptureConfig::Camera {

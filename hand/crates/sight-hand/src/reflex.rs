@@ -90,7 +90,13 @@ impl Hand {
         approvals: Arc<Approvals>,
         cfg: HandConfig,
     ) -> Self {
-        Self::with_kill_switch(eye, backend, approvals, cfg, Arc::new(AtomicBool::new(false)))
+        Self::with_kill_switch(
+            eye,
+            backend,
+            approvals,
+            cfg,
+            Arc::new(AtomicBool::new(false)),
+        )
     }
 
     pub fn with_kill_switch(
@@ -291,7 +297,11 @@ impl Hand {
         };
         let to_point = if req.action == ActionKind::Drag {
             let from = point.ok_or_else(|| {
-                early(ActStatus::Rejected, "drag needs a starting target", element.clone())
+                early(
+                    ActStatus::Rejected,
+                    "drag needs a starting target",
+                    element.clone(),
+                )
             })?;
             if let Some(to_ref) = &req.to_target {
                 let to_el = self.resolve(to_ref, &before)?;
@@ -344,8 +354,7 @@ impl Hand {
             if i > 0 {
                 thread::sleep(self.cfg.poll_interval);
             }
-            if let Ok(ObserveOutcome::Changed(env)) =
-                self.eye.observe_fast(Some(rev_of(&baseline)))
+            if let Ok(ObserveOutcome::Changed(env)) = self.eye.observe_fast(Some(rev_of(&baseline)))
             {
                 if env.health.is_clear() {
                     // Pixels the eye saw change, plus elements that changed: both are spots
@@ -469,8 +478,8 @@ impl Hand {
                     // Ids are only trusted alone on the very frame the agent saw.
                     None => t.rev.is_some_and(|r| r == rev_of(env)),
                 };
-                let role_ok = t.rev == Some(rev_of(env))
-                    || t.role.is_none_or(|expected| el.role == expected);
+                let role_ok =
+                    t.rev == Some(rev_of(env)) || t.role.is_none_or(|expected| el.role == expected);
                 if same && role_ok {
                     let mut el = el.clone();
                     if let Some(kind) = t.part {

@@ -96,9 +96,12 @@ pub const DEFAULT_MAX_INCREMENTAL_FRACTION: f32 = 0.35;
 fn incremental_limit() -> Option<f32> {
     static LIMIT: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
     *LIMIT.get_or_init(|| {
-        if std::env::var("SIGHT_INCREMENTAL")
-            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false"))
-        {
+        if std::env::var("SIGHT_INCREMENTAL").is_ok_and(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "0" | "off" | "false"
+            )
+        }) {
             return None;
         }
         Some(
@@ -247,7 +250,10 @@ impl Tier1Engine {
             .ocr
             .as_ref()
             .map_or((None, None), |o| o.provider_names());
-        let loaded: Vec<&str> = [det_ep, ocr_det_ep, ocr_rec_ep].into_iter().flatten().collect();
+        let loaded: Vec<&str> = [det_ep, ocr_det_ep, ocr_rec_ep]
+            .into_iter()
+            .flatten()
+            .collect();
         let ep_tag = if !loaded.is_empty() && loaded.iter().all(|&p| p == "directml") {
             "ort-directml"
         } else if loaded.contains(&"directml") {
@@ -349,7 +355,11 @@ impl Tier1Engine {
                                     Some(sp)
                                 })
                                 .collect();
-                            scrolled = Some(Tier1Scene { frame: Arc::new(moved), detections, spans });
+                            scrolled = Some(Tier1Scene {
+                                frame: Arc::new(moved),
+                                detections,
+                                spans,
+                            });
                             scroll_dy = Some(s.dy);
                             diff = diff.map(|(p, _, _)| (p, d2, f2));
                         }
@@ -371,8 +381,9 @@ impl Tier1Engine {
                 spans: spans.clone(),
             };
             let elements = self.fuse(view, &[], dets, spans, query);
-            let whole: Vec<BoundingBox> =
-                BoundingBox::new(0.0, 0.0, w as f32, h as f32).into_iter().collect();
+            let whole: Vec<BoundingBox> = BoundingBox::new(0.0, 0.0, w as f32, h as f32)
+                .into_iter()
+                .collect();
             let stats = SceneStats {
                 mode: SceneMode::Full,
                 changed_fraction,
@@ -401,7 +412,13 @@ impl Tier1Engine {
                 detections: prev.detections.clone(),
                 spans: prev.spans.clone(),
             };
-            let elements = self.fuse(view, &[], scene.detections.clone(), scene.spans.clone(), query);
+            let elements = self.fuse(
+                view,
+                &[],
+                scene.detections.clone(),
+                scene.spans.clone(),
+                query,
+            );
             let stats = SceneStats {
                 mode: SceneMode::Unchanged,
                 changed_fraction: 0.0,
@@ -419,8 +436,14 @@ impl Tier1Engine {
 
         let cached_lines: Vec<BoundingBox> = prev.spans.iter().map(|s| s.bounds).collect();
         let cached_controls: Vec<BoundingBox> = prev.detections.iter().map(|d| d.bounds).collect();
-        let regions =
-            crate::incremental::plan_regions(&dirty, &cached_lines, &cached_controls, scroll_dy.map(|_| crate::incremental::MIN_SCROLLED_CONTROL_SHARE), w, h);
+        let regions = crate::incremental::plan_regions(
+            &dirty,
+            &cached_lines,
+            &cached_controls,
+            scroll_dy.map(|_| crate::incremental::MIN_SCROLLED_CONTROL_SHARE),
+            w,
+            h,
+        );
         let processed_fraction = crate::incremental::total_area(&regions) / frame_area;
         if processed_fraction > limit {
             return full(changed_fraction);
@@ -446,9 +469,8 @@ impl Tier1Engine {
         }
         let t = std::time::Instant::now();
         let (det_result, spans) = std::thread::scope(|scope| {
-            let ocr_job = scope.spawn(|| {
-                crate::fallback::collect_text_spans(view, &regions, self.ocr.as_ref())
-            });
+            let ocr_job = scope
+                .spawn(|| crate::fallback::collect_text_spans(view, &regions, self.ocr.as_ref()));
             let det = match &self.detector {
                 Some(d) => (|| {
                     let mut all = d.detect_windows(view, &windows)?;
@@ -526,7 +548,8 @@ impl Tier1Engine {
         let (det_result, spans) = std::thread::scope(|scope| {
             let ocr_job = scope.spawn(|| {
                 let t = std::time::Instant::now();
-                let spans = crate::fallback::collect_text_spans(view, search_rois, self.ocr.as_ref());
+                let spans =
+                    crate::fallback::collect_text_spans(view, search_rois, self.ocr.as_ref());
                 profile("ocr-total", t, format_args!("spans={}", spans.len()));
                 spans
             });
@@ -584,7 +607,13 @@ impl Tier1Engine {
         profile(
             "detector",
             t,
-            format_args!("{}x{} rois={} dets={}", view.width, view.height, rois.len(), onnx_detections.len()),
+            format_args!(
+                "{}x{} rois={} dets={}",
+                view.width,
+                view.height,
+                rois.len(),
+                onnx_detections.len()
+            ),
         );
         Ok(onnx_detections)
     }
@@ -603,7 +632,12 @@ pub fn explain_change(prev: &RawFrame, cur: &RawFrame) -> String {
             let moved = crate::incremental::scrolled_frame(prev, cur, &mut s);
             let left = crate::incremental::changed_regions(&moved, cur).map_or(1.0, |(_, f)| f);
             let n = s.moved_rows.iter().filter(|&&m| m).count();
-            out += &format!(" scroll dy={} band={:?} moved_rows={n} left={:.1}%", s.dy, s.band, left * 100.0);
+            out += &format!(
+                " scroll dy={} band={:?} moved_rows={n} left={:.1}%",
+                s.dy,
+                s.band,
+                left * 100.0
+            );
         }
         None => out += " no scroll",
     }
@@ -665,7 +699,12 @@ pub(crate) fn classical_text_lines(
     static CFG: std::sync::OnceLock<sight_core::TextLineConfig> = std::sync::OnceLock::new();
     let cfg = CFG.get_or_init(|| {
         let mut c = sight_core::TextLineConfig::default();
-        let get = |k: &str| std::env::var(format!("SIGHT_TL_{k}")).ok()?.parse::<u16>().ok();
+        let get = |k: &str| {
+            std::env::var(format!("SIGHT_TL_{k}"))
+                .ok()?
+                .parse::<u16>()
+                .ok()
+        };
         macro_rules! knobs {
             ($($f:ident: $t:ty),*) => {$(
                 if let Some(v) = get(&stringify!($f).to_ascii_uppercase()) {
@@ -704,19 +743,17 @@ mod tests {
                 if x >= frame.width || y >= frame.height {
                     continue;
                 }
-                let color = if dx > size / 4
-                    && dx < (3 * size) / 4
-                    && dy > size / 4
-                    && dy < (3 * size) / 4
-                {
-                    [45, 130, 235, 255]
-                } else if dy < half {
-                    [230, 65, 55, 255]
-                } else if dx < half {
-                    [55, 175, 85, 255]
-                } else {
-                    [245, 195, 45, 255]
-                };
+                let color =
+                    if dx > size / 4 && dx < (3 * size) / 4 && dy > size / 4 && dy < (3 * size) / 4
+                    {
+                        [45, 130, 235, 255]
+                    } else if dy < half {
+                        [230, 65, 55, 255]
+                    } else if dx < half {
+                        [55, 175, 85, 255]
+                    } else {
+                        [245, 195, 45, 255]
+                    };
                 let idx = ((y as usize) * (frame.width as usize) + (x as usize)) * 4;
                 frame.rgba[idx..idx + 4].copy_from_slice(&color);
             }
@@ -771,7 +808,11 @@ mod tests {
         assert!(icon_part.bounds.contains(72.0, 132.0));
         let text_part = top_icon.part(PartKind::Text).expect("text part");
         assert_eq!(text_part.label.as_deref(), Some("CHROME"));
-        assert!(text_part.bounds.contains(70.0, 166.0), "{:?}", text_part.bounds);
+        assert!(
+            text_part.bounds.contains(70.0, 166.0),
+            "{:?}",
+            text_part.bounds
+        );
         assert!(!text_part.bounds.contains(72.0, 132.0));
         assert!(top.parts.is_empty(), "{:?}", top.parts);
 

@@ -397,7 +397,9 @@ mod tests {
         assert_eq!(som.marks[1].mark_id, 2);
 
         // PNG signature & Base64 data URL prefix.
-        assert!(som.png_bytes.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]));
+        assert!(som
+            .png_bytes
+            .starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]));
         assert!(som.data_url.starts_with("data:image/png;base64,"));
 
         // Verify outline and badge pixels actually altered the solid background.
@@ -471,7 +473,10 @@ mod tests {
         assert_eq!(el.label.as_deref(), Some("Chrome"));
         assert_eq!(el.provenance, TierLevel::T2Vlm);
         // x = 100 + 0.25 * 200 = 150; y = 50 + 0.5 * 200 = 150; w = 100; h = 50
-        assert_eq!(el.bounds, BoundingBox::new(150.0, 150.0, 100.0, 50.0).unwrap());
+        assert_eq!(
+            el.bounds,
+            BoundingBox::new(150.0, 150.0, 100.0, 50.0).unwrap()
+        );
         let sp = el.safe_point.unwrap();
         assert_eq!(sp.x, 200.0);
         assert_eq!(sp.y, 175.0);
@@ -521,7 +526,10 @@ mod tests {
 
             let req_text = String::from_utf8_lossy(&req_buf);
             assert!(req_text.contains("POST /v1/chat/completions HTTP/1.1"));
-            assert!(req_text.contains("authorization: Bearer test-token") || req_text.contains("Authorization: Bearer test-token"));
+            assert!(
+                req_text.contains("authorization: Bearer test-token")
+                    || req_text.contains("Authorization: Bearer test-token")
+            );
             assert!(req_text.contains("data:image/png;base64,"));
             assert!(req_text.contains("Google Chrome"));
 

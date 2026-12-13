@@ -125,9 +125,12 @@ pub fn open_screen(monitor_id: Option<String>) -> Result<Box<dyn FrameSource>, C
             .cloned(),
         Some(ref requested) => {
             let needle = requested.trim();
-            monitors.iter().find(|m| {
-                m.id.eq_ignore_ascii_case(needle) || m.device_name.eq_ignore_ascii_case(needle)
-            }).cloned()
+            monitors
+                .iter()
+                .find(|m| {
+                    m.id.eq_ignore_ascii_case(needle) || m.device_name.eq_ignore_ascii_case(needle)
+                })
+                .cloned()
         }
     };
 
@@ -548,15 +551,7 @@ fn capture_desktop_rect(rect: RECT, timestamp_ms: u64) -> Result<RawFrame, Captu
         if blt_ok == 0 {
             // Retry without CAPTUREBLT in case a layered/DRM surface blocks it.
             blt_ok = BitBlt(
-                mem_dc,
-                0,
-                0,
-                w as i32,
-                h as i32,
-                screen_dc,
-                rect.left,
-                rect.top,
-                SRCCOPY,
+                mem_dc, 0, 0, w as i32, h as i32, screen_dc, rect.left, rect.top, SRCCOPY,
             );
         }
         if blt_ok == 0 {
@@ -569,7 +564,11 @@ fn capture_desktop_rect(rect: RECT, timestamp_ms: u64) -> Result<RawFrame, Captu
     }
 }
 
-fn capture_window_hwnd(hwnd: HWND, rect: RECT, timestamp_ms: u64) -> Result<RawFrame, CaptureError> {
+fn capture_window_hwnd(
+    hwnd: HWND,
+    rect: RECT,
+    timestamp_ms: u64,
+) -> Result<RawFrame, CaptureError> {
     let (w, h) = validate_capture_dims(rect.right - rect.left, rect.bottom - rect.top)?;
 
     unsafe {
