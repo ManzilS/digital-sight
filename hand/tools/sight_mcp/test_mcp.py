@@ -2,8 +2,15 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from server import SightMcpServer
+import importlib.util
+
+# Load server.py by path under its own name: a bare `import server` collides with the
+# `cue/server` package when the whole repo's tests run in one pytest process.
+_spec = importlib.util.spec_from_file_location("sight_mcp_server", Path(__file__).resolve().parent / "server.py")
+_mod = importlib.util.module_from_spec(_spec)
+sys.modules["sight_mcp_server"] = _mod
+_spec.loader.exec_module(_mod)
+SightMcpServer = _mod.SightMcpServer
 
 
 class TestSightMcp(unittest.TestCase):

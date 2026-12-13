@@ -1,7 +1,8 @@
 # AgentDigitalSight
 
-Lets AI agents see and use a computer from pixels alone. Two parts, each in its own folder and
-meant to run on its own machine:
+Lets AI agents see and use a computer from pixels alone. The eye, hand and Cue all run on the
+computer being controlled (the eye and hand listen on loopback only); you reach Cue from other
+devices over Tailscale. Each part lives in its own folder:
 
 | Folder | Part | What it does |
 |---|---|---|
@@ -20,8 +21,21 @@ cd cue/web && npm install && npm run build       # build mobile-friendly UI once
 python cue/server/app.py                         # 0.0.0.0:48720 (Tailscale-ready; CUE_MOCK=1 for demo)
 ```
 
+### Testing
+
+```sh
+python -m pip install -r requirements-dev.txt && python -m playwright install chromium
+python -m pytest                            # every Python test (Cue, agent, MCP, scene text, web bench)
+cd eye  && cargo test --workspace           # eye crates, incl. sight-server HTTP tests
+cd hand && cargo test --workspace           # hand batteries
+```
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs all three on Windows for every push to `main` and every PR.
+Benchmark output (raw results, transcripts, logs, screenshots) is stored in Git LFS: install `git lfs` before cloning.
+
 ### Documentation & Benchmark Changelogs
 - Eye perception & compute benchmarks: [`eye/docs/benchmark-changelog.md`](eye/docs/benchmark-changelog.md)
 - Hand architecture & gate modes: [`hand/docs/design.md`](hand/docs/design.md)
-- Web & autonomous `"risky"` benchmarks (run-by-run changelog): [`hand/benchmarks/web/SUMMARY.md`](hand/benchmarks/web/SUMMARY.md)
+- Web & autonomous `"risky"` benchmarks (run-by-run changelog, tuning set): [`hand/benchmarks/web/SUMMARY.md`](hand/benchmarks/web/SUMMARY.md)
+- Held-out web benchmark (unseen, seeded pages; rules for using it): [`hand/benchmarks/web/HOLDOUT.md`](hand/benchmarks/web/HOLDOUT.md)
 - Desktop Notepad agent benchmarks: [`hand/benchmarks/agent/SUMMARY.md`](hand/benchmarks/agent/SUMMARY.md)

@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: cargo test (${{ matrix.workspace }})
+    # The eye's capture code and the hand's input backend use Win32 / WGC / DXGI APIs.
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        workspace: [eye, hand]
+    defaults:
+      run:
+        working-directory: ${{ matrix.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+        # Benchmark results live in Git LFS and no test reads them.
+        with:
+          lfs: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ matrix.workspace }}
+      # No ONNX models in CI (eye/models is not in git): the eye falls back to its
+      # heuristic detectors, which is what the tests are written against.
+      - run: cargo test --workspace --locked
+
+  python:
+    name: pytest
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m playwright install chromium
+      - run: python -m pytest -q

@@ -17,3 +17,4 @@ __pycache__/
 /cue/web/node_modules/
 /cue/web/dist/
 /cue/data/
+.pytest_cache/
