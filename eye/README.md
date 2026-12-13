@@ -72,7 +72,7 @@ Decision Router (<32 KB Tiny MLP with hand-set weights + safety rules)
 ### Prerequisites
 
 - Rust stable toolchain (`rustc` / `cargo`, e.g., `stable-x86_64-pc-windows-msvc` on Windows)
-- Bundled ONNX models under `models/` (`ui_yolov8n.onnx` OmniParser v2.0 icon detector, `ppocr_det.onnx` PP-OCRv4 DBNet detector, `ppocr_rec.onnx` + `ppocr_keys.txt` English PP-OCRv4 recognizer; accelerated automatically via Windows DirectML GPU when available)
+- Optional but recommended: ONNX models under `models/` (`ui_yolov8n.onnx` OmniParser v2.0 icon detector, `ppocr_det.onnx` PP-OCRv4 DBNet detector, `ppocr_rec.onnx` + `ppocr_keys.txt` English PP-OCRv4 recognizer; accelerated automatically via Windows DirectML GPU when available). **They are not in this repository**: see [`MODELS.md`](MODELS.md) for where to get them and the AGPL-3.0 note on the detector. Without them the eye runs its built-in fallback detectors.
 - The stock OmniParser detector export doesn't load on DirectML and runs about 13x slower on CPU. Convert it once (needs `pip install onnx onnxconverter-common`), keep the original, and use the output as `models/ui_yolov8n.onnx`:
 
   ```sh

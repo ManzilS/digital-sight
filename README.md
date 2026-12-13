@@ -21,6 +21,9 @@ cd cue/web && npm install && npm run build       # build mobile-friendly UI once
 python cue/server/app.py                         # 0.0.0.0:48720 (Tailscale-ready; CUE_MOCK=1 for demo)
 ```
 
+Model files are not included; the eye works without them but is much better with them. See
+[`eye/MODELS.md`](eye/MODELS.md) for where to get them, and note that the detector is AGPL-3.0.
+
 ### Testing
 
 ```sh
@@ -39,3 +42,7 @@ Benchmark output (raw results, transcripts, logs, screenshots) is stored in Git 
 - Web & autonomous `"risky"` benchmarks (run-by-run changelog, tuning set): [`hand/benchmarks/web/SUMMARY.md`](hand/benchmarks/web/SUMMARY.md)
 - Held-out web benchmark (unseen, seeded pages; rules for using it): [`hand/benchmarks/web/HOLDOUT.md`](hand/benchmarks/web/HOLDOUT.md)
 - Desktop Notepad agent benchmarks: [`hand/benchmarks/agent/SUMMARY.md`](hand/benchmarks/agent/SUMMARY.md)
+
+### License
+
+MIT, see [`LICENSE`](LICENSE). Third-party model weights are not covered by it; see [`eye/MODELS.md`](eye/MODELS.md).
