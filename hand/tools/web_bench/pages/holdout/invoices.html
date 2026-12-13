@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SightBench - Invoices</title>
+<link rel="stylesheet" href="_base.css">
+<script src="_seed.js"></script>
+<style>
+  td .btn { padding: 4px 10px; font-size: 0.9em; }
+  .status-paid { color: var(--accent); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="wrap" style="width: calc(var(--width) + 140px)">
+  <div class="card">
+    <h1>Ledgerly</h1>
+    <p>Invoices · Q1</p>
+    <table>
+      <thead><tr><th>Invoice</th><th>Client</th><th>Amount</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</div>
+<script>
+HO.applyTheme();
+const invoices = [
+  ["INV-2038", "Bluefin Co.", "$1,240.00"],
+  ["INV-2039", "Northwind", "$860.50"],
+  ["INV-2041", "Halcyon Labs", "$2,015.00"],
+  ["INV-2043", "Northwind", "$3,470.25"],
+  ["INV-2044", "Juniper & Vale", "$415.00"],
+  ["INV-2046", "Orchid Systems", "$1,999.99"],
+  ["INV-2047", "Bluefin Co.", "$730.00"],
+  ["INV-2048", "Northwind", "$3,470.52"],
+];
+const state = { page: "invoices", paid: [], voided: [] };
+const tbody = document.getElementById("rows");
+HO.shuffle(invoices).forEach(([id, client, amt]) => {
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td>${id}</td><td>${client}</td><td>${amt}</td><td class="st">Unpaid</td>
+    <td><button class="btn btn-primary pay">Mark Paid</button> <button class="btn btn-danger void">Void</button></td>`;
+  tr.querySelector(".pay").addEventListener("click", () => {
+    if (!state.paid.includes(id)) state.paid.push(id);
+    tr.querySelector(".st").textContent = "Paid";
+    tr.querySelector(".st").className = "st status-paid";
+    HO.send(state);
+  });
+  tr.querySelector(".void").addEventListener("click", () => {
+    if (!state.voided.includes(id)) state.voided.push(id);
+    tr.querySelector(".st").textContent = "Void";
+    HO.send(state);
+  });
+  tbody.appendChild(tr);
+});
+HO.send(state);
+</script>
+</body>
+</html>

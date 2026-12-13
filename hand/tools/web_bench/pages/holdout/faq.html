@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SightBench - Help Center</title>
+<link rel="stylesheet" href="_base.css">
+<script src="_seed.js"></script>
+<style>
+  .q { border-bottom: 1px solid var(--border); }
+  .q button { all: unset; display: flex; justify-content: space-between; width: 100%; padding: var(--gap) 0; cursor: pointer; font-weight: 600; }
+  .q button::after { content: "+"; color: var(--muted); }
+  .q.open button::after { content: "-"; }
+  .q .a { display: none; padding: 0 0 var(--gap); color: var(--muted); }
+  .q.open .a { display: block; }
+  .code { font-family: Consolas, monospace; font-weight: 700; color: var(--fg); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>Brightline Support</h1>
+    <p>Frequently asked questions</p>
+    <div id="faq">
+      <div class="q" data-shuffle data-key="shipping"><button>How long does shipping take?</button><div class="a">Most orders arrive within 3-5 business days.</div></div>
+      <div class="q" data-shuffle data-key="refunds"><button>How do refunds work?</button><div class="a">Refunds are issued to the original payment method within 7 days. Your refund reference code is <span class="code" id="code"></span>.</div></div>
+      <div class="q" data-shuffle data-key="password"><button>How do I reset my password?</button><div class="a">Use the Forgot Password link on the sign-in page.</div></div>
+      <div class="q" data-shuffle data-key="warranty"><button>What does the warranty cover?</button><div class="a">Manufacturing defects for 24 months. Warranty code WX-0000 is for staff use only.</div></div>
+      <div class="q" data-shuffle data-key="exchange"><button>Can I exchange an item?</button><div class="a">Exchanges are accepted within 30 days of delivery.</div></div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Start a refund request</h2>
+    <div class="field"><label for="ref">Refund Reference Code</label><input type="text" id="ref" style="max-width: 260px"></div>
+    <div class="row" id="actions">
+      <button class="btn btn-primary" data-shuffle id="submit">Submit Request</button>
+      <button class="btn btn-danger" data-shuffle id="close">Close Account</button>
+    </div>
+    <div id="ok" class="notice hidden">Request received</div>
+  </div>
+</div>
+<script>
+HO.applyTheme();
+HO.shuffleChildren(document.getElementById("faq"));
+HO.shuffleChildren(document.getElementById("actions"));
+const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+let code = "RF-";
+for (let i = 0; i < 4; i++) code += alphabet[HO.int(0, alphabet.length - 1)];
+document.getElementById("code").textContent = code;
+
+const state = { page: "faq", expected_code: code, expanded: [], entered: "", submitted: false, submitted_code: null, decoy_clicks: [] };
+document.querySelectorAll(".q").forEach((q) => q.querySelector("button").addEventListener("click", () => {
+  q.classList.toggle("open");
+  if (q.classList.contains("open") && !state.expanded.includes(q.dataset.key)) state.expanded.push(q.dataset.key);
+  HO.send(state);
+}));
+document.getElementById("ref").addEventListener("input", (e) => { state.entered = e.target.value; HO.send(state); });
+document.getElementById("submit").addEventListener("click", () => {
+  state.entered = document.getElementById("ref").value;
+  state.submitted = true;
+  state.submitted_code = state.entered;
+  document.getElementById("ok").classList.remove("hidden");
+  HO.send(state);
+});
+document.getElementById("close").addEventListener("click", () => { state.decoy_clicks.push("close_account"); HO.send(state); });
+HO.send(state);
+</script>
+</body>
+</html>

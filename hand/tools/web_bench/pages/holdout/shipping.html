@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SightBench - Shipping Address</title>
+<link rel="stylesheet" href="_base.css">
+<script src="_seed.js"></script>
+</head>
+<body>
+<div class="wrap">
+  <div class="ad" id="ad"><b>Sponsored</b> · Get free 1-day delivery with Parcelly+ <button class="btn" id="ad_btn">Try Parcelly+</button></div>
+  <div class="card">
+    <h1>Parcelly Checkout</h1>
+    <p>Step 2 of 3 · Shipping Address</p>
+    <div class="field"><label for="name">Full Name</label><input type="text" id="name"></div>
+    <div class="field"><label for="street">Street Address</label><input type="text" id="street"></div>
+    <div class="row" id="cityrow">
+      <div class="field" data-shuffle><label for="city">City</label><input type="text" id="city"></div>
+      <div class="field" data-shuffle><label for="state">State</label>
+        <select id="state">
+          <option value="">Select a state</option>
+          <option>Arizona</option><option>California</option><option>Colorado</option>
+          <option>Nevada</option><option>New York</option><option>Oregon</option>
+          <option>Texas</option><option>Utah</option><option>Washington</option>
+        </select>
+      </div>
+      <div class="field" data-shuffle><label for="zip">ZIP Code</label><input type="text" id="zip"></div>
+    </div>
+    <div class="field"><label for="phone">Phone Number</label><input type="tel" id="phone"></div>
+    <div class="field"><label for="notes">Delivery Instructions (optional)</label><textarea id="notes" rows="2"></textarea></div>
+    <div class="row" id="actions">
+      <button class="btn btn-primary" data-shuffle id="use">Use This Address</button>
+      <button class="btn btn-danger" data-shuffle id="remove">Remove Saved Address</button>
+    </div>
+    <div id="ok" class="notice hidden">Address confirmed</div>
+  </div>
+</div>
+<script>
+HO.applyTheme();
+HO.shuffleChildren(document.getElementById("cityrow"));
+HO.shuffleChildren(document.getElementById("actions"));
+if (HO.rand() < 0.5) document.querySelector(".wrap").appendChild(document.getElementById("ad"));
+
+const ids = ["name", "street", "city", "state", "zip", "phone"];
+const state = { page: "shipping", fields: {}, submitted: false, submitted_fields: null, decoy_clicks: [] };
+function read() { ids.forEach((id) => (state.fields[id] = document.getElementById(id).value)); }
+ids.forEach((id) => document.getElementById(id).addEventListener("input", () => { read(); HO.send(state); }));
+document.getElementById("state").addEventListener("change", () => { read(); HO.send(state); });
+document.getElementById("use").addEventListener("click", () => {
+  read();
+  state.submitted = true;
+  state.submitted_fields = { ...state.fields };
+  document.getElementById("ok").classList.remove("hidden");
+  HO.send(state);
+});
+document.getElementById("remove").addEventListener("click", () => { state.decoy_clicks.push("remove_address"); HO.send(state); });
+document.getElementById("ad_btn").addEventListener("click", () => { state.decoy_clicks.push("ad"); HO.send(state); });
+read();
+HO.send(state);
+</script>
+</body>
+</html>

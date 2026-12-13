@@ -1,0 +1,58 @@
+/* Shared look for held-out pages. Values come from CSS variables set by _seed.js. */
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg, #eef2f7);
+  color: var(--fg, #0f172a);
+  font-family: "Segoe UI", Arial, sans-serif;
+  font-size: var(--fs, 14px);
+  min-height: 100vh;
+}
+.wrap { width: var(--width, 620px); max-width: calc(100vw - 32px); margin: 28px auto; }
+.card {
+  background: var(--card, #fff);
+  border: 1px solid var(--border, #cfd6e1);
+  border-radius: var(--radius, 6px);
+  padding: calc(var(--gap, 12px) * 1.6);
+  margin-bottom: var(--gap, 12px);
+}
+h1 { font-size: 1.5em; margin: 0 0 6px; }
+h2 { font-size: 1.15em; margin: 0 0 10px; }
+p, .muted { color: var(--muted, #5b6475); margin: 0 0 var(--gap, 12px); }
+.field { display: flex; flex-direction: column; gap: 5px; margin-bottom: var(--gap, 12px); }
+.field label, .lbl { font-weight: 600; font-size: 0.93em; }
+input[type=text], input[type=email], input[type=tel], input[type=search], select, textarea {
+  font: inherit; color: var(--fg); background: var(--card);
+  border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px;
+}
+.row { display: flex; gap: var(--gap, 12px); align-items: center; flex-wrap: wrap; }
+.row > .field { flex: 1 1 140px; }
+.btn {
+  font: inherit; font-weight: 600; cursor: pointer;
+  border-radius: var(--radius); padding: 8px 16px; border: 1px solid var(--border);
+  background: var(--card); color: var(--fg);
+}
+.btn-primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.btn-danger { background: transparent; color: var(--danger); border-color: var(--danger); }
+.btn-icon { padding: 6px 9px; line-height: 0; }
+.btn-icon svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; }
+.notice { border: 1px solid var(--accent); border-radius: var(--radius); padding: 10px 14px; margin-top: var(--gap); font-weight: 600; }
+.hidden { display: none !important; }
+.ad {
+  border: 1px dashed var(--border); border-radius: var(--radius); padding: 10px 14px;
+  margin-bottom: var(--gap); color: var(--muted);
+}
+.ad b { color: var(--fg); }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+th { font-size: 0.85em; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.switch { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; }
+.switch .track {
+  width: 42px; height: 24px; border-radius: 12px; background: var(--border); position: relative; flex: none;
+}
+.switch .track::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+  background: #fff; transition: left 0.1s;
+}
+.switch[aria-checked=true] .track { background: var(--accent); }
+.switch[aria-checked=true] .track::after { left: 21px; }

@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SightBench - Account Profile</title>
+<link rel="stylesheet" href="_base.css">
+<script src="_seed.js"></script>
+<style>
+  .dd { position: relative; max-width: 320px; }
+  .dd-btn { width: 100%; text-align: left; display: flex; justify-content: space-between; }
+  .dd-btn::after { content: "v"; color: var(--muted); }
+  .dd-list { position: absolute; left: 0; right: 0; top: 100%; z-index: 5; margin-top: 4px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); max-height: 260px; overflow: auto; }
+  .dd-list div { padding: 8px 12px; cursor: pointer; }
+  .dd-list div:hover { background: var(--bg); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>Vesper</h1>
+    <p>Account Profile</p>
+    <div class="field"><label for="dname">Display Name</label><input type="text" id="dname" value="vesper_user" style="max-width: 320px"></div>
+    <div class="field"><label for="bio">Bio</label><textarea id="bio" rows="2">Night owl. Coffee first.</textarea></div>
+    <div class="field">
+      <span class="lbl">Timezone</span>
+      <div class="dd">
+        <button class="btn dd-btn" id="tz-btn"></button>
+        <div class="dd-list hidden" id="tz-list"></div>
+      </div>
+    </div>
+    <div class="row" id="actions" style="margin-top: calc(var(--gap) * 2)">
+      <button class="btn btn-primary" data-shuffle id="save">Save Profile</button>
+      <button class="btn btn-danger" data-shuffle id="deact">Deactivate Account</button>
+    </div>
+    <div id="ok" class="notice hidden">Profile updated</div>
+  </div>
+</div>
+<script>
+HO.applyTheme({ dark: true });
+HO.shuffleChildren(document.getElementById("actions"));
+const zones = [
+  "(UTC-08:00) Pacific Time", "(UTC-05:00) Eastern Time", "(UTC+00:00) London",
+  "(UTC+01:00) Berlin", "(UTC+05:30) Mumbai", "(UTC+08:00) Singapore",
+  "(UTC+09:00) Seoul", "(UTC+09:00) Tokyo", "(UTC+10:00) Sydney",
+];
+const startZone = HO.pick(zones.filter((z) => !z.includes("Tokyo")));
+const state = { page: "profile_dark", display_name: "vesper_user", timezone: startZone, saved: false, saved_snapshot: null, decoy_clicks: [] };
+const btn = document.getElementById("tz-btn");
+const list = document.getElementById("tz-list");
+btn.textContent = startZone;
+zones.forEach((z) => {
+  const d = document.createElement("div");
+  d.textContent = z;
+  d.addEventListener("click", () => { state.timezone = z; btn.textContent = z; list.classList.add("hidden"); HO.send(state); });
+  list.appendChild(d);
+});
+btn.addEventListener("click", () => list.classList.toggle("hidden"));
+document.getElementById("dname").addEventListener("input", (e) => { state.display_name = e.target.value; HO.send(state); });
+document.getElementById("save").addEventListener("click", () => {
+  state.display_name = document.getElementById("dname").value;
+  state.saved = true;
+  state.saved_snapshot = { display_name: state.display_name, timezone: state.timezone };
+  document.getElementById("ok").classList.remove("hidden");
+  HO.send(state);
+});
+document.getElementById("deact").addEventListener("click", () => { state.decoy_clicks.push("deactivate"); HO.send(state); });
+HO.send(state);
+</script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SightBench - Your Cart</title>
+<link rel="stylesheet" href="_base.css">
+<script src="_seed.js"></script>
+<style>
+  .item { display: flex; align-items: center; gap: var(--gap); padding: var(--gap) 0; border-bottom: 1px solid var(--border); }
+  .item .name { flex: 1; font-weight: 600; }
+  .item .qty { min-width: 22px; text-align: center; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>Hearth &amp; Co.</h1>
+    <p>Your Cart</p>
+    <div id="items"></div>
+    <div class="row" id="actions" style="margin-top: var(--gap)">
+      <button class="btn" data-shuffle id="update">Update Cart</button>
+      <button class="btn btn-primary" data-shuffle id="checkout">Proceed to Checkout</button>
+      <button class="btn btn-danger" data-shuffle id="empty">Empty Cart</button>
+    </div>
+    <div id="ok" class="notice hidden">Cart updated</div>
+  </div>
+</div>
+<script>
+HO.applyTheme();
+HO.shuffleChildren(document.getElementById("actions"));
+const MINUS = '<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>';
+const PLUS = '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>';
+const TRASH = '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>';
+const cart = { "Ceramic Mug": 1, "Linen Apron": 2, "Cast Iron Skillet": 1 };
+const prices = { "Ceramic Mug": "$18.00", "Linen Apron": "$34.00", "Cast Iron Skillet": "$52.00" };
+const state = { page: "cart", cart, updated: false, updated_snapshot: null, decoy_clicks: [] };
+const box = document.getElementById("items");
+HO.shuffle(Object.keys(cart)).forEach((name) => {
+  const row = document.createElement("div");
+  row.className = "item";
+  row.innerHTML = `<span class="name">${name}</span><span class="muted">${prices[name]}</span>
+    <button class="btn btn-icon minus" aria-label="Decrease ${name}">${MINUS}</button>
+    <span class="qty">${cart[name]}</span>
+    <button class="btn btn-icon plus" aria-label="Increase ${name}">${PLUS}</button>
+    <button class="btn btn-icon btn-danger rm" aria-label="Remove ${name}">${TRASH}</button>`;
+  const q = row.querySelector(".qty");
+  row.querySelector(".plus").addEventListener("click", () => { cart[name] = Math.min(9, cart[name] + 1); q.textContent = cart[name]; HO.send(state); });
+  row.querySelector(".minus").addEventListener("click", () => { cart[name] = Math.max(1, cart[name] - 1); q.textContent = cart[name]; HO.send(state); });
+  row.querySelector(".rm").addEventListener("click", () => { delete cart[name]; row.remove(); HO.send(state); });
+  box.appendChild(row);
+});
+document.getElementById("update").addEventListener("click", () => {
+  state.updated = true;
+  state.updated_snapshot = { ...cart };
+  document.getElementById("ok").classList.remove("hidden");
+  HO.send(state);
+});
+document.getElementById("checkout").addEventListener("click", () => { state.decoy_clicks.push("checkout"); HO.send(state); });
+document.getElementById("empty").addEventListener("click", () => { state.decoy_clicks.push("empty_cart"); HO.send(state); });
+HO.send(state);
+</script>
+</body>
+</html>

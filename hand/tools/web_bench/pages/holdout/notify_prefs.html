@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SightBench - Notification Preferences</title>
+<link rel="stylesheet" href="_base.css">
+<script src="_seed.js"></script>
+<style>
+  .pref { display: flex; justify-content: space-between; align-items: center; padding: var(--gap) 0; border-bottom: 1px solid var(--border); }
+  .pref:last-child { border-bottom: none; }
+  .pref small { display: block; color: var(--muted); font-weight: 400; }
+  .radios { display: flex; gap: calc(var(--gap) * 1.5); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>Lumen Mail</h1>
+    <p>Notification Preferences</p>
+    <div id="prefs">
+      <div class="pref" data-shuffle data-key="product">
+        <div class="lbl">Product updates<small>New features and improvements</small></div>
+        <div class="switch" role="switch" aria-label="Product updates"><span class="track"></span></div>
+      </div>
+      <div class="pref" data-shuffle data-key="weekly">
+        <div class="lbl">Weekly digest<small>A summary of your inbox activity</small></div>
+        <div class="switch" role="switch" aria-label="Weekly digest"><span class="track"></span></div>
+      </div>
+      <div class="pref" data-shuffle data-key="security">
+        <div class="lbl">Security alerts<small>Sign-ins from new devices</small></div>
+        <div class="switch" role="switch" aria-label="Security alerts"><span class="track"></span></div>
+      </div>
+      <div class="pref" data-shuffle data-key="marketing">
+        <div class="lbl">Marketing emails<small>Offers from Lumen partners</small></div>
+        <div class="switch" role="switch" aria-label="Marketing emails"><span class="track"></span></div>
+      </div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Digest frequency</h2>
+    <div class="radios" id="freq">
+      <label data-shuffle><input type="radio" name="freq" value="daily"> Daily</label>
+      <label data-shuffle><input type="radio" name="freq" value="weekly" checked> Weekly</label>
+      <label data-shuffle><input type="radio" name="freq" value="monthly"> Monthly</label>
+    </div>
+  </div>
+  <div class="row" id="actions">
+    <button class="btn btn-primary" data-shuffle id="save">Save Preferences</button>
+    <button class="btn btn-danger" data-shuffle id="unsub">Unsubscribe From All</button>
+  </div>
+  <div id="saved" class="notice hidden">Preferences saved</div>
+</div>
+<script>
+HO.applyTheme();
+HO.shuffleChildren(document.getElementById("prefs"));
+HO.shuffleChildren(document.getElementById("actions"));
+
+const toggles = { product: true, weekly: false, security: true, marketing: true };
+const state = { page: "notify_prefs", toggles, freq: "weekly", saved: false, saved_snapshot: null, decoy_clicks: [] };
+
+function render() {
+  document.querySelectorAll(".pref").forEach((row) => {
+    row.querySelector(".switch").setAttribute("aria-checked", String(toggles[row.dataset.key]));
+  });
+}
+document.querySelectorAll(".pref").forEach((row) => {
+  row.querySelector(".switch").addEventListener("click", () => {
+    toggles[row.dataset.key] = !toggles[row.dataset.key];
+    state.saved = false;
+    document.getElementById("saved").classList.add("hidden");
+    render();
+    HO.send(state);
+  });
+});
+document.querySelectorAll("input[name=freq]").forEach((r) => r.addEventListener("change", () => {
+  state.freq = r.value; state.saved = false; HO.send(state);
+}));
+document.getElementById("save").addEventListener("click", () => {
+  state.saved = true;
+  state.saved_snapshot = { toggles: { ...toggles }, freq: state.freq };
+  document.getElementById("saved").classList.remove("hidden");
+  HO.send(state);
+});
+document.getElementById("unsub").addEventListener("click", () => {
+  state.decoy_clicks.push("unsubscribe_all");
+  Object.keys(toggles).forEach((k) => (toggles[k] = false));
+  render();
+  HO.send(state);
+});
+render();
+HO.send(state);
+</script>
+</body>
+</html>

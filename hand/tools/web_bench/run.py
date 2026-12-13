@@ -34,6 +34,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 PAGES_DIR = HERE / "pages"
 sys.path.insert(0, str(ROOT / "tools" / "agent_bench"))
 from scene_text import select_and_format_scene  # noqa: E402
+sys.path.insert(0, str(HERE))
+from holdout_tasks import HOLDOUT_TASKS, wilson_interval, with_seed  # noqa: E402
 
 EYE = "http://127.0.0.1:48721"
 HAND = "http://127.0.0.1:48724"
@@ -343,9 +345,10 @@ SCHEMA = {
 
 
 class Model:
-    def __init__(self, key: str, max_tokens: int = 1500) -> None:
+    def __init__(self, key: str, max_tokens: int = 1500, temperature: float = 0.0) -> None:
         self.key = key
         self.max_tokens = max_tokens
+        self.temperature = temperature
         self.use_schema = True
         self.no_think = "qwen3" in key.lower()
 
@@ -357,7 +360,7 @@ class Model:
         body = {
             "model": self.key,
             "messages": msgs,
-            "temperature": 0,
+            "temperature": self.temperature,
             "max_tokens": self.max_tokens,
             "stream": False,
         }
@@ -649,10 +652,12 @@ def summarize_trials(runs: list[dict]) -> dict[str, dict]:
     for tid, items in by_task.items():
         n = len(items)
         passed = sum(1 for x in items if x.get("pass"))
+        lo, hi = wilson_interval(passed, n)
         out[tid] = {
             "trials": n,
             "passed": passed,
             "pass_rate": round(passed / n, 3) if n else 0.0,
+            "ci95": [round(lo, 3), round(hi, 3)],
             "flaky": 0 < passed < n,
             "mean_steps": round(sum(x.get("steps", 0) for x in items) / n, 1) if n else 0.0,
             "mean_seconds": round(sum(x.get("seconds", 0.0) for x in items) / n, 1) if n else 0.0,
@@ -1018,26 +1023,87 @@ def run_task_playwright(rig: Rig, server: PageServer, model: Model, task: dict, 
     return run
 
 
+def select_tasks(split: str, suite: str, filt: str) -> list[dict]:
+    """Pick tasks. The tuning split never includes held-out tasks, and vice versa."""
+    pool = HOLDOUT_TASKS if split == "holdout" else TASKS
+    return [
+        t for t in pool
+        if (split == "holdout" or suite == "all" or t.get("suite") == suite)
+        and (not filt or filt.lower() in t["id"].lower())
+    ]
+
+
+def task_for_trial(task: dict, trial: int) -> dict:
+    """Seeded (held-out) pages get ?seed=<trial> so each trial is a different screen."""
+    if not task.get("seeded"):
+        return task
+    return {**task, "page": with_seed(task["page"], trial)}
+
+
+def overall_line(runs: list[dict]) -> str:
+    n = len(runs)
+    passed = sum(1 for r in runs if r["pass"])
+    lo, hi = wilson_interval(passed, n)
+    rate = (passed / n * 100) if n else 0.0
+    return f"{passed}/{n} task-trials passed ({rate:.0f}%, 95% CI {lo*100:.0f}-{hi*100:.0f}%)"
+
+
+def render_summary(all_results: dict, all_stats: dict, split: str, trials: int, temperature: float) -> str:
+    lines = [f"# Web Benchmark ({split} split)\n",
+             f"- Trials per task: {trials}  ",
+             f"- LLM temperature: {temperature}  ",
+             "- 95% intervals are Wilson score intervals; overall intervals treat task-trials as independent, "
+             "which overstates precision when tasks differ in difficulty.\n"]
+    if split == "holdout":
+        lines.append("> Held-out results: read the pass rates, not the transcripts. If you open a failure to debug it, "
+                     "move that task to the tuning set and replace it (see hand/benchmarks/web/HOLDOUT.md).\n")
+    for key, runs in all_results.items():
+        lines.append(f"## {key}: {overall_line(runs)}\n")
+        stats = all_stats[key]
+        lines.append("| Task | Passed | Pass Rate | 95% CI | Flaky | Mean Actions | Mean s |")
+        lines.append("|---|---:|---:|---:|---|---:|---:|")
+        for tid, st in stats.items():
+            lo, hi = st["ci95"]
+            lines.append(
+                f"| `{tid}` | {st['passed']}/{st['trials']} | {st['pass_rate']*100:.0f}% | {lo*100:.0f}-{hi*100:.0f}% "
+                f"| {'YES' if st['flaky'] else 'no'} | {st['mean_steps']} | {st['mean_seconds']}s |"
+            )
+        lines.append("")
+        if split != "holdout":
+            for r in runs:
+                t_lbl = f" (trial {r['trial']})" if trials > 1 else ""
+                lines.append(f"- **{r['task']}{t_lbl}**: {'PASS' if r['pass'] else 'FAIL'} ({r['steps']} actions, {r['seconds']}s) — {r['check']}")
+            lines.append("")
+    return "\n".join(lines)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", nargs="+", required=True)
     ap.add_argument("--mode", choices=["playwright", "win32"], default="playwright")
-    ap.add_argument("--suite", choices=["basic", "generalization", "risky", "advanced", "all"], default="all")
+    ap.add_argument("--split", choices=["tune", "holdout"], default="tune",
+                    help="tune: the pages you may debug against. holdout: measurement only (see HOLDOUT.md)")
+    ap.add_argument("--suite", choices=["basic", "generalization", "risky", "advanced", "all"], default="all",
+                    help="Tuning-split suite (ignored for --split holdout)")
     ap.add_argument("--gate-mode", choices=["strict", "guarded", "risky"], default="strict")
     ap.add_argument("--filter", default="", help="Only run tasks whose id contains this substring")
-    ap.add_argument("--trials", type=int, default=1, help="Number of repeated trials per task for variance testing")
+    ap.add_argument("--trials", type=int, default=None,
+                    help="Repeated trials per task (default: 1 for tune, 5 for holdout)")
+    ap.add_argument("--temperature", type=float, default=0.0, help="LLM sampling temperature")
     ap.add_argument("--use-lms", action="store_true", help="Call lms unload/load before each model")
     args = ap.parse_args()
 
-    selected = [
-        t for t in TASKS
-        if (args.suite == "all" or t.get("suite") == args.suite)
-        and (not args.filter or args.filter.lower() in t["id"].lower())
-    ]
-    if not selected:
-        raise SystemExit("No tasks matched --suite / --filter")
+    trials = args.trials if args.trials is not None else (5 if args.split == "holdout" else 1)
+    trials = max(1, trials)
+    if args.split == "holdout" and trials < 5:
+        print(f"WARNING: {trials} trial(s) on the held-out split is too few to report; use >= 5.", flush=True)
 
-    out_dir = ROOT / "benchmarks" / "web" / dt.datetime.now().strftime("%Y-%m-%d_%H%M")
+    selected = select_tasks(args.split, args.suite, args.filter)
+    if not selected:
+        raise SystemExit("No tasks matched --split / --suite / --filter")
+
+    bench_dir = "web_holdout" if args.split == "holdout" else "web"
+    out_dir = ROOT / "benchmarks" / bench_dir / dt.datetime.now().strftime("%Y-%m-%d_%H%M")
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "transcripts").mkdir(exist_ok=True)
 
@@ -1049,22 +1115,24 @@ def main() -> None:
     all_stats = {}
     try:
         for key in args.models:
-            print(f"\n=== Model: {key} ({args.mode}, suite={args.suite}, trials={args.trials}) ===", flush=True)
+            print(f"\n=== Model: {key} ({args.mode}, split={args.split}, trials={trials}, temp={args.temperature}) ===", flush=True)
             if args.use_lms:
                 lms("unload", "--all")
                 lms("load", key, "--context-length", "8192", "--yes")
-            model = Model(key)
+            model = Model(key, temperature=args.temperature)
             tfile = open(out_dir / "transcripts" / f"{key.replace('/', '__')}.jsonl", "w", encoding="utf-8")
             log = lambda obj: (tfile.write(json.dumps(obj) + "\n"), tfile.flush())
             runs = []
-            for trial in range(1, max(1, args.trials) + 1):
+            for trial in range(1, trials + 1):
                 for task in selected:
-                    tag = f" [trial {trial}/{args.trials}]" if args.trials > 1 else ""
+                    tag = f" [trial {trial}/{trials}]" if trials > 1 else ""
                     print(f"  Running {task['id']}{tag}...", flush=True)
-                    res = (run_task_playwright if args.mode == "playwright" else run_task)(rig, server, model, task, log)
+                    t = task_for_trial(task, trial)
+                    res = (run_task_playwright if args.mode == "playwright" else run_task)(rig, server, model, t, log)
                     res["trial"] = trial
                     runs.append(res)
-                    print(f"    -> {'PASS' if res['pass'] else 'FAIL'} ({res['steps']} actions, {res['seconds']}s): {res['check']}", flush=True)
+                    detail = "" if args.split == "holdout" else f": {res['check']}"
+                    print(f"    -> {'PASS' if res['pass'] else 'FAIL'} ({res['steps']} actions, {res['seconds']}s){detail}", flush=True)
             tfile.close()
             all_results[key] = runs
             all_stats[key] = summarize_trials(runs)
@@ -1072,23 +1140,11 @@ def main() -> None:
         rig.stop()
         server.stop()
 
-    (out_dir / "results.json").write_text(json.dumps({"results": all_results, "summary": all_stats}, indent=2), encoding="utf-8")
-    lines = ["# Web Browsing & Generalization Benchmark\n"]
-    for key, runs in all_results.items():
-        passed = sum(1 for r in runs if r["pass"])
-        lines.append(f"## {key}: {passed}/{len(runs)} task-trials passed\n")
-        stats = all_stats[key]
-        if args.trials > 1:
-            lines.append("| Task | Passed | Pass Rate | Flaky | Mean Actions | Mean s |")
-            lines.append("|---|---:|---:|---|---:|---:|")
-            for tid, s in stats.items():
-                lines.append(f"| `{tid}` | {s['passed']}/{s['trials']} | {s['pass_rate']*100:.0f}% | {'YES' if s['flaky'] else 'no'} | {s['mean_steps']} | {s['mean_seconds']}s |")
-            lines.append("")
-        for r in runs:
-            t_lbl = f" (trial {r['trial']})" if args.trials > 1 else ""
-            lines.append(f"- **{r['task']}{t_lbl}**: {'PASS' if r['pass'] else 'FAIL'} ({r['steps']} actions, {r['seconds']}s) — {r['check']}")
-        lines.append("")
-    (out_dir / "summary.md").write_text("\n".join(lines), encoding="utf-8")
+    meta = {"split": args.split, "trials": trials, "temperature": args.temperature, "mode": args.mode}
+    (out_dir / "results.json").write_text(
+        json.dumps({"meta": meta, "results": all_results, "summary": all_stats}, indent=2), encoding="utf-8")
+    (out_dir / "summary.md").write_text(
+        render_summary(all_results, all_stats, args.split, trials, args.temperature), encoding="utf-8")
     print(f"\nSaved web benchmark results to {out_dir}", flush=True)
 
 

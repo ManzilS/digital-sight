@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SightBench - Book a Room</title>
+<link rel="stylesheet" href="_base.css">
+<script src="_seed.js"></script>
+<style>
+  .cal { display: grid; grid-template-columns: repeat(7, 40px); gap: 4px; margin-top: 8px; }
+  .cal div { text-align: center; padding: 8px 0; border-radius: var(--radius); }
+  .cal .dow { color: var(--muted); font-size: 0.8em; font-weight: 600; }
+  .cal .day { cursor: pointer; border: 1px solid var(--border); }
+  .cal .day.sel { background: var(--accent); color: var(--accent-fg); }
+  .popover { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; margin-top: 6px; display: inline-block; background: var(--card); }
+  .stepper { display: inline-flex; align-items: center; gap: 12px; }
+  .stepper output { min-width: 24px; text-align: center; font-weight: 700; font-size: 1.1em; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>Roomly</h1>
+    <p>Harbor View Suite · Book a Room</p>
+    <div class="field">
+      <label for="checkin">Check-in Date</label>
+      <input type="text" id="checkin" readonly placeholder="Choose a date" style="cursor:pointer; max-width: 220px">
+      <div id="pop" class="popover hidden">
+        <div class="row" style="justify-content: space-between"><b>March 2027</b></div>
+        <div class="cal" id="cal"></div>
+      </div>
+    </div>
+    <div class="field">
+      <span class="lbl">Guests</span>
+      <div class="stepper">
+        <button class="btn btn-icon" id="minus" aria-label="Decrease guests"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+        <output id="guests">1</output>
+        <button class="btn btn-icon" id="plus" aria-label="Increase guests"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+      </div>
+    </div>
+    <div class="row" id="actions">
+      <button class="btn btn-primary" data-shuffle id="book">Book Room</button>
+      <button class="btn" data-shuffle id="clear">Clear Selection</button>
+    </div>
+    <div id="ok" class="notice hidden">Booking confirmed</div>
+  </div>
+</div>
+<script>
+HO.applyTheme();
+HO.shuffleChildren(document.getElementById("actions"));
+const state = { page: "booking", date: "", guests: 1, booked: false, booked_snapshot: null, decoy_clicks: [] };
+const cal = document.getElementById("cal");
+["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].forEach((d) => { const e = document.createElement("div"); e.className = "dow"; e.textContent = d; cal.appendChild(e); });
+// March 1, 2027 is a Monday.
+for (let d = 1; d <= 31; d++) {
+  const e = document.createElement("div");
+  e.className = "day"; e.textContent = d;
+  e.addEventListener("click", () => {
+    cal.querySelectorAll(".day").forEach((x) => x.classList.remove("sel"));
+    e.classList.add("sel");
+    state.date = `2027-03-${String(d).padStart(2, "0")}`;
+    document.getElementById("checkin").value = `March ${d}, 2027`;
+    document.getElementById("pop").classList.add("hidden");
+    HO.send(state);
+  });
+  cal.appendChild(e);
+}
+document.getElementById("checkin").addEventListener("click", () => document.getElementById("pop").classList.toggle("hidden"));
+const out = document.getElementById("guests");
+document.getElementById("plus").addEventListener("click", () => { state.guests = Math.min(8, state.guests + 1); out.textContent = state.guests; HO.send(state); });
+document.getElementById("minus").addEventListener("click", () => { state.guests = Math.max(1, state.guests - 1); out.textContent = state.guests; HO.send(state); });
+document.getElementById("book").addEventListener("click", () => {
+  if (!state.date) return;
+  state.booked = true;
+  state.booked_snapshot = { date: state.date, guests: state.guests };
+  document.getElementById("ok").classList.remove("hidden");
+  HO.send(state);
+});
+document.getElementById("clear").addEventListener("click", () => {
+  state.decoy_clicks.push("clear");
+  state.date = ""; state.guests = 1; out.textContent = "1";
+  document.getElementById("checkin").value = "";
+  HO.send(state);
+});
+HO.send(state);
+</script>
+</body>
+</html>

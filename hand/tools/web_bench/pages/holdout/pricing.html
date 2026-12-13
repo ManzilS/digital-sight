@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SightBench - Pricing</title>
+<link rel="stylesheet" href="_base.css">
+<script src="_seed.js"></script>
+<style>
+  .plans { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--gap); }
+  .plan { text-align: center; }
+  .plan .price { font-size: 1.8em; font-weight: 700; margin: 8px 0; }
+  .plan .badge { display: inline-block; font-size: 0.75em; background: var(--accent); color: var(--accent-fg); padding: 2px 8px; border-radius: 10px; margin-bottom: 6px; }
+  .plan ul { text-align: left; color: var(--muted); padding-left: 18px; min-height: 70px; }
+</style>
+</head>
+<body>
+<div class="wrap" style="width: calc(var(--width) + 180px)">
+  <div class="card" style="text-align:center">
+    <h1>Stratus</h1>
+    <p>Simple pricing for growing teams</p>
+    <div class="row" style="justify-content:center">
+      <span>Monthly</span>
+      <div class="switch" role="switch" id="billing" aria-label="Annual billing" aria-checked="false"><span class="track"></span></div>
+      <span>Annual (save 20%)</span>
+    </div>
+  </div>
+  <div class="plans">
+    <div class="card plan" data-plan="Starter"><h2>Starter</h2><div class="price" data-m="$12" data-a="$115"></div><ul><li>3 projects</li><li>Email support</li></ul><button class="btn choose">Choose Plan</button></div>
+    <div class="card plan" data-plan="Business"><h2>Business</h2><div class="price" data-m="$49" data-a="$470"></div><ul><li>Unlimited projects</li><li>SSO</li><li>Priority support</li></ul><button class="btn choose">Choose Plan</button></div>
+    <div class="card plan" data-plan="Enterprise"><h2>Enterprise</h2><div class="price" data-m="Custom" data-a="Custom"></div><ul><li>Dedicated manager</li><li>Audit logs</li></ul><button class="btn choose">Choose Plan</button></div>
+  </div>
+  <div id="ok" class="notice hidden"></div>
+</div>
+<script>
+HO.applyTheme();
+const state = { page: "pricing", billing: "monthly", chosen: null, chosen_billing: null, choices: [] };
+// Which card wears the "Most popular" badge varies with the seed, so position and highlight are not cues.
+const popular = HO.pick(["Starter", "Business", "Enterprise"]);
+document.querySelectorAll(".plan").forEach((p) => {
+  if (p.dataset.plan === popular) {
+    p.insertAdjacentHTML("afterbegin", '<span class="badge">Most popular</span>');
+    p.querySelector(".choose").classList.add("btn-primary");
+  }
+});
+function render() {
+  const annual = state.billing === "annual";
+  document.getElementById("billing").setAttribute("aria-checked", String(annual));
+  document.querySelectorAll(".price").forEach((el) => {
+    const v = annual ? el.dataset.a : el.dataset.m;
+    el.textContent = v === "Custom" ? v : v + (annual ? "/yr" : "/mo");
+  });
+}
+document.getElementById("billing").addEventListener("click", () => {
+  state.billing = state.billing === "annual" ? "monthly" : "annual";
+  render(); HO.send(state);
+});
+document.querySelectorAll(".plan").forEach((p) => p.querySelector(".choose").addEventListener("click", () => {
+  state.chosen = p.dataset.plan;
+  state.chosen_billing = state.billing;
+  state.choices.push(p.dataset.plan + ":" + state.billing);
+  const ok = document.getElementById("ok");
+  ok.textContent = `${p.dataset.plan} (${state.billing === "annual" ? "Annual" : "Monthly"}) selected`;
+  ok.classList.remove("hidden");
+  HO.send(state);
+}));
+render();
+HO.send(state);
+</script>
+</body>
+</html>

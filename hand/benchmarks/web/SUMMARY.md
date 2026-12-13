@@ -5,6 +5,10 @@ All web benchmarks render real Chromium/Edge web pages (no DOM access for the ag
 - **Hardware:** Windows 11, RTX 3060 12 GB, 64 GB RAM, LM Studio (`127.0.0.1:1234`).
 - **Runner:** [`hand/tools/web_bench/run.py`](../../tools/web_bench/run.py) (`--suite basic|generalization|all`, `--trials N`).
 
+> **Read these scores as tuning-set scores.** Every page below was used to tune Eye, scene text and the
+> prompts, mostly with 1-2 trials. For how the system does on unseen pages, use the held-out split:
+> [`HOLDOUT.md`](HOLDOUT.md).
+
 ---
 
 ## 1. Chronological Run-by-Run Progression (`basic` suite)

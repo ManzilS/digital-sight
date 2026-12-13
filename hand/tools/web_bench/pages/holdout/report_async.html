@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SightBench - Reports</title>
+<link rel="stylesheet" href="_base.css">
+<script src="_seed.js"></script>
+<style>
+  .bar { height: 10px; background: var(--border); border-radius: 5px; overflow: hidden; margin: var(--gap) 0; }
+  .bar div { height: 100%; width: 0; background: var(--accent); }
+  .radios { display: flex; gap: calc(var(--gap) * 1.5); flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>Metricly</h1>
+    <p>Reports</p>
+    <div class="field">
+      <label for="rtype">Report Type</label>
+      <select id="rtype" style="max-width: 260px">
+        <option>Revenue</option><option>Churn</option><option>Usage</option><option>Retention</option>
+      </select>
+    </div>
+    <div class="field">
+      <span class="lbl">Date Range</span>
+      <div class="radios" id="ranges">
+        <label data-shuffle><input type="radio" name="range" value="7" checked> Last 7 days</label>
+        <label data-shuffle><input type="radio" name="range" value="30"> Last 30 days</label>
+        <label data-shuffle><input type="radio" name="range" value="90"> Last 90 days</label>
+        <label data-shuffle><input type="radio" name="range" value="365"> Last 12 months</label>
+      </div>
+    </div>
+    <button class="btn btn-primary" id="gen">Generate Report</button>
+    <div id="progress" class="hidden">
+      <div class="muted" id="ptext">Generating report...</div>
+      <div class="bar"><div id="pbar"></div></div>
+      <button class="btn btn-danger" id="cancel">Cancel</button>
+    </div>
+    <div id="done" class="hidden" style="margin-top: var(--gap)">
+      <div class="notice" id="ready"></div>
+      <div class="row" id="after" style="margin-top: var(--gap)">
+        <button class="btn btn-primary" data-shuffle id="dl">Download CSV</button>
+        <button class="btn btn-danger" data-shuffle id="del">Delete Report</button>
+      </div>
+    </div>
+    <div id="ok" class="notice hidden">Download started</div>
+  </div>
+</div>
+<script>
+HO.applyTheme();
+HO.shuffleChildren(document.getElementById("ranges"));
+HO.shuffleChildren(document.getElementById("after"));
+const durationMs = HO.int(3000, 6000);
+const state = { page: "report_async", report_type: "Revenue", range: "7", generated: false, generated_with: null, downloaded: false, cancelled: false, decoy_clicks: [] };
+document.getElementById("rtype").addEventListener("change", (e) => { state.report_type = e.target.value; HO.send(state); });
+document.querySelectorAll("input[name=range]").forEach((r) => r.addEventListener("change", () => { state.range = r.value; HO.send(state); }));
+let timer = null;
+document.getElementById("gen").addEventListener("click", () => {
+  if (timer) return;
+  document.getElementById("progress").classList.remove("hidden");
+  document.getElementById("done").classList.add("hidden");
+  const t0 = Date.now();
+  timer = setInterval(() => {
+    const f = Math.min(1, (Date.now() - t0) / durationMs);
+    document.getElementById("pbar").style.width = (f * 100) + "%";
+    if (f >= 1) {
+      clearInterval(timer); timer = null;
+      state.generated = true;
+      state.generated_with = { report_type: state.report_type, range: state.range };
+      document.getElementById("progress").classList.add("hidden");
+      document.getElementById("ready").textContent = `${state.report_type} report ready`;
+      document.getElementById("done").classList.remove("hidden");
+      HO.send(state);
+    }
+  }, 100);
+  HO.send(state);
+});
+document.getElementById("cancel").addEventListener("click", () => {
+  clearInterval(timer); timer = null;
+  state.cancelled = true; state.decoy_clicks.push("cancel");
+  document.getElementById("progress").classList.add("hidden");
+  HO.send(state);
+});
+document.getElementById("dl").addEventListener("click", () => {
+  state.downloaded = true;
+  document.getElementById("ok").classList.remove("hidden");
+  HO.send(state);
+});
+document.getElementById("del").addEventListener("click", () => { state.decoy_clicks.push("delete_report"); HO.send(state); });
+HO.send(state);
+</script>
+</body>
+</html>
