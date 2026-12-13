@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from typing import Any
 
@@ -237,6 +238,235 @@ def _emit_grouped_elements(
             lines_out.append(f"{indent}{_format_element_line(len(ordered_out), el, include_coords)}")
 
 
+_URL_RE = re.compile(
+    r"(?:https?://)?(?:localhost(?::\d+)?|127\.0\.0\.1(?::\d+)?|100\.\d+\.\d+\.\d+(?::\d+)?|"
+    r"[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.(?:com|org|net|io|dev|ai|gov|edu|co|app|gg|tv|me))(?:/[^\s\"'<>]*)?",
+    re.IGNORECASE,
+)
+
+# Desktop shortcuts/apps whose names look like domains (avoid false Site= matches).
+_NON_SITE_NAMES = frozenset({"battle.net", "paint.net", "dotnet", "asp.net"})
+
+_KNOWN_APPS: tuple[tuple[str, str], ...] = (
+    ("agentdigitalsight", "Cue"),
+    ("cue", "Cue"),
+    ("microsoft edge", "Microsoft Edge"),
+    ("google chrome", "Google Chrome"),
+    ("firefox", "Firefox"),
+    ("brave", "Brave"),
+    ("visual studio code", "Visual Studio Code"),
+    ("windows terminal", "Windows Terminal"),
+    ("powershell", "PowerShell"),
+    ("cmd.exe", "Command Prompt"),
+    ("command prompt", "Command Prompt"),
+    ("file explorer", "File Explorer"),
+    ("notepad++", "Notepad++"),
+    ("notepad", "Notepad"),
+    ("calculator", "Calculator"),
+    ("task manager", "Task Manager"),
+    ("settings", "Settings"),
+    ("paint", "Paint"),
+    ("snipping tool", "Snipping Tool"),
+    ("discord", "Discord"),
+    ("slack", "Slack"),
+    ("spotify", "Spotify"),
+    ("steam", "Steam"),
+    ("obsidian", "Obsidian"),
+    ("notion", "Notion"),
+    ("safari", "Safari"),
+    ("finder", "Finder"),
+)
+
+_NON_TITLE_HINTS = ("launch ", "type ", "click ", "steps", "run goal", "live step", "http/1.")
+
+
+def infer_visual_context(obs: dict[str, Any]) -> dict[str, str | None]:
+    """Purely visual inference of OS, active app, active dialog/overlay, and browser site."""
+    elements = obs.get("elements") or []
+    regions = obs.get("regions") or []
+
+    fw = float(obs.get("frame_width") or 0.0)
+    fh = float(obs.get("frame_height") or 0.0)
+    if fw <= 0.0 or fh <= 0.0:
+        for e in elements:
+            b = e.get("bounds") or {}
+            fw = max(fw, float(b.get("x", 0.0)) + float(b.get("width", 0.0)))
+            fh = max(fh, float(b.get("y", 0.0)) + float(b.get("height", 0.0)))
+        for r in regions:
+            b = r.get("bounds") or {}
+            fw = max(fw, float(b.get("x", 0.0)) + float(b.get("width", 0.0)))
+            fh = max(fh, float(b.get("y", 0.0)) + float(b.get("height", 0.0)))
+
+    win_score = 0
+    mac_score = 0
+    linux_score = 0
+    os_name: str | None = None
+
+    all_labels_low: list[str] = []
+    top_menu_labels: set[str] = set()
+    title_candidates: list[str] = []
+    has_recycle_bin = False
+
+    if fw > 0.0 and fh > fw * 1.15:
+        os_name = "Mobile"
+    else:
+        for reg in regions:
+            if reg.get("kind") == "SystemBar":
+                by = float((reg.get("bounds") or {}).get("y", 0.0))
+                if fh > 0.0 and by >= fh * 0.85:
+                    win_score += 2
+                elif fh > 0.0 and by <= fh * 0.06:
+                    mac_score += 1
+                    linux_score += 1
+
+    for e in elements:
+        lbl = (e.get("label") or "").strip()
+        if not lbl:
+            continue
+        low = lbl.lower()
+        all_labels_low.append(low)
+        b = e.get("bounds") or {}
+        x, y = float(b.get("x", 0.0)), float(b.get("y", 0.0))
+
+        if "recycle bin" in low:
+            has_recycle_bin = True
+
+        if fh > 0.0:
+            if y <= fh * 0.055 and len(lbl) <= 48 and not any(h in low for h in _NON_TITLE_HINTS):
+                title_candidates.append(low)
+            if y <= fh * 0.10 and len(lbl) <= 20:
+                top_menu_labels.add(low)
+
+        if os_name != "Mobile":
+            if low in ("minimize", "maximize", "close") and fw > 0.0 and fh > 0.0 and y <= fh * 0.12:
+                if x >= fw * 0.82:
+                    win_score += 1
+                elif x <= fw * 0.12:
+                    mac_score += 2
+            if fh > 0.0 and y >= fh * 0.90 and low in ("search", "qsearch"):
+                win_score += 2
+            if any(
+                k in low
+                for k in ("powershell", "microsoft edge", "file explorer", "taskbar", "recycle bin", "c:\\windows")
+            ):
+                win_score += 2
+            if "finder" in low or low == "safari":
+                mac_score += 2
+            if low in ("activities", "applications") and fh > 0.0 and y <= fh * 0.06:
+                linux_score += 2
+
+    if os_name != "Mobile":
+        best = max(win_score, mac_score, linux_score)
+        if best >= 2:
+            if win_score >= mac_score and win_score >= linux_score:
+                os_name = "Windows"
+            elif mac_score >= linux_score:
+                os_name = "macOS"
+            else:
+                os_name = "Linux"
+
+    # 1. Detect active OS dialogs / overlays (Run dialog, Error popup, Start Menu).
+    dialog_name: str | None = None
+    has_ok = any(l == "ok" for l in all_labels_low)
+    has_cancel = any(l == "cancel" for l in all_labels_low)
+    has_browse = any(l.startswith("browse") for l in all_labels_low)
+    if (has_ok and has_cancel and has_browse) or any(
+        "type the name of a program" in l for l in all_labels_low
+    ):
+        dialog_name = "Windows Run"
+    else:
+        err_lbl = next(
+            (
+                l
+                for l in all_labels_low
+                if any(
+                    k in l
+                    for k in ("system error", "application error", "windows cannot find", "cannot find")
+                )
+            ),
+            None,
+        )
+        if err_lbl and (has_ok or any(l == "close" for l in all_labels_low)):
+            dialog_name = f"Error Popup ({err_lbl[:36]})"
+        elif any("type here to search" in l for l in all_labels_low) or (
+            any(l == "pinned" for l in all_labels_low)
+            and any(l in ("recommended", "all apps", "all") for l in all_labels_low)
+        ):
+            dialog_name = "Start Menu"
+
+    # 2. Detect active App from Window regions first, then top titlebar, then Windows 11 Notepad / Desktop cues.
+    app_name: str | None = None
+    window_regions = [r for r in regions if r.get("kind") == "Window" and (r.get("label") or "").strip()]
+    if window_regions:
+        # Prefer the largest labeled Window region.
+        def _area(reg: dict[str, Any]) -> float:
+            rb = reg.get("bounds") or {}
+            return float(rb.get("width", 0.0)) * float(rb.get("height", 0.0))
+
+        best_win = max(window_regions, key=_area)
+        raw_win = (best_win.get("label") or "").strip()
+        raw_low = raw_win.lower()
+        for pat, canonical in _KNOWN_APPS:
+            if pat in raw_low:
+                app_name = canonical
+                break
+        if not app_name:
+            app_name = raw_win[:48]
+
+    if not app_name and title_candidates:
+        for pat, canonical in _KNOWN_APPS:
+            if any(pat in cand for cand in title_candidates):
+                app_name = canonical
+                break
+
+    # Windows 11 Notepad uses an "Untitled" (or "*.txt") tab + File/Edit/View menu bar without saying "Notepad".
+    if not app_name and {"file", "edit", "view"}.issubset(top_menu_labels):
+        if any("untitled" in c or c.endswith(".txt") for c in title_candidates):
+            app_name = "Notepad"
+
+    if not app_name and has_recycle_bin and not window_regions:
+        app_name = "Desktop"
+
+    # 3. Detect browser Site strictly from URL-like bar/text elements (never desktop Icon shortcuts like Battle.net).
+    site: str | None = None
+    if fh > 0.0:
+        for e in elements:
+            role = str(e.get("role") or "")
+            if role == "Icon":
+                continue
+            b = e.get("bounds") or {}
+            if float(b.get("y", 0.0)) > fh * 0.16:
+                continue
+            lbl = (e.get("label") or "").strip()
+            if not lbl:
+                continue
+            m = _URL_RE.search(lbl)
+            if m:
+                cand_site = m.group(0)[:64]
+                if cand_site.lower() in _NON_SITE_NAMES:
+                    continue
+                site = cand_site
+                break
+
+    return {"os": os_name, "app": app_name, "dialog": dialog_name, "site": site}
+
+
+def _format_visual_context(obs: dict[str, Any]) -> str | None:
+    ctx = infer_visual_context(obs)
+    parts: list[str] = []
+    if ctx["os"]:
+        parts.append(f"OS={ctx['os']}")
+    if ctx["app"]:
+        parts.append(f"App={ctx['app']}")
+    if ctx.get("dialog"):
+        parts.append(f"Dialog={ctx['dialog']}")
+    if ctx["site"]:
+        parts.append(f"Site={ctx['site']}")
+    if not parts:
+        return None
+    return "Context (visual): " + " | ".join(parts)
+
+
 def select_and_format_scene(
     obs: dict[str, Any],
     prev_obs: dict[str, Any] | None = None,
@@ -308,6 +538,10 @@ def select_and_format_scene(
 
     ordered: list[dict[str, Any]] = []
     lines: list[str] = []
+
+    ctx_line = _format_visual_context(obs)
+    if ctx_line:
+        lines.append(ctx_line)
 
     if prev_obs is not None:
         lines.append(_format_diff(prev_obs, obs, clip_rect))

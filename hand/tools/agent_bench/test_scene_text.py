@@ -10,7 +10,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from scene_text import select_and_format_scene
+from scene_text import infer_visual_context, select_and_format_scene
 
 
 def _el(
@@ -208,6 +208,65 @@ class SceneTextTests(unittest.TestCase):
         # Same observation -> no element changes
         _, same_text = select_and_format_scene(curr_obs, prev_obs=curr_obs, clip_rect=clip)
         self.assertIn("(no element changes)", same_text)
+
+    def test_visual_context_desktop_ignores_battlenet_icon_as_site(self) -> None:
+        obs = {
+            "frame_width": 2560,
+            "frame_height": 1080,
+            "regions": [
+                {"id": "sb", "kind": "SystemBar", "label": "taskbar", "bounds": {"x": 0, "y": 1030, "width": 2560, "height": 50}}
+            ],
+            "elements": [
+                _el("i1", "Icon", "Battle.net", 120, 40, 80, 80),
+                _el("i2", "Icon", "Recycle Bin", 10, 300, 80, 80),
+                _el("s1", "Button", "QSearch", 600, 1038, 120, 30),
+            ],
+        }
+        ctx = infer_visual_context(obs)
+        self.assertEqual(ctx["os"], "Windows")
+        self.assertEqual(ctx["app"], "Desktop")
+        self.assertIsNone(ctx["site"])
+
+    def test_visual_context_win11_notepad_and_dialogs(self) -> None:
+        notepad_obs = {
+            "frame_width": 2560,
+            "frame_height": 1080,
+            "regions": [
+                {"id": "sb", "kind": "SystemBar", "label": "taskbar", "bounds": {"x": 0, "y": 1030, "width": 2560, "height": 50}}
+            ],
+            "elements": [
+                _el("t1", "TextLabel", "Untitled", 30, 14, 100, 22),
+                _el("m1", "Button", "File", 20, 56, 40, 22),
+                _el("m2", "Button", "Edit", 70, 56, 40, 22),
+                _el("m3", "Button", "View", 120, 56, 40, 22),
+            ],
+        }
+        ctx = infer_visual_context(notepad_obs)
+        self.assertEqual(ctx["os"], "Windows")
+        self.assertEqual(ctx["app"], "Notepad")
+
+        run_obs = {
+            "frame_width": 2560,
+            "frame_height": 1080,
+            "regions": [],
+            "elements": [
+                _el("b1", "Button", "OK", 180, 900, 70, 26),
+                _el("b2", "Button", "Cancel", 260, 900, 70, 26),
+                _el("b3", "Button", "Browse...", 340, 900, 70, 26),
+            ],
+        }
+        self.assertEqual(infer_visual_context(run_obs)["dialog"], "Windows Run")
+
+        err_obs = {
+            "frame_width": 2560,
+            "frame_height": 1080,
+            "regions": [],
+            "elements": [
+                _el("e1", "TextLabel", "notepad.exe - System Error", 400, 300, 250, 24),
+                _el("e2", "Button", "OK", 550, 420, 70, 26),
+            ],
+        }
+        self.assertIn("Error Popup", infer_visual_context(err_obs)["dialog"] or "")
 
 
 if __name__ == "__main__":

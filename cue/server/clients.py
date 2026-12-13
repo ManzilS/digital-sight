@@ -232,8 +232,11 @@ class LlmClient:
             if code != 200 or not isinstance(body, dict):
                 return False, [], f"HTTP {code}"
             items = body.get("data") or []
-            models = [str(m["id"]) for m in items if isinstance(m, dict) and m.get("id")]
-            return True, models, None
+            all_models = [str(m["id"]) for m in items if isinstance(m, dict) and m.get("id")]
+            chat_models = [
+                mid for mid in all_models if "embed" not in mid.lower()
+            ]
+            return True, (chat_models or all_models), None
         except UpstreamError as exc:
             return False, [], str(exc)
 

@@ -283,24 +283,29 @@ export function DevMode({
     e.preventDefault();
     setLoadingHand(true);
     try {
-      const targetLabel = handTarget.trim() || selectedElement?.label || undefined;
-      const targetObj =
-        selectedElement || targetLabel
-          ? {
-              ...(selectedElement?.id ? { id: selectedElement.id } : {}),
-              ...(targetLabel ? { label: targetLabel } : {}),
-              ...(selectedElement?.role ? { role: selectedElement.role } : {}),
-              ...(selectedElement
-                ? {
-                    x:
-                      selectedElement.safe_point?.x ??
-                      Math.round(selectedElement.bounds.x + selectedElement.bounds.width / 2),
-                    y:
-                      selectedElement.safe_point?.y ??
-                      Math.round(selectedElement.bounds.y + selectedElement.bounds.height / 2),
-                  }
-                : {}),
-            }
+      const trimmedInput = handTarget.trim();
+      const selectedMatchesInput =
+        Boolean(selectedElement) &&
+        (!trimmedInput ||
+          trimmedInput === (selectedElement?.label || '') ||
+          trimmedInput === selectedElement?.id);
+      const revRaw = (observation as { revision?: { epoch?: number; sequence?: number } } | null)?.revision;
+      const revObj =
+        revRaw && typeof revRaw.epoch === 'number' && typeof revRaw.sequence === 'number'
+          ? { epoch: revRaw.epoch, sequence: revRaw.sequence }
+          : undefined;
+
+      const targetObj = selectedMatchesInput && selectedElement
+        ? {
+            id: selectedElement.id,
+            ...(selectedElement.label ? { label: selectedElement.label } : {}),
+            ...(selectedElement.role ? { role: selectedElement.role } : {}),
+            bounds: selectedElement.bounds,
+            ...(selectedElement.region ? { region: selectedElement.region } : {}),
+            ...(revObj ? { rev: revObj } : {}),
+          }
+        : trimmedInput
+          ? { label: trimmedInput }
           : undefined;
 
       const payload: ActRequest = {
@@ -311,7 +316,7 @@ export function DevMode({
       };
       if (handAction === 'type') payload.text = handText;
       if (handAction === 'key') payload.keys = handKey;
-      if (handAction === 'scroll') payload.delta_y = handDeltaY;
+      if (handAction === 'scroll') payload.scroll = handDeltaY;
       if (handAction === 'drag' && handToTarget.trim()) {
         payload.to_target = { label: handToTarget.trim() };
       }

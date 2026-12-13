@@ -3,7 +3,14 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sight_agent import StuckTracker, build_system_prompt, parse_reply, strip_premature_done
+from sight_agent import (
+    StuckTracker,
+    batch_signature,
+    build_system_prompt,
+    parse_reply,
+    screen_fingerprint,
+    strip_premature_done,
+)
 
 
 class TestSightAgent(unittest.TestCase):
@@ -44,6 +51,68 @@ class TestSightAgent(unittest.TestCase):
         self.assertEqual(st.hint(), "")
         st.record("scroll", "body", "NoEffect")
         self.assertIn("page_down", st.hint())
+
+    def test_episodic_failure_memory_blocks_repeated_batch_and_aborts(self):
+        st = StuckTracker()
+        batch = [
+            {"action": "key", "keys": "win+r"},
+            {"action": "type", "element": None, "text": "notepad"},
+            {"action": "key", "keys": "enter"},
+        ]
+        sig = batch_signature(batch, [])
+        self.assertEqual(sig, 'key "win+r" -> type "notepad" -> key "enter"')
+
+        fp_same = screen_fingerprint('Context (visual): OS=Windows | Site=Battle.net\n[1] Button "Play"')
+        # Attempt 1: input sent, but screen did not change on next observe
+        st.begin_step_result(sig, [{"status": "Done", "detail": "input sent"}], fp_same)
+        st.observe_after_step(fp_same)
+        self.assertFalse(st.is_exhausted(sig)[0])
+        self.assertIn("screen did not change", st.format_failures())
+
+        # Attempt 2: fails with NoEffect -> now EXHAUSTED
+        st.begin_step_result(sig, [{"status": "NoEffect", "detail": "nothing changed"}], fp_same)
+        exhausted, reason = st.is_exhausted(sig)
+        self.assertTrue(exhausted)
+        self.assertIn("NoEffect", reason)
+        self.assertIn("EXHAUSTED", st.format_failures())
+
+        # Attempt 3 & 4 blocked -> should_abort triggers with clear user summary
+        st.record_blocked(sig, reason)
+        self.assertIsNone(st.should_abort())
+        st.record_blocked(sig, reason)
+        abort_msg = st.should_abort()
+        self.assertIsNotNone(abort_msg)
+        self.assertIn('key "win+r" -> type "notepad" -> key "enter"', abort_msg)
+        self.assertIn("NoEffect", abort_msg)
+
+    def test_screen_fingerprint_ignores_clock_ticks_and_resets_on_progress(self):
+        st = StuckTracker()
+        fp1 = screen_fingerprint('Context (visual): OS=Windows\n[1] Icon "5:23 PM 12/7/2026"\n[2] Button "Play"')
+        fp2 = screen_fingerprint('Context (visual): OS=Windows\n[1] Icon "5:24 PM 12/7/2026"\n[2] Button "Play"')
+        fp3 = screen_fingerprint('Context (visual): OS=Windows | App=Notepad\n[1] TextBox "Untitled"')
+        self.assertEqual(fp1, fp2)
+        self.assertNotEqual(fp1, fp3)
+
+        st.begin_step_result('key "alt+tab"', [{"status": "Done", "detail": "input sent"}], fp1)
+        st.observe_after_step(fp2)
+        self.assertEqual(st.consecutive_failures, 1)
+
+        st.begin_step_result('click "Notepad"', [{"status": "Done", "detail": "ok"}], fp2)
+        st.observe_after_step(fp3)
+        self.assertEqual(st.consecutive_failures, 0)
+
+    def test_risky_mode_self_piloting_recovery_budget(self):
+        prompt = build_system_prompt("risky")
+        self.assertIn("self-piloting RISKY mode", prompt)
+        self.assertIn("alt+f4", prompt)
+
+        st = StuckTracker(gate_mode="risky")
+        fp = screen_fingerprint('Context (visual): OS=Windows\n[1] Button "OK"')
+        # Risky mode allows 5 different failed recovery attempts without prematurely aborting.
+        for i in range(5):
+            st.begin_step_result(f'strategy_{i}', [{"status": "NoEffect", "detail": "no change"}], fp)
+        self.assertIsNone(st.should_abort())
+        self.assertIn("pivot to a DIFFERENT recovery strategy", st.format_failures())
 
 
 if __name__ == "__main__":

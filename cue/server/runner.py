@@ -28,8 +28,10 @@ from scene_text import select_and_format_scene  # noqa: E402
 from sight_agent import (  # noqa: E402
     SCHEMA,
     StuckTracker,
+    batch_signature,
     build_system_prompt,
     parse_reply,
+    screen_fingerprint,
     strip_premature_done,
 )
 
@@ -396,7 +398,7 @@ class GoalRunner:
             session_id, created_session = self._ensure_session(window)
 
             history: list[str] = []
-            tracker = StuckTracker()
+            tracker = StuckTracker(gate_mode=gate_mode)
             last = "none yet"
             prev_obs = None
             use_schema = True
@@ -425,11 +427,22 @@ class GoalRunner:
                 prev_obs = obs
                 eye_ms = int((time.perf_counter() - t_eye0) * 1000)
 
+                curr_fp = screen_fingerprint(formatted)
+                tracker.observe_after_step(curr_fp)
+                abort_msg = tracker.should_abort()
+                if abort_msg:
+                    final_status = "error"
+                    final_summary = abort_msg
+                    self.events.publish("error", {"run_id": run_id, "detail": abort_msg})
+                    break
+
                 hint = tracker.hint()
+                failures_block = tracker.format_failures()
                 user_prompt = (
                     f"Goal: {goal}\nStep {step} of {max_steps}.\n"
                     f"Done so far: {'; '.join(history[-12:]) or 'nothing'}\n"
                     f"Last result: {last}\n"
+                    f"{(failures_block + chr(10)) if failures_block else ''}"
                     f"{(hint + chr(10)) if hint else ''}\n"
                     f"Screen:\n{formatted}"
                 )
@@ -504,6 +517,28 @@ class GoalRunner:
                 finished = False
                 needs_approval = False
                 t_hand0 = time.perf_counter()
+
+                is_terminal_only = all(item.get("action") in ("done", "give_up") for item in batch)
+                sig = "" if is_terminal_only else batch_signature(batch, els)
+                exhausted, ex_reason = tracker.is_exhausted(sig)
+                if exhausted:
+                    tracker.record_blocked(sig, ex_reason)
+                    block_detail = (
+                        f"Blocked repeated failed approach ({sig}): {ex_reason}. "
+                        "Try a different method or reply 'give_up' to tell the user."
+                    )
+                    last = f"Blocked: {block_detail}"
+                    history.append(f"BLOCKED {sig}")
+                    step_results.append(
+                        {"action": "blocked", "target": sig, "status": "Blocked", "detail": block_detail}
+                    )
+                    abort_msg = tracker.should_abort()
+                    if abort_msg:
+                        final_status = "error"
+                        final_summary = abort_msg
+                        finished = True
+                        self.events.publish("error", {"run_id": run_id, "detail": abort_msg})
+                    batch = []
 
                 for item in batch:
                     if self._stop_event.is_set():
@@ -600,6 +635,7 @@ class GoalRunner:
                             "target": target_lbl,
                             "status": st,
                             "detail": detail,
+                            "point": res.get("point"),
                             "bypassed_gate": res.get("bypassed_gate"),
                             "approval_id": res.get("approval_id"),
                         }
@@ -615,6 +651,15 @@ class GoalRunner:
                         break
 
                 hand_ms = int((time.perf_counter() - t_hand0) * 1000)
+                if sig and not finished and not needs_approval and not exhausted:
+                    tracker.begin_step_result(sig, step_results, curr_fp)
+                    abort_msg = tracker.should_abort()
+                    if abort_msg:
+                        final_status = "error"
+                        final_summary = abort_msg
+                        finished = True
+                        self.events.publish("error", {"run_id": run_id, "detail": abort_msg})
+
                 step_summary = thought or (
                     ", ".join(f"{r.get('action')} {r.get('target', '')}".strip() for r in step_results)
                 )

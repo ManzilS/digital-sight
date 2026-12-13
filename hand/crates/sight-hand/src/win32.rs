@@ -29,6 +29,12 @@ const WHEEL_DELTA: i32 = 120;
 const CHAR_DELAY: std::time::Duration = std::time::Duration::from_millis(10);
 /// Pause after one sent as a Unicode packet, which apps handle more slowly.
 const PACKET_DELAY: std::time::Duration = std::time::Duration::from_millis(40);
+/// Pause after moving the pointer before pressing a mouse button.
+const CLICK_MOVE_SETTLE: std::time::Duration = std::time::Duration::from_millis(15);
+/// Hold duration between mouse-down and mouse-up so Windows 11 UWP/Taskbar/Electron don't drop 0ms bursts.
+const CLICK_HOLD: std::time::Duration = std::time::Duration::from_millis(25);
+/// Gap between taps of a double-click.
+const DOUBLE_CLICK_GAP: std::time::Duration = std::time::Duration::from_millis(45);
 
 pub struct Win32Input;
 
@@ -240,12 +246,18 @@ impl InputBackend for Win32Input {
                     Button::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
                     Button::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
                 };
-                let mut inputs = vec![move_to(*at)?];
-                for _ in 0..(*count).max(1) {
-                    inputs.push(mouse(0, 0, 0, down));
-                    inputs.push(mouse(0, 0, 0, up));
+                send(&[move_to(*at)?])?;
+                std::thread::sleep(CLICK_MOVE_SETTLE);
+                let taps = (*count).max(1);
+                for i in 0..taps {
+                    send(&[mouse(0, 0, 0, down)])?;
+                    std::thread::sleep(CLICK_HOLD);
+                    send(&[mouse(0, 0, 0, up)])?;
+                    if i + 1 < taps {
+                        std::thread::sleep(DOUBLE_CLICK_GAP);
+                    }
                 }
-                send(&inputs)
+                Ok(())
             }
             InputAction::Type { text } => {
                 // Characters on the keyboard layout go as real key presses (with Shift when

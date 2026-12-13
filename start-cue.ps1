@@ -108,8 +108,8 @@ try {
             -RedirectStandardOutput (Join-Path $DataDir "eye.log") `
             -RedirectStandardError (Join-Path $DataDir "eye.err.log") `
             -NoNewWindow -PassThru
-        if (-not (Wait-HttpOk "http://127.0.0.1:48721/health" 45)) {
-            throw "sight-server did not become healthy on :48721 (check cue\data\eye.log)."
+        if (-not (Wait-HttpOk "http://127.0.0.1:48721/health" 45) -or $eyeProc.HasExited) {
+            throw "sight-server failed to start on :48721 (is another instance already running? Check cue\data\eye.err.log)."
         }
 
         Write-Host "[hand] Starting sight-hand on 127.0.0.1:48722 (backend=$Backend, gate_mode=$GateMode)..." -ForegroundColor Cyan
@@ -117,8 +117,8 @@ try {
             -RedirectStandardOutput (Join-Path $DataDir "hand.log") `
             -RedirectStandardError (Join-Path $DataDir "hand.err.log") `
             -NoNewWindow -PassThru
-        if (-not (Wait-HttpOk "http://127.0.0.1:48722/health" 20)) {
-            throw "sight-hand did not become healthy on :48722 (check cue\data\hand.log)."
+        if (-not (Wait-HttpOk "http://127.0.0.1:48722/health" 20) -or $handProc.HasExited) {
+            throw "sight-hand failed to start on :48722 (is another instance already running? Check cue\data\hand.err.log)."
         }
     }
 

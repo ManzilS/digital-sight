@@ -537,7 +537,10 @@ def create_app(
     async def api_runs_start(request: Request) -> dict[str, Any]:
         payload = await request.json()
         goal = str(payload.get("goal") or "").strip()
-        model = str(payload.get("model") or "google/gemma-4-e4b").strip()
+        model = str(payload.get("model") or "").strip()
+        if not model:
+            _, avail, _ = ctx.llm.list_models() if not ctx.mock_mode else (True, ["mock-model"], None)
+            model = avail[0] if avail else "local-model"
         max_steps = int(payload.get("max_steps") or 25)
         max_tokens = int(payload.get("max_tokens") or 1500)
         window = payload.get("window")

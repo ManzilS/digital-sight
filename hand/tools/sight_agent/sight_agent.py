@@ -93,13 +93,18 @@ def build_system_prompt(gate_mode: str) -> str:
     gate_mode = (gate_mode or "strict").lower()
     if gate_mode == "risky":
         gate_rule = (
-            "The hand is running in autonomous RISKY mode: gated actions (Submit, Confirm, Send, "
-            "Save, Delete, etc.) execute immediately without human approval. Complete the entire "
-            "goal end-to-end—including clicking final Submit/Confirm buttons—and ALWAYS wait one "
-            "extra turn after clicking Submit/Confirm to visually verify the confirmation message "
-            "before replying \"done\"."
+            "The hand is running in autonomous self-piloting RISKY mode: gated actions (Submit, Confirm, Send, "
+            "Save, Delete, etc.) execute immediately without human approval. The user handed you this task to "
+            "complete end-to-end without intervention:\n"
+            "- When an error, popup, or NoEffect occurs, DO NOT repeat the failed move and DO NOT give up early—"
+            "actively pivot to a different strategy:\n"
+            '  * If clicking a dialog button (e.g. "OK", "Close") has NoEffect, dismiss it via keyboard ("enter", "space", "esc", or "alt+f4").\n'
+            '  * If launching an app via "win+r" fails or throws a system error, try Start Menu ("win" -> type app name -> "enter"), '
+            "an alternative app/tool (e.g. PowerShell, WordPad, browser, VS Code), or resolve the blocker and continue.\n"
+            '  * If an app opened behind another window, use "alt+tab" or click its taskbar icon.\n'
+            "- ALWAYS wait one extra turn after a final Submit/Confirm/Save action to visually verify completion before replying \"done\"."
         )
-        give_up_desc = '- "give_up": the task is truly impossible after trying alternatives.'
+        give_up_desc = '- "give_up": ONLY after genuinely trying multiple different recovery approaches and confirming the task is truly impossible.'
     elif gate_mode == "guarded":
         gate_rule = (
             "The hand is running in GUARDED mode: routine completions (Submit, Send, Confirm, "
@@ -140,11 +145,29 @@ def build_system_prompt(gate_mode: str) -> str:
         '- "click", "double_click", "right_click": on "element".\n'
         '- "hover": move pointer onto "element" without clicking (reveals hover menus/tooltips).\n'
         '- "drag": drag "element" and drop it onto "to_element".\n'
-        '- "type": clicks "element" and types "text" in ONE step (NEVER use "type" on a Dropdown—click the Dropdown first to open its options, then click an option).\n'
-        '- "key": press "keys", e.g. "enter", "tab", "esc", "page_down", "ctrl+a".\n'
+        '- "type": clicks "element" (or types into the already-focused field if "element" is null, e.g. the Run dialog or an open Notepad canvas) and types "text" in ONE step (NEVER use "type" on a Dropdown—click the Dropdown first to open its options, then click an option).\n'
+        '- "key": press shortcut/control keys using "keys" (NEVER put typed text in "key"), e.g. "enter", "tab", "esc", "page_down", "ctrl+a", "win+r", "win+d".\n'
         '- "scroll": scroll over "element" by "amount" notches (negative scrolls down, positive up).\n'
         '- "done": the task is verified finished on the current screen.\n'
-        f"{give_up_desc}"
+        f"{give_up_desc}\n\n"
+        "OS & Browser Shortcuts (check the 'Context (visual): OS=...' header when present):\n"
+        '- Windows: to open an app not currently on screen (e.g. Notepad, Calculator, Edge, Terminal), '
+        'press key "win+r" to open Run, then on the next turn type the app name (e.g. "notepad") and press "enter" '
+        '(or press "win", type the app name, and press "enter"). Use "win+d" to minimize all / show desktop, '
+        '"alt+tab" to switch windows, "ctrl+l" to focus a browser URL bar, "ctrl+t" for a new tab, '
+        'and "ctrl+a"/"ctrl+c"/"ctrl+v"/"ctrl+s" for editing.\n'
+        '- macOS: use "win+space" (Cmd+Space) for Spotlight, "win+l" for URL bar, "win+t" for new tab.\n'
+        '- Linux: use "win" for application launcher, "ctrl+l" for URL bar, "ctrl+t" for new tab.\n\n'
+        "Verification & Error Handling:\n"
+        "- NEVER assume an app opened or a text field is focused just because you sent a shortcut or command. "
+        "Check the CURRENT screen's 'Context (visual): App=...' header and visible window/elements first.\n"
+        '- Do NOT trust a "Done: expected result seen" message by itself as proof of completion—your own goal '
+        'text inside the Cue panel or terminal logs can match typed words. Only reply "done" when the actual '
+        "target application/window is visibly on screen and shows the completed result.\n"
+        '- If an error dialog appears (e.g. "System Error", "Cannot find") or the target app did not open, '
+        'dismiss the error and try an alternative (e.g. Start menu "win" search), or reply "give_up" and explain why—NEVER reply "done".\n'
+        '- If the "Already tried & failed" section lists an approach that already failed, NEVER repeat it—'
+        'try a genuinely different method, or reply "give_up" with a clear explanation to the user of what failed.'
     )
 
 
@@ -194,16 +217,185 @@ def strip_premature_done(batch: list[dict], els: list[dict]) -> list[dict]:
     return filtered or batch
 
 
-class StuckTracker:
-    """Detects repeated NoEffect or identical failing actions and emits a concise recovery hint."""
+def screen_fingerprint(formatted_scene: str) -> str:
+    """Compact fingerprint of the current visual scene (context + stable labels, ignoring diff/clock)."""
+    lines = formatted_scene.splitlines()
+    parts: list[str] = []
+    if lines and lines[0].startswith("Context (visual):"):
+        parts.append(lines[0].strip().lower())
+    labels: list[str] = []
+    for line in lines:
+        s = line.strip()
+        if not s or s.startswith("Changes since") or s.startswith("+ appeared:") or s.startswith("- disappeared:"):
+            continue
+        m = re.search(r'"([^"]+)"', s)
+        if m:
+            lbl = m.group(1).strip().lower()
+            # Ignore clock-like labels (e.g. "5:23 pm 12/7/2026") so ticking clocks don't look like progress.
+            if re.search(r"\b\d{1,2}:\d{2}\s*(?:am|pm)\b", lbl):
+                continue
+            labels.append(lbl[:40])
+    # Keep sorted unique labels (capped) for a stable fingerprint.
+    parts.extend(sorted(set(labels))[:40])
+    return "|".join(parts)
 
-    def __init__(self) -> None:
+
+def batch_signature(batch: list[dict], els: list[dict]) -> str:
+    """Human-readable normalized signature for an action batch (for deduplication & failure memory)."""
+    segs: list[str] = []
+    for item in batch:
+        act = str(item.get("action") or "").strip().lower()
+        if not act:
+            continue
+        if act == "key":
+            k = str(item.get("keys") or "").strip().lower()
+            segs.append(f'key "{k}"')
+        elif act == "type":
+            t = str(item.get("text") or "").strip()
+            el_n = item.get("element")
+            lbl = ""
+            if isinstance(el_n, int) and 1 <= el_n <= len(els):
+                lbl = (els[el_n - 1].get("label") or "").strip()
+            if lbl:
+                segs.append(f'type "{t[:24]}" into "{lbl[:24]}"')
+            else:
+                segs.append(f'type "{t[:24]}"')
+        elif act in ("click", "double_click", "right_click", "hover"):
+            el_n = item.get("element")
+            lbl = ""
+            if isinstance(el_n, int) and 1 <= el_n <= len(els):
+                el = els[el_n - 1]
+                lbl = (el.get("label") or "").strip() or f"{el.get('role', 'El')}#{el_n}"
+            else:
+                lbl = str(el_n)
+            segs.append(f'{act} "{lbl[:24]}"')
+        elif act == "scroll":
+            segs.append(f"scroll {item.get('amount') or -5}")
+        elif act == "drag":
+            segs.append(f"drag #{item.get('element')}->#{item.get('to_element')}")
+        else:
+            segs.append(act)
+    return " -> ".join(segs)
+
+
+class StuckTracker:
+    """Episodic attempt & failure memory: tracks what was tried, why it failed, prevents
+    repeating exhausted approaches, and triggers graceful user notification when stuck."""
+
+    MAX_FAILED_RETRIES = 2
+    MAX_CONSECUTIVE_FAILURES = 4
+
+    def __init__(self, gate_mode: str = "strict") -> None:
+        self.gate_mode = (gate_mode or "strict").lower()
+        self.max_consecutive_failures = 8 if self.gate_mode == "risky" else self.MAX_CONSECUTIVE_FAILURES
+        self.max_exhausted_blocks = 4 if self.gate_mode == "risky" else 2
         self.recent: list[tuple[str, str, str]] = []
+        self.failed_attempts: dict[str, dict[str, object]] = {}
+        self.attempt_counts: dict[str, int] = {}
+        self.consecutive_failures: int = 0
+        self.exhausted_blocks: int = 0
+        self._pending_step: tuple[str, list[dict], str] | None = None
 
     def record(self, action: str, target_desc: str, status: str) -> None:
         self.recent.append((action, target_desc, status))
         if len(self.recent) > 6:
             self.recent = self.recent[-6:]
+
+    def is_exhausted(self, sig: str) -> tuple[bool, str]:
+        """Return (True, reason) if this exact approach has already failed MAX_FAILED_RETRIES times."""
+        if not sig:
+            return False, ""
+        info = self.failed_attempts.get(sig)
+        if info and int(info.get("count", 0)) >= self.MAX_FAILED_RETRIES:
+            return True, str(info.get("reason") or "failed repeatedly without progress")
+        return False, ""
+
+    def record_blocked(self, sig: str, reason: str) -> None:
+        self.exhausted_blocks += 1
+        self.consecutive_failures += 1
+        entry = self.failed_attempts.setdefault(sig, {"count": 0, "reason": reason})
+        entry["count"] = int(entry.get("count", 0)) + 1
+        entry["reason"] = reason
+
+    def begin_step_result(self, sig: str, step_results: list[dict], before_fp: str) -> None:
+        """Store step execution outcome so the next observation can judge real visual progress."""
+        if not sig:
+            return
+        self.attempt_counts[sig] = self.attempt_counts.get(sig, 0) + 1
+        fail_res = next(
+            (r for r in step_results if r.get("status") not in ("Done", "done", "NeedsUser")),
+            None,
+        )
+        if fail_res is not None:
+            st = str(fail_res.get("status") or "Error")
+            det = str(fail_res.get("detail") or "").strip()
+            reason = f"{st}: {det}" if det else st
+            self._mark_failure(sig, reason[:140])
+            self._pending_step = None
+        else:
+            # Defer final verdict until we observe the next screen fingerprint.
+            self._pending_step = (sig, step_results, before_fp)
+
+    def observe_after_step(self, after_fp: str) -> None:
+        """Compare the post-step screen fingerprint to detect 'Done: input sent' actions that made no progress."""
+        if self._pending_step is None:
+            return
+        sig, _results, before_fp = self._pending_step
+        self._pending_step = None
+        same_screen = bool(before_fp) and (after_fp == before_fp)
+        repeated = self.attempt_counts.get(sig, 0) >= 2
+        if same_screen:
+            self._mark_failure(sig, "screen did not change after action")
+        elif repeated:
+            # Repeating the exact same batch multiple times means it isn't reaching the goal.
+            self._mark_failure(sig, "repeated same approach without reaching goal")
+        else:
+            self.consecutive_failures = 0
+
+    def _mark_failure(self, sig: str, reason: str) -> None:
+        self.consecutive_failures += 1
+        entry = self.failed_attempts.get(sig)
+        if entry is None:
+            self.failed_attempts[sig] = {"count": 1, "reason": reason}
+        else:
+            entry["count"] = int(entry.get("count", 0)) + 1
+            entry["reason"] = reason
+
+    def format_failures(self) -> str:
+        """Compact prompt block listing already-tried approaches and why they failed."""
+        if not self.failed_attempts:
+            return ""
+        if self.gate_mode == "risky":
+            header = (
+                "Already tried & failed (DO NOT repeat these — pivot to a DIFFERENT recovery strategy: "
+                'e.g. keyboard "enter"/"esc"/"alt+f4" if a click had NoEffect, Start Menu "win" if "win+r" failed, '
+                "or an alternative tool/path):"
+            )
+        else:
+            header = (
+                'Already tried & failed (DO NOT repeat these — try a different approach or reply "give_up" to inform the user):'
+            )
+        lines = [header]
+        # Show most recent / highest-count failures (up to 6).
+        items = list(self.failed_attempts.items())[-6:]
+        for sig, info in items:
+            cnt = int(info.get("count", 1))
+            reason = str(info.get("reason") or "failed")
+            tag = f"{cnt}x EXHAUSTED" if cnt >= self.MAX_FAILED_RETRIES else f"{cnt}x"
+            lines.append(f"- [{tag}] {sig} — {reason}")
+        return "\n".join(lines)
+
+    def should_abort(self) -> str | None:
+        """Return a clear user-facing explanation if the agent is stuck in a loop and should stop."""
+        if self.exhausted_blocks >= self.max_exhausted_blocks or self.consecutive_failures >= self.max_consecutive_failures:
+            summary_parts = []
+            for sig, info in list(self.failed_attempts.items())[-4:]:
+                cnt = int(info.get("count", 1))
+                reason = str(info.get("reason") or "failed")
+                summary_parts.append(f"{sig} ({cnt}x: {reason})")
+            tried = "; ".join(summary_parts) if summary_parts else "repeated actions made no progress"
+            return f"Stopped because the agent got stuck repeating failed approaches. Tried: {tried}."
+        return None
 
     def hint(self) -> str:
         if len(self.recent) < 2:
@@ -222,7 +414,7 @@ class StuckTracker:
                 "Do NOT repeat the same action—check for an open modal/dropdown, scroll to "
                 "reveal the control, or pick a different element."
             )
-        if a1 == a2 and t1 == t2 and a1 in ("click", "type"):
+        if a1 == a2 and t1 == t2 and a1 in ("click", "type", "key"):
             return (
                 f"RECOVERY HINT: You repeated {a1} on {t1!r} twice in a row. Check if the "
                 "element already changed state or if a different button/tab is needed."
@@ -300,7 +492,7 @@ def run_goal(
     )
 
     history: list[str] = []
-    tracker = StuckTracker()
+    tracker = StuckTracker(gate_mode=gate_mode)
     last = "none yet"
     prev_obs = None
     actions_log: list[dict] = []
@@ -318,11 +510,22 @@ def run_goal(
 
             els, formatted = select_and_format_scene(obs, prev_obs=prev_obs)
             prev_obs = obs
+            curr_fp = screen_fingerprint(formatted)
+            tracker.observe_after_step(curr_fp)
+            abort_msg = tracker.should_abort()
+            if abort_msg:
+                final_status = "stuck"
+                actions_log.append({"step": step, "action": "abort", "detail": abort_msg})
+                print(f"  [step {step}] ABORT: {abort_msg}", flush=True)
+                break
+
             hint = tracker.hint()
+            failures_block = tracker.format_failures()
             user_prompt = (
                 f"Goal: {goal}\nStep {step} of {max_steps}.\n"
                 f"Done so far: {'; '.join(history[-12:]) or 'nothing'}\n"
                 f"Last result: {last}\n"
+                f"{(failures_block + chr(10)) if failures_block else ''}"
                 f"{(hint + chr(10)) if hint else ''}\n"
                 f"Screen:\n{formatted}"
             )
@@ -365,6 +568,24 @@ def run_goal(
             batch = strip_premature_done(reply.get("actions") or [], els)
             thought = (reply.get("thought") or "")[:180]
             finished = False
+            step_results: list[dict] = []
+
+            is_terminal_only = all(item.get("action") in ("done", "give_up") for item in batch)
+            sig = "" if is_terminal_only else batch_signature(batch, els)
+            exhausted, ex_reason = tracker.is_exhausted(sig)
+            if exhausted:
+                tracker.record_blocked(sig, ex_reason)
+                last = f"Blocked repeated failed approach ({sig}): {ex_reason}"
+                history.append(f"BLOCKED {sig}")
+                actions_log.append({"step": step, "action": "blocked", "target": sig, "detail": last})
+                print(f"  [step {step}] BLOCKED: {last}", flush=True)
+                abort_msg = tracker.should_abort()
+                if abort_msg:
+                    final_status = "stuck"
+                    actions_log.append({"step": step, "action": "abort", "detail": abort_msg})
+                    print(f"  [step {step}] ABORT: {abort_msg}", flush=True)
+                    finished = True
+                batch = []
 
             for b_idx, item in enumerate(batch):
                 act_kind = item.get("action")
@@ -433,6 +654,7 @@ def run_goal(
                 detail = (res.get("detail") or "")[:180]
                 target_lbl = (el.get("label") if el else None) or req.get("keys") or req.get("text") or ""
                 tracker.record(act_kind, target_lbl, st)
+                step_results.append({"action": act_kind, "target": target_lbl, "status": st, "detail": detail})
                 last = f"{st}: {detail}"
                 if res.get("bypassed_gate"):
                     last += f" [auto-approved: {res['bypassed_gate']}]"
@@ -450,6 +672,14 @@ def run_goal(
                 print(f"  [step {step}.{b_idx}] {act_kind} {target_lbl!r} -> {st}", flush=True)
                 if st != "Done":
                     break
+            if sig and not finished and not exhausted:
+                tracker.begin_step_result(sig, step_results, curr_fp)
+                abort_msg = tracker.should_abort()
+                if abort_msg:
+                    final_status = "stuck"
+                    actions_log.append({"step": step, "action": "abort", "detail": abort_msg})
+                    print(f"  [step {step}] ABORT: {abort_msg}", flush=True)
+                    finished = True
             if finished:
                 break
     finally:
