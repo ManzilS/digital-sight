@@ -7,7 +7,7 @@ Fresh profile, no cookies, consent banners are never clicked.
 Sites used by the benchmark (bench/labels.json) are deliberately excluded so the bench
 stays a held-out evaluation. bench/edge/*.html is excluded for the same reason.
 
-    python capture.py --out C:/Users/user/.cache/adsight-data/raw --shard 0 --nshards 6
+    python capture.py --out ~/.cache/adsight-data/raw --shard 0 --nshards 6
 """
 
 import argparse

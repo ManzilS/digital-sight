@@ -4,7 +4,7 @@ Distils the teacher `models/ui_yolov8n.onnx` (really YOLO11m: 20 M params, ~68 G
 640 pass, and ~8 passes per large frame because of SAHI tiling) into a tiny single-class
 YOLOv8-style student that reproduces the teacher's *final tiled output* in **one pass**.
 
-Scripts only: data, runs and weights live outside the repo (`C:/Users/user/.cache/adsight-data`).
+Scripts only: data, runs and weights live outside the repo (`~/.cache/adsight-data`).
 
 | script | what it does |
 | --- | --- |
@@ -30,7 +30,7 @@ SIGHT_MODELS_DIR=<dir with the student saved as ui_yolov8n.onnx + the OCR models
 
 ## Environments (Windows)
 
-* ML: venv `C:/Users/user/.cache/adsight-ml` (torch cu128, ultralytics, onnx, onnxslim, pyyaml).
+* ML: venv `~/.cache/adsight-ml` (torch cu128, ultralytics, onnx, onnxslim, pyyaml).
 * The `onnxruntime-gpu` wheel there wants CUDA 13, so teacher inference runs in a separate venv
   with `onnxruntime-directml` (+ numpy, opencv-python-headless); `teacher.py` picks DirectML first.
 * Capture: any venv with `playwright` (uses the installed Edge, `channel="msedge"`).

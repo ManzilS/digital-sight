@@ -1,7 +1,7 @@
 """Generate random synthetic UI pages (forms, toolbars, dialogs, settings panes, mobile
 app screens, desktop-app chrome) as standalone HTML for rendering by capture.py.
 
-    python synth_ui.py --out C:/Users/user/.cache/adsight-data/synth_html --n 600
+    python synth_ui.py --out ~/.cache/adsight-data/synth_html --n 600
 """
 
 import argparse

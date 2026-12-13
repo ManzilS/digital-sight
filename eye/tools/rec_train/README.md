@@ -28,7 +28,7 @@ classifier. No LSTM.
 ## Run
 
 ```sh
-PY=C:/Users/user/.cache/adsight-ml/Scripts/python.exe   # torch CUDA venv
+PY=~/.cache/adsight-ml/Scripts/python.exe   # torch CUDA venv (any venv with torch works)
 cd tools/rec_train
 $PY build_words.py
 # Teacher crops: every recognizer input line + PP-OCR's text, per bench image.

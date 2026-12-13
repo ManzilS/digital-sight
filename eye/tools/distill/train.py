@@ -86,7 +86,7 @@ def main():
     ap.add_argument("--imgsz", type=int, default=640)
     ap.add_argument("--epochs", type=int, default=60)
     ap.add_argument("--batch", type=int, default=32)
-    ap.add_argument("--project", default="C:/Users/user/.cache/adsight-data/runs")
+    ap.add_argument("--project", default=str(Path.home() / ".cache" / "adsight-data" / "runs"))
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--time", type=float, default=None, help="hours cap")
     ap.add_argument("--cache", default="ram")
