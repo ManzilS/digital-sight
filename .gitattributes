@@ -1,0 +1,8 @@
+# Benchmark output (raw results, transcripts, logs, screenshots) is stored in Git LFS.
+# Human-written summaries (*.md) stay as normal text so they diff and render on GitHub.
+eye/bench/results/*.json filter=lfs diff=lfs merge=lfs -text
+hand/benchmarks/**/*.json filter=lfs diff=lfs merge=lfs -text
+hand/benchmarks/**/*.jsonl filter=lfs diff=lfs merge=lfs -text
+hand/benchmarks/**/*.log filter=lfs diff=lfs merge=lfs -text
+hand/benchmarks/**/*.txt filter=lfs diff=lfs merge=lfs -text
+hand/benchmarks/**/*.png filter=lfs diff=lfs merge=lfs -text
