@@ -145,7 +145,7 @@ def lms(*args: str, timeout: float = 600) -> str:
 
 
 class PageServer:
-    def __init__(self) -> None:
+    def __init__(self, directory: pathlib.Path | None = None) -> None:
         self.latest_state: dict = {}
         self.lock = threading.Lock()
         parent = self
@@ -171,7 +171,7 @@ class PageServer:
             def log_message(self, fmt, *args):
                 pass
 
-        handler = functools.partial(Handler, directory=str(PAGES_DIR))
+        handler = functools.partial(Handler, directory=str(directory or PAGES_DIR))
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)

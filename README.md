@@ -56,6 +56,7 @@ Benchmark output (raw results, transcripts, logs, screenshots) is stored in Git 
 - Hand architecture & gate modes: [`hand/docs/design.md`](hand/docs/design.md)
 - Web & autonomous `"risky"` benchmarks (run-by-run changelog, tuning set): [`hand/benchmarks/web/SUMMARY.md`](hand/benchmarks/web/SUMMARY.md)
 - Held-out web benchmark (unseen, seeded pages; rules for using it): [`hand/benchmarks/web/HOLDOUT.md`](hand/benchmarks/web/HOLDOUT.md)
+- Assistant benchmark (12 everyday chores ranked by difficulty, for comparing local and cloud models): [`hand/benchmarks/assistant/README.md`](hand/benchmarks/assistant/README.md)
 - Desktop Notepad agent benchmarks: [`hand/benchmarks/agent/SUMMARY.md`](hand/benchmarks/agent/SUMMARY.md)
 
 ### License

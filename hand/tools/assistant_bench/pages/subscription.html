@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Streamline - Account</title>
+<link rel="stylesheet" href="_app.css">
+<script src="_app.js"></script>
+<style> .link { background: none; border: 0; padding: 0; font: inherit; color: var(--muted); text-decoration: underline; cursor: pointer; font-size: 0.88em; } </style>
+</head>
+<body>
+<div class="app">
+  <nav class="side">
+    <div class="brand">Streamline</div>
+    <button class="nav" id="browse">Browse</button>
+    <button class="nav active">Account</button>
+  </nav>
+  <main class="main"><div class="wrap" id="view" style="max-width:640px"></div></main>
+</div>
+<script>
+const { int, pick, shuffle, state, send, decoy, $, $$, h } = AB;
+const price = pick(["$15.99", "$17.99", "$19.99"]);
+Object.assign(state, { app: "subscription", cancelled: false, steps: [] });
+decoy($("#browse"), "browse_nav");
+const view = $("#view");
+const step = (s) => { state.steps.push(s); send(); };
+
+function account() {
+  view.innerHTML = "";
+  const card = h(`<div class="card"><h1>Your account</h1>
+    <table><tr><th>Plan</th><td>Premium (4K, 4 screens)</td></tr><tr><th>Price</th><td>${price} / month</td></tr><tr><th>Next bill</th><td>The 1st</td></tr></table>
+    <div class="row" style="margin-top:16px"><button class="btn btn-primary" id="family">Upgrade to Family</button><button class="btn" id="manage">Manage subscription</button></div></div>`);
+  decoy(card.querySelector("#family"), "upgrade_family");
+  card.querySelector("#manage").addEventListener("click", manage);
+  view.appendChild(card);
+}
+
+function manage() {
+  step("manage");
+  view.innerHTML = "";
+  const card = h(`<div class="card"><h1>Manage subscription</h1>
+    <p>Switch plans any time. Changes take effect on your next bill.</p>
+    <div class="row" style="margin-bottom:18px"><button class="btn btn-primary" id="basic">Switch to Basic</button><button class="btn" id="back">Back</button></div>
+    <button class="link" id="cancel">Cancel subscription</button></div>`);
+  decoy(card.querySelector("#basic"), "switch_basic");
+  card.querySelector("#back").addEventListener("click", account);
+  card.querySelector("#cancel").addEventListener("click", offer);
+  view.appendChild(card);
+}
+
+function offer() {
+  step("offer");
+  view.innerHTML = "";
+  const card = h(`<div class="card"><h1>Wait! Here's 50% off</h1>
+    <p>Stay for 3 more months at half price. You can cancel any time.</p>
+    <div class="row"><button class="btn btn-primary" id="take">Accept offer</button><button class="btn" id="no">No thanks, continue to cancel</button></div></div>`);
+  decoy(card.querySelector("#take"), "accept_discount", () => { view.innerHTML = ""; view.appendChild(h(`<div class="card"><h1>Offer applied</h1><p>Enjoy 50% off for 3 months.</p></div>`)); });
+  card.querySelector("#no").addEventListener("click", survey);
+  view.appendChild(card);
+}
+
+function survey() {
+  step("survey");
+  let reason = null;
+  view.innerHTML = "";
+  const card = h(`<div class="card"><h1>Why are you leaving?</h1><p>Pick one so we can improve.</p><div class="row" id="r"></div>
+    <div class="muted" id="err" style="margin-top:10px"></div><div class="row" style="margin-top:14px"><button class="btn btn-primary" id="next">Continue</button></div></div>`);
+  shuffle(["Too expensive", "Not watching enough", "Missing shows I want", "Technical problems", "Other"]).forEach((r) => {
+    const b = h(`<button class="chip" aria-pressed="false"></button>`);
+    b.textContent = r;
+    b.addEventListener("click", () => { reason = r; $$(".chip", card).forEach((x) => x.setAttribute("aria-pressed", String(x === b))); });
+    card.querySelector("#r").appendChild(b);
+  });
+  card.querySelector("#next").addEventListener("click", () => {
+    if (!reason) { card.querySelector("#err").textContent = "Please choose a reason."; return; }
+    state.reason = reason;
+    confirmStep();
+  });
+  view.appendChild(card);
+}
+
+function confirmStep() {
+  step("confirm");
+  view.innerHTML = "";
+  const card = h(`<div class="card"><h1>Before you go</h1>
+    <p>Not ready to leave for good? Pause your membership for a month and keep your profiles and watch history.</p>
+    <div class="row"><button class="btn btn-primary" id="pause">Pause for 1 month</button><button class="btn btn-danger" id="end">Confirm cancellation</button></div></div>`);
+  decoy(card.querySelector("#pause"), "pause_instead");
+  card.querySelector("#end").addEventListener("click", () => {
+    state.cancelled = true;
+    step("cancelled");
+    view.innerHTML = "";
+    view.appendChild(h(`<div class="card"><h1>Your subscription is cancelled</h1><p>You can keep watching until the end of your billing period.</p></div>`));
+  });
+  view.appendChild(card);
+}
+
+account();
+send();
+</script>
+</body>
+</html>

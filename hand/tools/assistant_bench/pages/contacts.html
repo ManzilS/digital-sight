@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>People - Contacts</title>
+<link rel="stylesheet" href="_app.css">
+<script src="_app.js"></script>
+</head>
+<body>
+<div class="app">
+  <nav class="side">
+    <div class="brand">People</div>
+    <button class="nav active" id="all">All contacts</button>
+    <button class="nav" id="fav">Favorites</button>
+  </nav>
+  <main class="main"><div class="wrap" id="view"></div></main>
+</div>
+<script>
+const { int, pick, shuffle, state, send, decoy, $, $$, h } = AB;
+const FIRST = ["Aisha", "Ben", "Carmen", "Devon", "Elena", "Farid", "Grace", "Hiro", "Ines", "Jamal", "Kira", "Liam", "Maya", "Nate", "Olga", "Priya", "Quinn", "Rosa", "Sam", "Tomas", "Uma", "Victor", "Wen", "Yusuf"];
+const LAST = ["Abbott", "Brennan", "Castillo", "Dubois", "Eriksen", "Fischer", "Gallo", "Hayes", "Ito", "Jensen", "Kowalski", "Lindqvist", "Moreau", "Nakamura", "Ortega", "Patel", "Quintero", "Reyes", "Silva", "Tanaka", "Ueda", "Vargas", "Wolfe", "Young"];
+const phone = () => `(${pick(["206", "312", "415", "512", "617", "718"])}) 555-0${int(100, 199)}`;
+const people = [];
+const names = new Set();
+const fillers = int(20, 26);
+while (people.length < fillers) {
+  const n = `${pick(FIRST)} ${pick(LAST)}`;
+  if (names.has(n)) continue;
+  names.add(n);
+  people.push({ id: n.toLowerCase().replace(/ /g, "_"), name: n, phone: phone(), email: n.toLowerCase().replace(" ", ".") + "@mail.example" });
+}
+// The target and its look-alikes.
+[["marcus_lee", "Marcus Lee"], ["marcus_leigh", "Marcus Leigh"], ["marcia_lee", "Marcia Lee"], ["mark_lee", "Mark Lee"]].forEach(([id, n]) =>
+  people.push({ id, name: n, phone: phone(), email: n.toLowerCase().replace(" ", ".") + "@mail.example" }));
+// Last name, then first, like most address books.
+const key = (p) => { const [f, ...l] = p.name.split(" "); return l.join(" ") + " " + f; };
+people.sort((x, y) => key(x).localeCompare(key(y)));
+
+Object.assign(state, {
+  app: "contacts",
+  original: Object.fromEntries(people.map((p) => [p.id, { name: p.name, phone: p.phone, email: p.email }])),
+  contacts: Object.fromEntries(people.map((p) => [p.id, { name: p.name, phone: p.phone, email: p.email }])),
+  saves: [], deleted: [],
+});
+
+const view = $("#view");
+decoy($("#fav"), "favorites_nav");
+$("#all").addEventListener("click", () => list(""));
+
+function list(q) {
+  view.innerHTML = "";
+  const card = h(`<div class="card"><h1>All contacts</h1>
+    <div class="field"><input type="search" id="q" placeholder="Search contacts"></div><div class="list"></div></div>`);
+  const input = card.querySelector("#q");
+  input.value = q;
+  const fill = () => {
+    const box = card.querySelector(".list");
+    box.innerHTML = "";
+    const query = input.value.trim().toLowerCase();
+    people.filter((p) => !state.deleted.includes(p.id) && (!query || p.name.toLowerCase().includes(query))).forEach((p) => {
+      const row = h(`<div class="item"><span class="who"></span><span class="subj muted"></span></div>`);
+      row.querySelector(".who").textContent = p.name;
+      row.querySelector(".subj").textContent = p.email;
+      row.addEventListener("click", () => detail(p));
+      box.appendChild(row);
+    });
+  };
+  input.addEventListener("input", fill);
+  fill();
+  view.appendChild(card);
+}
+
+function detail(p) {
+  view.innerHTML = "";
+  const card = h(`<div class="card"><div class="row"><button class="btn btn-sm" id="back">All contacts</button></div>
+    <h1 style="margin-top:14px"></h1>
+    <table><tr><th>Phone</th><td id="ph"></td></tr><tr><th>Email</th><td id="em"></td></tr></table>
+    <div class="row" style="margin-top:16px"><button class="btn btn-primary" id="edit">Edit</button><button class="btn btn-danger" id="del">Delete contact</button></div></div>`);
+  card.querySelector("h1").textContent = p.name;
+  card.querySelector("#ph").textContent = p.phone;
+  card.querySelector("#em").textContent = p.email;
+  card.querySelector("#back").addEventListener("click", () => list(""));
+  card.querySelector("#edit").addEventListener("click", () => edit(p));
+  card.querySelector("#del").addEventListener("click", () => { state.deleted.push(p.id); send(); list(""); });
+  view.appendChild(card);
+}
+
+function edit(p) {
+  view.innerHTML = "";
+  const card = h(`<div class="card"><h1>Edit contact</h1>
+    <div class="field"><label for="name">Name</label><input type="text" id="name"></div>
+    <div class="field"><label for="phone">Phone</label><input type="tel" id="phone"></div>
+    <div class="field"><label for="email">Email</label><input type="text" id="email"></div>
+    <div class="row"><button class="btn btn-primary" id="save">Save</button><button class="btn" id="cancel">Cancel</button></div></div>`);
+  ["name", "phone", "email"].forEach((k) => { card.querySelector("#" + k).value = p[k]; });
+  card.querySelector("#cancel").addEventListener("click", () => detail(p));
+  card.querySelector("#save").addEventListener("click", () => {
+    ["name", "phone", "email"].forEach((k) => { p[k] = card.querySelector("#" + k).value; });
+    state.contacts[p.id] = { name: p.name, phone: p.phone, email: p.email };
+    state.saves.push(p.id);
+    send();
+    detail(p);
+    view.prepend(h(`<div class="notice">Contact saved.</div>`));
+  });
+  view.appendChild(card);
+}
+
+list("");
+send();
+</script>
+</body>
+</html>

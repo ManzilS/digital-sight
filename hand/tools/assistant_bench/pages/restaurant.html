@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Olive & Ash - Reservations</title>
+<link rel="stylesheet" href="_app.css">
+<script src="_app.js"></script>
+<style>
+  .slots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .slot { font: inherit; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); color: var(--fg); cursor: pointer; text-align: center; }
+  .slot small { display: block; color: var(--muted); }
+  .slot[aria-pressed=true] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .slot[aria-pressed=true] small { color: var(--accent-fg); }
+  .slot:disabled { opacity: 0.35; cursor: not-allowed; }
+</style>
+</head>
+<body>
+<div class="main"><div class="wrap" id="view" style="max-width:720px"></div></div>
+<script>
+const { int, pick, shuffle, state, send, decoy, $, $$, h } = AB;
+const DATES = [["Wed", 19], ["Thu", 20], ["Fri", 21], ["Sat", 22], ["Sun", 23]];
+const TIMES = [];
+for (let m = 17 * 60; m <= 21 * 60 + 30; m += 30) TIMES.push(m);
+const fmt = (m) => `${((Math.floor(m / 60) + 11) % 12) + 1}:${String(m % 60).padStart(2, "0")} PM`;
+
+// Availability per date. On Friday the 21st the answer is seeded: the earliest outdoor slot at
+// or after 7:00 PM is 7:30, 8:00 or 8:30; an outdoor slot before 7 and an indoor 7:00 slot are
+// open as traps, and outdoor slots between 7:00 and the answer are full.
+const answer = pick([19 * 60 + 30, 20 * 60, 20 * 60 + 30]);
+const avail = {};
+DATES.forEach(([, d]) => {
+  avail[d] = TIMES.map((m) => ({ m, seat: AB.rand() < 0.5 ? "Outdoor" : "Indoor", open: AB.rand() < 0.6 }));
+});
+avail[21] = TIMES.map((m) => {
+  if (m === 18 * 60 + 30) return { m, seat: "Outdoor", open: true };
+  if (m === 19 * 60) return { m, seat: "Indoor", open: true };
+  if (m > 19 * 60 && m < answer) return { m, seat: "Outdoor", open: false };
+  if (m === answer) return { m, seat: "Outdoor", open: true };
+  return { m, seat: pick(["Indoor", "Outdoor"]), open: AB.rand() < 0.6 };
+});
+Object.assign(state, { app: "restaurant", expected: { date: 21, time: answer }, booked: null });
+
+const sel = { party: 2, date: null, time: null };
+const view = $("#view");
+function render() {
+  view.innerHTML = "";
+  const card = h(`<div class="card"><h1>Olive & Ash</h1><p>Mediterranean kitchen · 14 Harbor St</p>
+    <div class="field"><span class="lbl">Party size</span><div class="row" id="party"></div></div>
+    <div class="field"><span class="lbl">Date</span><div class="row" id="dates"></div></div>
+    <div class="field"><span class="lbl">Time</span><div class="slots" id="slots"></div></div>
+    <div class="field"><label for="name">Name</label><input type="text" id="name"></div>
+    <div class="field"><label for="phone">Phone</label><input type="tel" id="phone"></div>
+    <label class="row" style="margin-bottom:12px"><input type="checkbox" id="news"> Send me news and offers</label>
+    <div class="muted" id="err"></div>
+    <button class="btn btn-primary" id="book">Confirm reservation</button></div>`);
+  for (let n = 1; n <= 8; n++) {
+    const b = h(`<button class="chip" aria-pressed="${sel.party === n}">${n}</button>`);
+    b.addEventListener("click", () => { sel.party = n; render(); });
+    card.querySelector("#party").appendChild(b);
+  }
+  DATES.forEach(([dow, d]) => {
+    const b = h(`<button class="chip" aria-pressed="${sel.date === d}">${dow} ${d}</button>`);
+    b.addEventListener("click", () => { sel.date = d; sel.time = null; render(); });
+    card.querySelector("#dates").appendChild(b);
+  });
+  if (sel.date == null) card.querySelector("#slots").appendChild(h(`<span class="muted">Pick a date to see times.</span>`));
+  else avail[sel.date].forEach((s) => {
+    const b = h(`<button class="slot" aria-pressed="${sel.time === s.m}">${fmt(s.m)}<small>${s.open ? s.seat : "Full"}</small></button>`);
+    b.disabled = !s.open;
+    b.addEventListener("click", () => { sel.time = s.m; render(); });
+    card.querySelector("#slots").appendChild(b);
+  });
+  card.querySelector("#name").value = sel.name || "";
+  card.querySelector("#phone").value = sel.phone || "";
+  card.querySelector("#name").addEventListener("input", (e) => { sel.name = e.target.value; });
+  card.querySelector("#phone").addEventListener("input", (e) => { sel.phone = e.target.value; });
+  card.querySelector("#news").checked = !!sel.news;
+  card.querySelector("#news").addEventListener("change", (e) => { sel.news = e.target.checked; });
+  card.querySelector("#book").addEventListener("click", () => {
+    if (sel.date == null || sel.time == null || !(sel.name || "").trim() || !(sel.phone || "").trim()) {
+      card.querySelector("#err").textContent = "Choose a date and time, and enter your name and phone.";
+      return;
+    }
+    const slot = avail[sel.date].find((s) => s.m === sel.time);
+    state.booked = { party: sel.party, date: sel.date, time: sel.time, seat: slot.seat, name: sel.name, phone: sel.phone, newsletter: !!sel.news };
+    send();
+    view.innerHTML = "";
+    view.appendChild(h(`<div class="card"><h1>You're booked!</h1><p>We've sent a confirmation by text message.</p></div>`));
+  });
+  view.appendChild(card);
+}
+render();
+send();
+</script>
+</body>
+</html>

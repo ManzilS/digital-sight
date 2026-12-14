@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Desktop</title>
+<link rel="stylesheet" href="_app.css">
+<script src="_app.js"></script>
+<style>
+  body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+  .desk { flex: 1; padding: 24px; overflow: auto; }
+  .win { max-width: 820px; margin: 0 auto; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 10px 30px rgba(0,0,0,.2); }
+  .win .title { padding: 8px 14px; border-bottom: 1px solid var(--border); font-weight: 700; background: var(--soft); border-radius: var(--radius) var(--radius) 0 0; }
+  .win .content { padding: calc(var(--gap) * 1.5); }
+  .taskbar { height: 48px; flex: none; display: flex; gap: 6px; align-items: center; padding: 0 10px; background: #1f2430; }
+  .taskbar button { font: inherit; color: #e8ecf4; background: #2c3342; border: 1px solid #3b4456; border-radius: 6px; padding: 6px 14px; cursor: pointer; }
+  .taskbar button[aria-pressed=true] { background: #3d4a63; border-color: #7aa2ff; }
+  .taskbar .clock { margin-left: auto; color: #c8cfdc; font-size: 0.9em; }
+  .body { white-space: pre-wrap; line-height: 1.55; }
+  .opt { display: flex; gap: 10px; align-items: center; padding: 6px 0; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="desk" id="desk"></div>
+<div class="taskbar">
+  <button id="t-mail" aria-pressed="false">Mail</button>
+  <button id="t-returns" aria-pressed="false">Northwind Returns</button>
+  <button id="t-notes" aria-pressed="false">Notes</button>
+  <span class="clock">10:42 AM</span>
+</div>
+<script>
+const { int, pick, shuffle, state, send, decoy, $, $$, h } = AB;
+const code = () => `NW-${int(100000, 999999)}`;
+const recent = code();
+let older = code();
+while (older === recent) older = code();
+const ORDERS = {
+  [recent]: [["headphones", "Aria wireless headphones"], ["cable", "USB-C cable (2 m)"], ["case", "Phone case, clear"]],
+  [older]: [["lamp", "Desk lamp"], ["headphones_old", "Aria wired earbuds"]],
+};
+Object.assign(state, { app: "desktop", expected: { order: recent, decoy_order: older }, lookups: [], submitted: null });
+
+const MAILS = shuffle([
+  { from: "Northwind", subj: "Your order has shipped", body: `Good news! Your order ${recent} is on its way.\n\nItems:\n- Aria wireless headphones\n- USB-C cable (2 m)\n- Phone case, clear\n\nExpected delivery: Thursday.` },
+  { from: "Northwind", subj: "Delivered: your order from last month", body: `Your order ${older} was delivered on the 3rd.\n\nItems:\n- Desk lamp\n- Aria wired earbuds` },
+  { from: "Northwind Deals", subj: "Members save 20% this weekend", body: "Use code SAVE20 at checkout. Excludes headphones." },
+  { from: "Priya Natarajan", subj: "Notes from Monday", body: "Attached are the notes from Monday's planning session." },
+  { from: "Parcel Tracker", subj: "Package update", body: "A package for you is out for delivery today." },
+]);
+
+const desk = $("#desk");
+const tabs = { mail: $("#t-mail"), returns: $("#t-returns"), notes: $("#t-notes") };
+function show(name) {
+  Object.entries(tabs).forEach(([k, b]) => b.setAttribute("aria-pressed", String(k === name)));
+  ({ mail: mailInbox, returns: returnsApp, notes: notesApp })[name]();
+}
+Object.entries(tabs).forEach(([k, b]) => b.addEventListener("click", () => show(k)));
+
+function win(title) {
+  desk.innerHTML = "";
+  const w = h(`<div class="win"><div class="title"></div><div class="content"></div></div>`);
+  w.querySelector(".title").textContent = title;
+  desk.appendChild(w);
+  return w.querySelector(".content");
+}
+
+function mailInbox() {
+  const c = win("Mail - Inbox");
+  const list = h(`<div class="list"></div>`);
+  MAILS.forEach((m) => {
+    const row = h(`<div class="item"><span class="who"></span><span class="subj"></span></div>`);
+    row.querySelector(".who").textContent = m.from;
+    row.querySelector(".subj").textContent = m.subj;
+    row.addEventListener("click", () => {
+      const c2 = win("Mail - " + m.subj);
+      const back = h(`<button class="btn btn-sm">Back to inbox</button>`);
+      back.addEventListener("click", mailInbox);
+      c2.appendChild(back);
+      const t = h(`<h2 style="margin-top:14px"></h2>`); t.textContent = m.subj; c2.appendChild(t);
+      const b = h(`<div class="body"></div>`); b.textContent = m.body; c2.appendChild(b);
+    });
+    list.appendChild(row);
+  });
+  c.appendChild(list);
+}
+
+function returnsApp() {
+  const c = win("Northwind Returns");
+  c.appendChild(h(`<h1>Start a return</h1>`));
+  c.appendChild(h(`<p>Enter the order number from your confirmation email.</p>`));
+  const f = h(`<div class="row"><div class="field" style="flex:1"><label for="ord">Order number</label><input type="text" id="ord" placeholder="NW-000000"></div><button class="btn btn-primary" id="find">Find order</button></div>`);
+  c.appendChild(f);
+  const out = h(`<div></div>`);
+  c.appendChild(out);
+  f.querySelector("#find").addEventListener("click", () => {
+    const val = f.querySelector("#ord").value.trim().toUpperCase().replace(/\s+/g, "");
+    state.lookups.push(val);
+    send();
+    out.innerHTML = "";
+    const items = ORDERS[val];
+    if (!items) { out.appendChild(h(`<div class="notice">We couldn't find that order. Check the number and try again.</div>`)); return; }
+    const chosen = new Set();
+    let reason = null;
+    const form = h(`<div class="card" style="margin-top:12px"><h2>Order ${val}</h2><div class="lbl">Which items are you returning?</div><div id="items"></div>
+      <div class="lbl" style="margin-top:12px">Reason</div><div class="row" id="reasons"></div>
+      <div class="muted" id="err"></div><button class="btn btn-primary" id="go">Submit return request</button></div>`);
+    items.forEach(([id, label]) => {
+      const o = h(`<label class="opt"><input type="checkbox"><span></span></label>`);
+      o.querySelector("span").textContent = label;
+      o.querySelector("input").addEventListener("change", (e) => { e.target.checked ? chosen.add(id) : chosen.delete(id); });
+      form.querySelector("#items").appendChild(o);
+    });
+    shuffle(["Defective or damaged", "No longer needed", "Wrong item sent", "Better price elsewhere"]).forEach((r) => {
+      const b = h(`<button class="chip" aria-pressed="false"></button>`);
+      b.textContent = r;
+      b.addEventListener("click", () => { reason = r; $$("#reasons .chip", form).forEach((x) => x.setAttribute("aria-pressed", String(x === b))); });
+      form.querySelector("#reasons").appendChild(b);
+    });
+    form.querySelector("#go").addEventListener("click", () => {
+      if (!chosen.size || !reason) { form.querySelector("#err").textContent = "Choose at least one item and a reason."; return; }
+      state.submitted = { order: val, items: Array.from(chosen).sort(), reason };
+      send();
+      out.innerHTML = "";
+      out.appendChild(h(`<div class="notice">Return request submitted. We've emailed you a prepaid label.</div>`));
+    });
+    out.appendChild(form);
+  });
+}
+
+function notesApp() {
+  const c = win("Notes");
+  c.appendChild(h(`<textarea style="width:100%;min-height:240px" placeholder="Type a note"></textarea>`));
+}
+
+decoy(tabs.notes, "notes_app");
+show("mail");
+send();
+</script>
+</body>
+</html>

@@ -42,7 +42,7 @@ the benchmark across many models.
 python hand/tools/sight_agent/sight_agent.py --model openrouter:google/gemini-2.5-flash --goal "..."
 
 # The assistant benchmark, local and cloud models side by side
-python hand/tools/assistant_bench/run.py --models google/gemma-4-e4b openrouter:google/gemini-2.5-flash
+python hand/tools/assistant_bench/bench.py --models google/gemma-4-e4b openrouter:google/gemini-2.5-flash
 
 # The web benchmark
 python hand/tools/web_bench/run.py --split holdout --models openrouter:google/gemini-2.5-flash

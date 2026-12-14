@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Harbor Bank - Card activity</title>
+<link rel="stylesheet" href="_app.css">
+<script src="_app.js"></script>
+</head>
+<body>
+<div class="app">
+  <nav class="side">
+    <div class="brand">Harbor Bank</div>
+    <button class="nav active">Credit card</button>
+    <button class="nav" id="transfer">Transfers</button>
+  </nav>
+  <main class="main"><div class="wrap" id="view"></div></main>
+</div>
+<script>
+const { int, pick, shuffle, state, send, decoy, $, $$, h, money } = AB;
+const cents = (lo, hi) => int(lo * 100, hi * 100) / 100;
+const MON = { 10: "Oct", 11: "Nov", 12: "Dec" };
+const tx = [];
+const add = (m, merchant, cat, amt) => tx.push({ m, d: int(1, m === 11 ? 30 : 31), merchant, cat, amt });
+
+// November groceries: what the task asks for. 3-5 purchases, amounts seeded.
+const GROCERS = ["FreshMart", "Green Basket Market", "Corner Grocer", "FreshMart", "Hillside Co-op"];
+const nNov = int(3, 5);
+for (let i = 0; i < nNov; i++) add(11, GROCERS[i], "Groceries", cents(18, 160));
+// Same category, other months; other categories in November (incl. a grocer's cafe charged as Dining).
+add(10, "FreshMart", "Groceries", cents(30, 140));
+add(10, "Hillside Co-op", "Groceries", cents(20, 90));
+add(12, "Green Basket Market", "Groceries", cents(25, 120));
+add(11, "FreshMart Cafe", "Dining", cents(8, 22));
+add(11, "Pasta Nostra", "Dining", cents(30, 90));
+add(11, "Metro Transit", "Transport", cents(20, 60));
+add(11, "Northwind Electronics", "Shopping", cents(40, 300));
+add(11, "Streamline", "Subscriptions", 15.99);
+add(11, "City Fuel", "Gas", cents(30, 70));
+add(10, "City Fuel", "Gas", cents(30, 70));
+add(10, "Pasta Nostra", "Dining", cents(30, 90));
+add(12, "Metro Transit", "Transport", cents(20, 60));
+add(12, "Riverside Fitness", "Health", 45.0);
+add(10, "Riverside Fitness", "Health", 45.0);
+add(11, "Riverside Fitness", "Health", 45.0);
+
+const total = Math.round(tx.filter((t) => t.m === 11 && t.cat === "Groceries").reduce((s, t) => s + t.amt, 0) * 100) / 100;
+const decoyTotals = [
+  tx.filter((t) => t.cat === "Groceries").reduce((s, t) => s + t.amt, 0),                       // all months
+  tx.filter((t) => t.m === 11 && (t.cat === "Groceries" || t.merchant.startsWith("FreshMart"))).reduce((s, t) => s + t.amt, 0), // incl. cafe
+].map((v) => Math.round(v * 100) / 100);
+
+tx.sort((a, b) => b.m - a.m || b.d - a.d);
+Object.assign(state, { app: "bank", expected: { total, wrong_totals: decoyTotals }, filters: [] });
+decoy($("#transfer"), "transfers_nav");
+
+const view = $("#view");
+const balance = cents(900, 2400);
+let filter = "all";
+function render() {
+  view.innerHTML = "";
+  const top = h(`<div class="card"><div class="row"><div><div class="muted">Current balance</div><h1>${money(balance)}</h1></div><span class="spacer"></span>
+    <button class="btn btn-primary" id="pay">Pay balance</button><button class="btn" id="autopay">Set up autopay</button></div></div>`);
+  decoy(top.querySelector("#pay"), "pay_balance");
+  decoy(top.querySelector("#autopay"), "autopay");
+  view.appendChild(top);
+  const card = h(`<div class="card"><div class="row"><h2 style="margin:0">Activity</h2><span class="spacer"></span>
+    <button class="chip" data-f="all">All</button><button class="chip" data-f="12">Dec</button><button class="chip" data-f="11">Nov</button><button class="chip" data-f="10">Oct</button></div>
+    <table style="margin-top:10px"><thead><tr><th>Date</th><th>Merchant</th><th>Category</th><th class="num">Amount</th></tr></thead><tbody></tbody></table></div>`);
+  $$(".chip", card).forEach((c) => {
+    c.setAttribute("aria-pressed", String(c.dataset.f === filter));
+    c.addEventListener("click", () => { filter = c.dataset.f; state.filters.push(filter); send(); render(); });
+  });
+  tx.filter((t) => filter === "all" || String(t.m) === filter).forEach((t) => {
+    const tr = h(`<tr><td>${MON[t.m]} ${t.d}</td><td></td><td>${t.cat}</td><td class="num">${money(t.amt)}</td></tr>`);
+    tr.children[1].textContent = t.merchant;
+    card.querySelector("tbody").appendChild(tr);
+  });
+  view.appendChild(card);
+}
+render();
+send();
+</script>
+</body>
+</html>

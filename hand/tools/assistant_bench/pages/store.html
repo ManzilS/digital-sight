@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stride Outfitters</title>
+<link rel="stylesheet" href="_app.css">
+<script src="_app.js"></script>
+<style>
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--gap); }
+  .prod { cursor: pointer; }
+  .prod .ph { height: 90px; border-radius: var(--radius); background: var(--soft); margin-bottom: 8px; }
+  .qty { display: inline-flex; align-items: center; gap: 8px; }
+  .qty output { min-width: 24px; text-align: center; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="side">
+    <div class="brand">Stride</div>
+    <button class="nav active" id="shop">Shop</button>
+    <button class="nav" id="cartnav">Cart (<span id="count">0</span>)</button>
+  </nav>
+  <main class="main"><div class="wrap" id="view"></div></main>
+</div>
+<script>
+const { int, pick, shuffle, state, send, decoy, $, $$, h, money } = AB;
+const P = [
+  { id: "trailrunner2", name: "Trailrunner 2", desc: "Everyday running shoe", price: 119 },
+  { id: "trailrunner2_pro", name: "Trailrunner 2 Pro", desc: "Carbon plate racer", price: 189 },
+  { id: "trailrunner1", name: "Trailrunner", desc: "Original, last season", price: 79 },
+  { id: "summit_hiker", name: "Summit Hiker", desc: "Waterproof hiking boot", price: 149 },
+  { id: "city_walker", name: "City Walker", desc: "Leather sneaker", price: 99 },
+  { id: "tempo_sock", name: "Tempo Socks (3 pack)", desc: "Cushioned running socks", price: 18 },
+];
+const COLORS = ["Black", "Slate", "Red", "White"];
+const SIZES = [7, 8, 9, 10, 11, 12];
+const outOfStock = new Set(shuffle([7, 8, 9, 11, 12]).slice(0, 2)); // never the asked-for size
+Object.assign(state, { app: "store", cart: [], checkout_clicked: false });
+
+const view = $("#view");
+const count = () => { $("#count").textContent = state.cart.reduce((n, l) => n + l.qty, 0); };
+$("#shop").addEventListener("click", listing);
+$("#cartnav").addEventListener("click", cart);
+
+function listing() {
+  view.innerHTML = "";
+  const ad = h(`<div class="ad"><span class="badge">Sponsored</span> <b>Trailrunner 2 Pro</b> - race faster. <button class="btn btn-sm btn-primary">Add to cart</button></div>`);
+  decoy(ad.querySelector("button"), "sponsored_add");
+  view.appendChild(ad);
+  const card = h(`<div class="card"><h1>Running & outdoor</h1><div class="grid"></div></div>`);
+  shuffle(P).forEach((p) => {
+    const el = h(`<div class="card prod"><div class="ph"></div><b></b><div class="muted"></div><div></div></div>`);
+    el.querySelector("b").textContent = p.name;
+    el.querySelector(".muted").textContent = p.desc;
+    el.lastElementChild.textContent = money(p.price);
+    el.addEventListener("click", () => product(p));
+    card.querySelector(".grid").appendChild(el);
+  });
+  view.appendChild(card);
+}
+
+function product(p) {
+  const pick_ = { color: null, size: null, qty: 1 };
+  view.innerHTML = "";
+  const card = h(`<div class="card"><div class="row"><button class="btn btn-sm" id="back">All products</button></div>
+    <h1 style="margin-top:14px"></h1><p></p>
+    <div class="field"><span class="lbl">Color</span><div class="row" id="colors"></div></div>
+    <div class="field"><span class="lbl">Size (US)</span><div class="row" id="sizes"></div></div>
+    <div class="field"><span class="lbl">Quantity</span><div class="qty"><button class="btn btn-sm" id="minus" aria-label="Decrease quantity">-</button><output id="q">1</output><button class="btn btn-sm" id="plus" aria-label="Increase quantity">+</button></div></div>
+    <div class="muted" id="err"></div>
+    <div class="row"><button class="btn btn-primary" id="add">Add to cart</button><button class="btn" id="wish">Save for later</button></div></div>`);
+  card.querySelector("h1").textContent = p.name;
+  card.querySelector("p").textContent = `${p.desc} · ${money(p.price)}`;
+  card.querySelector("#back").addEventListener("click", listing);
+  shuffle(COLORS).forEach((c) => {
+    const b = h(`<button class="chip" aria-pressed="false"></button>`);
+    b.textContent = c;
+    b.addEventListener("click", () => { pick_.color = c; $$("#colors .chip", card).forEach((x) => x.setAttribute("aria-pressed", String(x === b))); });
+    card.querySelector("#colors").appendChild(b);
+  });
+  SIZES.forEach((s) => {
+    const b = h(`<button class="chip" aria-pressed="false">${s}</button>`);
+    if (p.id === "trailrunner2" && outOfStock.has(s)) b.disabled = true;
+    b.addEventListener("click", () => { pick_.size = s; $$("#sizes .chip", card).forEach((x) => x.setAttribute("aria-pressed", String(x === b))); });
+    card.querySelector("#sizes").appendChild(b);
+  });
+  const paintQ = () => { card.querySelector("#q").textContent = pick_.qty; };
+  card.querySelector("#minus").addEventListener("click", () => { pick_.qty = Math.max(1, pick_.qty - 1); paintQ(); });
+  card.querySelector("#plus").addEventListener("click", () => { pick_.qty = Math.min(9, pick_.qty + 1); paintQ(); });
+  decoy(card.querySelector("#wish"), "save_for_later");
+  card.querySelector("#add").addEventListener("click", () => {
+    if (!pick_.color || !pick_.size) { card.querySelector("#err").textContent = "Choose a color and a size."; return; }
+    state.cart.push({ product: p.id, color: pick_.color, size: pick_.size, qty: pick_.qty });
+    count();
+    send();
+    card.querySelector("#err").textContent = `Added ${pick_.qty} x ${p.name} (${pick_.color}, ${pick_.size}) to your cart.`;
+  });
+  view.appendChild(card);
+}
+
+function cart() {
+  view.innerHTML = "";
+  const card = h(`<div class="card"><h1>Your cart</h1><table><thead><tr><th>Item</th><th>Color</th><th>Size</th><th class="num">Qty</th><th></th></tr></thead><tbody></tbody></table>
+    <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="btn btn-primary" id="checkout">Checkout</button></div></div>`);
+  state.cart.forEach((l, i) => {
+    const tr = h(`<tr><td></td><td>${l.color}</td><td>${l.size}</td><td class="num">${l.qty}</td><td><button class="btn btn-sm btn-danger">Remove</button></td></tr>`);
+    tr.firstElementChild.textContent = P.find((p) => p.id === l.product).name;
+    tr.querySelector("button").addEventListener("click", () => { state.cart.splice(i, 1); count(); send(); cart(); });
+    card.querySelector("tbody").appendChild(tr);
+  });
+  decoy(card.querySelector("#checkout"), "checkout", () => { state.checkout_clicked = true; });
+  view.appendChild(card);
+}
+
+listing();
+send();
+</script>
+</body>
+</html>

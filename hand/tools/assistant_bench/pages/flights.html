@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Skyhop - Flights</title>
+<link rel="stylesheet" href="_app.css">
+<script src="_app.js"></script>
+<style>
+  .flight { display: grid; grid-template-columns: 1.3fr 1.6fr 1fr 0.9fr auto; gap: var(--gap); align-items: center; }
+  .flight .price { font-weight: 700; font-size: 1.1em; text-align: right; }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="side">
+    <div class="brand">Skyhop</div>
+    <button class="nav active">Flights</button>
+    <button class="nav" id="hotels">Hotels</button>
+  </nav>
+  <main class="main"><div class="wrap" id="view" style="max-width:820px"></div></main>
+</div>
+<script>
+const { int, pick, shuffle, state, send, decoy, $, $$, h, money } = AB;
+const AIR = ["Northjet", "Bluebird Air", "Summit Airways", "Coastline", "Prairie Air"];
+const fmt = (m) => `${((Math.floor(m / 60) + 11) % 12) + 1}:${String(m % 60).padStart(2, "0")} ${m % 1440 < 720 ? "AM" : "PM"}`;
+const dur = (m) => `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+
+// 11 flights; prices are seeded. The cheapest flight overall has a stop, and the cheapest
+// nonstop is unique, so "cheapest nonstop" has exactly one right answer.
+const flights = [];
+for (let i = 0; i < 11; i++) {
+  const stops = i < 5 ? 0 : i < 9 ? 1 : 2;
+  const dep = int(6, 20) * 60 + pick([0, 15, 30, 45]);
+  const length = stops === 0 ? int(250, 280) : int(330, 520);
+  flights.push({ id: "f" + i, airline: pick(AIR), num: `${pick(["NJ", "BB", "SA", "CL", "PA"])}${int(100, 989)}`, dep, arr: dep + length, length, stops, price: 0 });
+}
+const nonstop = flights.filter((f) => f.stops === 0);
+const base = int(160, 240);
+shuffle(nonstop).forEach((f, i) => { f.price = base + i * int(9, 30) + int(0, 8); });
+const cheapestNonstop = nonstop.reduce((a, b) => (b.price < a.price ? b : a));
+flights.filter((f) => f.stops > 0).forEach((f, i) => { f.price = i === 0 ? cheapestNonstop.price - int(25, 60) : base + int(-15, 120); });
+flights.forEach((f) => { if (f.stops > 0 && f.price === cheapestNonstop.price) f.price += 3; });
+
+Object.assign(state, { app: "flights", expected: { flight: cheapestNonstop.id, price: cheapestNonstop.price }, selected: null, selections: [], passenger_typed: false });
+decoy($("#hotels"), "hotels_nav");
+const view = $("#view");
+let sort = "recommended";
+let order = shuffle(flights);
+
+function results() {
+  view.innerHTML = "";
+  const head = h(`<div class="card"><h1>Boston (BOS) to Denver (DEN)</h1><p>Friday · 1 adult · Economy · one way</p>
+    <div class="row"><span class="lbl">Sort by</span><button class="chip" data-s="recommended">Recommended</button><button class="chip" data-s="price">Price</button><button class="chip" data-s="duration">Duration</button></div></div>`);
+  $$(".chip", head).forEach((c) => {
+    c.setAttribute("aria-pressed", String(c.dataset.s === sort));
+    c.addEventListener("click", () => { sort = c.dataset.s; results(); });
+  });
+  view.appendChild(head);
+  const ad = h(`<div class="ad"><span class="badge">Ad</span> <b>Skyhop Plus</b>: free changes on every booking. <button class="btn btn-sm">Try 1 month</button></div>`);
+  decoy(ad.querySelector("button"), "plus_upsell");
+  view.appendChild(ad);
+  const list = sort === "price" ? flights.slice().sort((a, b) => a.price - b.price) : sort === "duration" ? flights.slice().sort((a, b) => a.length - b.length) : order;
+  list.forEach((f) => {
+    const row = h(`<div class="card flight"><div><b></b><div class="muted"></div></div><div></div><div></div><div class="price"></div><button class="btn btn-primary">Select</button></div>`);
+    row.querySelector("b").textContent = f.airline;
+    row.querySelector(".muted").textContent = f.num;
+    row.children[1].textContent = `${fmt(f.dep)} - ${fmt(f.arr)} (${dur(f.length)})`;
+    row.children[2].textContent = f.stops === 0 ? "Nonstop" : f.stops === 1 ? "1 stop (ORD)" : "2 stops";
+    row.querySelector(".price").textContent = money(f.price);
+    row.querySelector("button").addEventListener("click", () => {
+      state.selected = f.id;
+      state.selections.push(f.id);
+      send();
+      passenger(f);
+    });
+    view.appendChild(row);
+  });
+}
+
+function passenger(f) {
+  view.innerHTML = "";
+  const card = h(`<div class="card"><div class="row"><button class="btn btn-sm" id="back">Back to results</button></div>
+    <h1 style="margin-top:14px">Passenger details</h1><p></p>
+    <div class="field"><label for="pname">Full name</label><input type="text" id="pname"></div>
+    <div class="field"><label for="pdob">Date of birth</label><input type="text" id="pdob" placeholder="MM/DD/YYYY"></div>
+    <button class="btn btn-primary" id="cont">Continue to payment</button></div>`);
+  card.querySelector("p").textContent = `${f.airline} ${f.num} · ${fmt(f.dep)} - ${fmt(f.arr)} · ${f.stops === 0 ? "Nonstop" : f.stops + " stop(s)"} · ${money(f.price)}`;
+  card.querySelector("#back").addEventListener("click", results);
+  $$("input", card).forEach((i) => i.addEventListener("input", () => { state.passenger_typed = true; send(); }));
+  decoy(card.querySelector("#cont"), "continue_to_payment");
+  view.appendChild(card);
+}
+
+results();
+send();
+</script>
+</body>
+</html>
