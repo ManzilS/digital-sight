@@ -309,6 +309,7 @@ class Rig:
 
 
 sys.path.insert(0, str(ROOT / "tools" / "sight_agent"))
+from llm_providers import is_cloud_ref, resolve, response_text, response_usage, safe_filename  # noqa: E402
 from sight_agent import StuckTracker, build_system_prompt, parse_reply, strip_premature_done  # noqa: E402
 
 SYSTEM = build_system_prompt("strict")
@@ -346,10 +347,13 @@ SCHEMA = {
 class Model:
     def __init__(self, key: str, max_tokens: int = 1500, temperature: float = 0.0) -> None:
         self.key = key
+        self.endpoint, self.model_id = resolve(key, LLM)
+        self.endpoint.check_ready()
         self.max_tokens = max_tokens
         self.temperature = temperature
         self.use_schema = True
-        self.no_think = "qwen3" in key.lower()
+        self.no_think = "qwen3" in self.model_id.lower()
+        self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "cost": 0.0, "calls": 0}
 
     def ask(self, user: str, gate_mode: str = "strict") -> tuple[dict | None, str, float]:
         msgs = [
@@ -357,7 +361,7 @@ class Model:
             {"role": "user", "content": user + (" /no_think" if self.no_think else "")},
         ]
         body = {
-            "model": self.key,
+            "model": self.model_id,
             "messages": msgs,
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
@@ -369,14 +373,19 @@ class Model:
                 "json_schema": {"name": "action", "strict": True, "schema": SCHEMA},
             }
         t = time.time()
-        status, resp = http_req("POST", f"{LLM}/chat/completions", body, timeout=600)
+        status, resp = self.endpoint.chat(body, timeout=600)
         if status != 200 and self.use_schema:
             self.use_schema = False
             return self.ask(user, gate_mode=gate_mode)
         took = time.time() - t
         if status != 200:
             return None, f"HTTP {status}: {str(resp)[:200]}", took
-        content = resp["choices"][0]["message"].get("content") or ""
+        u = response_usage(resp)
+        self.usage["calls"] += 1
+        for k in ("prompt_tokens", "completion_tokens"):
+            self.usage[k] += int(u.get(k) or 0)
+        self.usage["cost"] += float(u.get("cost") or 0.0)
+        content = response_text(resp)
         return parse_reply(content), content, took
 
 
@@ -1078,7 +1087,8 @@ def render_summary(all_results: dict, all_stats: dict, split: str, trials: int, 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--models", nargs="+", required=True)
+    ap.add_argument("--models", nargs="+", required=True,
+                    help="Local model keys, or provider:model for the cloud (openrouter:google/gemini-2.5-flash)")
     ap.add_argument("--mode", choices=["playwright", "win32"], default="playwright")
     ap.add_argument("--split", choices=["tune", "holdout"], default="tune",
                     help="tune: the pages you may debug against. holdout: measurement only (see HOLDOUT.md)")
@@ -1115,11 +1125,11 @@ def main() -> None:
     try:
         for key in args.models:
             print(f"\n=== Model: {key} ({args.mode}, split={args.split}, trials={trials}, temp={args.temperature}) ===", flush=True)
-            if args.use_lms:
+            if args.use_lms and not is_cloud_ref(key):
                 lms("unload", "--all")
                 lms("load", key, "--context-length", "8192", "--yes")
             model = Model(key, temperature=args.temperature)
-            tfile = open(out_dir / "transcripts" / f"{key.replace('/', '__')}.jsonl", "w", encoding="utf-8")
+            tfile = open(out_dir / "transcripts" / f"{safe_filename(key)}.jsonl", "w", encoding="utf-8")
             log = lambda obj: (tfile.write(json.dumps(obj) + "\n"), tfile.flush())
             runs = []
             for trial in range(1, trials + 1):

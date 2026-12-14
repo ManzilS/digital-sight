@@ -33,6 +33,7 @@ from cue.server.clients import (
     LlmClient,
     UpstreamError,
     discover_tailscale_urls,
+    is_cloud_ref,
 )
 from cue.server.mock_backend import MockBackend
 from cue.server.security import (
@@ -627,7 +628,9 @@ def create_app(
         model = str(payload.get("model") or "").strip()
         if not model:
             _, avail, _ = ctx.llm.list_models() if not ctx.mock_mode else (True, ["mock-model"], None)
-            model = avail[0] if avail else "local-model"
+            # Never default to a cloud model: that would send the screen to a provider unasked.
+            local = [m for m in avail if not is_cloud_ref(m)]
+            model = local[0] if local else "local-model"
         max_steps = int(payload.get("max_steps") or 25)
         max_tokens = int(payload.get("max_tokens") or 1500)
         window = payload.get("window")

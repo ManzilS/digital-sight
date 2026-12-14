@@ -3,7 +3,9 @@
 Talks strictly over HTTP to:
   - sight-server (Eye, default http://127.0.0.1:48721)
   - sight-hand   (Hand, default http://127.0.0.1:48722)
-  - OpenAI-compatible LLM endpoint (default LM Studio http://127.0.0.1:1234/v1)
+  - OpenAI-compatible LLM endpoint: local (default LM Studio http://127.0.0.1:1234/v1) or a
+    cloud provider picked by a model prefix, e.g. `openrouter:google/gemini-2.5-flash` with
+    OPENROUTER_API_KEY set (see llm_providers.py)
 
 Reads GET /health from sight-hand at startup and automatically adapts its
 system prompt for `strict`, `guarded`, or `risky` gate modes. Includes:
@@ -28,6 +30,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "agent_bench"))
 from scene_text import select_and_format_scene  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from llm_providers import ProviderConfigError, resolve, response_text  # noqa: E402
 
 NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -465,6 +470,9 @@ def run_goal(
     max_tokens: int = 1500,
     window: str | None = None,
 ) -> dict:
+    llm, model_id = resolve(model_key, llm_url)
+    llm.check_ready()
+
     # 1. Inspect sight-hand /health for gate_mode and kill-switch state.
     h_status, h_body = http_req("GET", f"{hand_url.rstrip('/')}/health", timeout=15)
     if h_status != 200 or not isinstance(h_body, dict):
@@ -498,7 +506,7 @@ def run_goal(
     actions_log: list[dict] = []
     final_status = "max_steps"
     use_schema = True
-    no_think = "qwen3" in model_key.lower()
+    no_think = "qwen3" in model_id.lower()
 
     try:
         for step in range(1, max_steps + 1):
@@ -531,7 +539,7 @@ def run_goal(
             )
 
             body: dict = {
-                "model": model_key,
+                "model": model_id,
                 "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt + (" /no_think" if no_think else "")},
@@ -547,18 +555,18 @@ def run_goal(
                 }
 
             t0 = time.time()
-            l_status, l_resp = http_req("POST", f"{llm_url.rstrip('/')}/chat/completions", body, timeout=600)
+            l_status, l_resp = llm.chat(body, timeout=600)
             if l_status != 200 and use_schema:
                 use_schema = False
                 body.pop("response_format", None)
-                l_status, l_resp = http_req("POST", f"{llm_url.rstrip('/')}/chat/completions", body, timeout=600)
+                l_status, l_resp = llm.chat(body, timeout=600)
             llm_s = round(time.time() - t0, 2)
             if l_status != 200 or not isinstance(l_resp, dict):
                 last = f"LLM error HTTP {l_status}"
                 actions_log.append({"step": step, "error": last, "llm_s": llm_s})
                 continue
 
-            raw_content = l_resp["choices"][0]["message"].get("content") or ""
+            raw_content = response_text(l_resp)
             reply = parse_reply(raw_content)
             if reply is None:
                 last = "invalid or truncated JSON reply — keep thought under 15 words"
@@ -695,7 +703,12 @@ def run_goal(
 def main() -> None:
     ap = argparse.ArgumentParser(description="Standalone AgentDigitalSight autonomous runner")
     ap.add_argument("--goal", required=True, help="Plain-English goal to accomplish")
-    ap.add_argument("--model", default="google/gemma-4-e4b", help="LLM model key in LM Studio")
+    ap.add_argument(
+        "--model",
+        default="google/gemma-4-e4b",
+        help="Local model key (LM Studio), or provider:model for the cloud, e.g. "
+        "openrouter:google/gemini-2.5-flash (key from OPENROUTER_API_KEY)",
+    )
     ap.add_argument("--eye", default=os.environ.get("SIGHT_EYE_URL", "http://127.0.0.1:48721"))
     ap.add_argument("--hand", default=os.environ.get("SIGHT_HAND_URL", "http://127.0.0.1:48722"))
     ap.add_argument("--llm", default=os.environ.get("SIGHT_LLM_URL", "http://127.0.0.1:1234/v1"))
@@ -706,6 +719,11 @@ def main() -> None:
     ap.add_argument("--max-steps", type=int, default=25)
     ap.add_argument("--max-tokens", type=int, default=1500)
     args = ap.parse_args()
+
+    try:
+        resolve(args.model, args.llm)[0].check_ready()
+    except ProviderConfigError as exc:
+        raise SystemExit(f"sight-agent: {exc}") from None
 
     out = run_goal(
         goal=args.goal,

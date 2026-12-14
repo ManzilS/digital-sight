@@ -1,4 +1,5 @@
-"""Loopback-only HTTP clients for Eye, Hand, and LM Studio + Tailscale IP discovery.
+"""HTTP clients for Eye and Hand (loopback only), the LLM (local, or allow-listed cloud
+models), and Tailscale IP discovery.
 
 All outbound HTTP requests strictly bypass system/environment proxies using
 `urllib.request.ProxyHandler({})` so loopback traffic to `127.0.0.1` never gets
@@ -12,10 +13,24 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import Any
+
+_AGENT_DIR = str(Path(__file__).resolve().parents[2] / "hand" / "tools" / "sight_agent")
+if _AGENT_DIR not in sys.path:
+    sys.path.insert(0, _AGENT_DIR)
+
+from llm_providers import (  # noqa: E402
+    PROVIDERS,
+    LlmEndpoint,
+    ProviderConfigError,
+    is_cloud_ref,
+    parse_model_ref,
+)
 
 NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -219,14 +234,39 @@ class HandClient:
         return self._req("POST", "/act", body=payload, timeout=40.0)
 
 
-class LlmClient:
-    """Loopback HTTP client for OpenAI-compatible LM Studio (`http://127.0.0.1:1234/v1`)."""
+def _cloud_models_from_env(raw: str | None) -> list[str]:
+    """`CUE_CLOUD_MODELS=openrouter:google/gemini-2.5-flash,openrouter:openai/gpt-4.1-mini`.
+    Only models whose provider key is set are offered."""
+    out: list[str] = []
+    for ref in (raw or "").split(","):
+        ref = ref.strip()
+        if not ref or not is_cloud_ref(ref):
+            continue
+        key_env = PROVIDERS[parse_model_ref(ref)[0]].key_env
+        if key_env and (os.environ.get(key_env) or "").strip() and ref not in out:
+            out.append(ref)
+    return out
 
-    def __init__(self, base_url: str | None = None) -> None:
+
+class LlmClient:
+    """Local OpenAI-compatible server (LM Studio, loopback only) plus any cloud models
+    allow-listed in `CUE_CLOUD_MODELS`. A run's model picks the route: `provider:model`
+    references go to that provider, anything else to the local server."""
+
+    def __init__(self, base_url: str | None = None, cloud_models: list[str] | None = None) -> None:
         raw_url = base_url or os.environ.get("SIGHT_LLM_URL") or DEFAULT_LLM_URL
         self.base_url = _assert_loopback_url(raw_url, "LLM")
+        self.cloud_models = (
+            cloud_models if cloud_models is not None else _cloud_models_from_env(os.environ.get("CUE_CLOUD_MODELS"))
+        )
 
     def list_models(self) -> tuple[bool, list[str], str | None]:
+        ok, local, err = self._list_local_models()
+        if self.cloud_models:
+            return True, local + self.cloud_models, None if ok else f"local server: {err}"
+        return ok, local, err
+
+    def _list_local_models(self) -> tuple[bool, list[str], str | None]:
         try:
             code, body = http_json("GET", f"{self.base_url}/models", timeout=3.0)
             if code != 200 or not isinstance(body, dict):
@@ -241,7 +281,20 @@ class LlmClient:
             return False, [], str(exc)
 
     def chat_completions(self, payload: dict[str, Any], timeout: float = 300.0) -> tuple[int, Any]:
-        return http_json("POST", f"{self.base_url}/chat/completions", body=payload, timeout=timeout)
+        ref = str(payload.get("model") or "")
+        if not is_cloud_ref(ref):
+            return http_json("POST", f"{self.base_url}/chat/completions", body=payload, timeout=timeout)
+        if ref not in self.cloud_models:
+            return 400, {
+                "error": "model_not_allowed",
+                "detail": f"{ref!r} is not in CUE_CLOUD_MODELS (or its API key is not set).",
+            }
+        provider, model_id = parse_model_ref(ref)
+        try:
+            endpoint = LlmEndpoint(provider)
+        except ProviderConfigError as exc:
+            return 400, {"error": "provider_config", "detail": str(exc)}
+        return endpoint.chat({**payload, "model": model_id}, timeout=timeout)
 
 
 def _is_tailscale_ipv4(ip_str: str) -> bool:

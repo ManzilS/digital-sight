@@ -18,3 +18,8 @@ __pycache__/
 /cue/web/dist/
 /cue/data/
 .pytest_cache/
+
+# Secrets: API keys go in environment variables, never in the repo.
+.env
+.env.*
+*.key
