@@ -5,7 +5,8 @@ export default defineConfig({
   base: '/',
   plugins: [react()],
   server: {
-    host: '0.0.0.0',
+    // Loopback only: the dev proxy reaches Cue from 127.0.0.1, which Cue trusts without a PIN.
+    host: '127.0.0.1',
     port: 5173,
     proxy: {
       '/api': {

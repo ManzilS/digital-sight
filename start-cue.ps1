@@ -3,12 +3,22 @@
     One-command launcher for AgentDigitalSight (Eye + Hand + LM Studio + Cue Web UI).
 .DESCRIPTION
     Starts sight-server (:48721), sight-hand (:48722), LM Studio (:1234 if installed),
-    and Cue (0.0.0.0:48720) for local and Tailscale mobile/desktop control.
-    Press Ctrl+C to shut down all services cleanly.
+    and Cue (:48720). Press Ctrl+C to shut down all services cleanly.
+
+    Security defaults:
+      * Cue listens on 127.0.0.1 only. Use -Listen tailscale to reach it from your phone over
+        Tailscale (binds only the Tailscale address), or -Listen lan for every network.
+      * Whenever Cue listens beyond this computer it needs a PIN. If you don't pass -Pin, a
+        random 8-digit PIN is generated and shown here.
+      * The eye and hand get fresh random bearer tokens on every start, so other programs on
+        this computer can't drive them directly.
+      * The hand starts in guarded mode. -GateMode risky (no human approval for any action)
+        must be asked for explicitly.
 .EXAMPLE
-    .\start-cue.ps1
-    .\start-cue.ps1 -GateMode risky
-    .\start-cue.ps1 -Backend dry_run -Pin 1234
+    .\start-cue.ps1                         # this computer only
+    .\start-cue.ps1 -Listen tailscale       # phone over Tailscale, PIN generated
+    .\start-cue.ps1 -Listen tailscale -Pin 73915264
+    .\start-cue.ps1 -Backend dry_run
     .\start-cue.ps1 -Mock
 #>
 [CmdletBinding()]
@@ -18,6 +28,9 @@ param(
 
     [ValidateSet("win32", "dry_run")]
     [string]$Backend = "win32",
+
+    [ValidateSet("local", "tailscale", "lan")]
+    [string]$Listen = "local",
 
     [string]$Pin = "",
     [int]$Port = 48720,
@@ -36,6 +49,25 @@ New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 $env:HTTP_PROXY = ""
 $env:HTTPS_PROXY = ""
 $env:NO_PROXY = "127.0.0.1,localhost"
+
+# Works in Windows PowerShell 5.1 and PowerShell 7.
+$script:Rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+
+function New-RandomDigits([int]$Count) {
+    $digits = ""
+    $buf = New-Object byte[] 1
+    while ($digits.Length -lt $Count) {
+        $script:Rng.GetBytes($buf)
+        if ($buf[0] -lt 250) { $digits += [string]($buf[0] % 10) }  # rejection sampling: no bias
+    }
+    $digits
+}
+
+function New-RandomToken {
+    $bytes = New-Object byte[] 32
+    $script:Rng.GetBytes($bytes)
+    -join ($bytes | ForEach-Object { $_.ToString("x2") })
+}
 
 function Wait-HttpOk([string]$Url, [int]$TimeoutSec = 45) {
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
@@ -67,12 +99,29 @@ if (-not (Test-Path $CueDist)) {
 }
 
 $tailscaleIp = $null
+$tailscaleName = $null
 try {
     $tsOut = (& tailscale ip -4 2>$null | Select-Object -First 1)
     if ($tsOut -and $tsOut.Trim() -match '^\d+\.\d+\.\d+\.\d+$') {
         $tailscaleIp = $tsOut.Trim()
     }
+    $tsJson = (& tailscale status --json 2>$null | Out-String)
+    if ($tsJson) {
+        $dns = ($tsJson | ConvertFrom-Json).Self.DNSName
+        if ($dns) { $tailscaleName = $dns.TrimEnd('.') }
+    }
 } catch {}
+
+switch ($Listen) {
+    "local"     { $bindHost = "127.0.0.1" }
+    "tailscale" {
+        if (-not $tailscaleIp) { throw "-Listen tailscale: no Tailscale address found. Is Tailscale running?" }
+        $bindHost = $tailscaleIp
+    }
+    "lan"       { $bindHost = "0.0.0.0" }
+}
+if ($Listen -ne "local" -and -not $Pin) { $Pin = New-RandomDigits 8 }
+if ($Pin -and $Pin.Length -lt 6) { throw "-Pin must be at least 6 characters." }
 
 $eyeProc = $null
 $handProc = $null
@@ -97,8 +146,9 @@ try {
             & $lms server start | Out-Null
         }
 
-        $env:SIGHT_TOKEN = "none"
-        $env:HAND_TOKEN = "none"
+        # Fresh random tokens each start; Cue reads them from these variables.
+        $env:SIGHT_TOKEN = New-RandomToken
+        $env:HAND_TOKEN = New-RandomToken
         $env:HAND_BACKEND = $Backend
         $env:HAND_GATE_MODE = $GateMode
         $env:HAND_AUDIT_LOG = Join-Path $DataDir "hand_audit.jsonl"
@@ -122,16 +172,26 @@ try {
         }
     }
 
-    $env:CUE_HOST = "0.0.0.0"
+    $env:CUE_HOST = $bindHost
     $env:CUE_PORT = "$Port"
+    $env:CUE_ALLOW_ALL_INTERFACES = $(if ($Listen -eq "lan") { "1" } else { "" })
+    $env:CUE_ALLOWED_HOSTS = $(if ($tailscaleName) { $tailscaleName } else { "" })
     if ($Pin) { $env:CUE_PIN = $Pin } else { $env:CUE_PIN = "" }
 
     Write-Host ""
     Write-Host "============================================================" -ForegroundColor Green
     Write-Host "  AgentDigitalSight Cue is LIVE" -ForegroundColor Green
-    Write-Host "  Local:     http://127.0.0.1:$Port" -ForegroundColor White
-    if ($tailscaleIp) {
+    if ($Listen -eq "local") {
+        Write-Host "  Local:     http://127.0.0.1:$Port  (this computer only; -Listen tailscale for your phone)" -ForegroundColor White
+    } elseif ($Listen -eq "tailscale") {
         Write-Host "  Tailscale: http://${tailscaleIp}:$Port" -ForegroundColor Yellow
+        if ($tailscaleName) { Write-Host "             http://${tailscaleName}:$Port" -ForegroundColor Yellow }
+    } else {
+        Write-Host "  ALL NETWORKS (Wi-Fi/LAN included) on port $Port" -ForegroundColor Red
+    }
+    if ($Pin) { Write-Host "  PIN:       $Pin" -ForegroundColor Magenta }
+    if ($GateMode -eq "risky") {
+        Write-Host "  WARNING:   risky mode - the agent can submit, send, delete and pay without asking." -ForegroundColor Red
     }
     if (-not $Mock) {
         Write-Host "  Hand:      backend=$Backend | gate_mode=$GateMode" -ForegroundColor Cyan

@@ -4,7 +4,8 @@ Only bench/ (review.html, the label files, results) and test-set/ (the images) a
 served, read-only, so the rest of the repo isn't exposed.
 
 Usage (from the repo root):
-    python tools/serve_review.py [--host 0.0.0.0] [--port 8000]
+    python tools/serve_review.py [--host 127.0.0.1] [--port 8000]
+(Loopback by default; pass --host 0.0.0.0 to share it with other computers.)
 Then open http://<this-pc-ip>:8000/bench/review.html?labels=labels_auto.json
 """
 import argparse
@@ -47,7 +48,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--host", default="0.0.0.0")
+    ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8000)
     args = ap.parse_args()
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

@@ -1,4 +1,7 @@
-"""Cue FastAPI backend server (`0.0.0.0:48720`).
+"""Cue FastAPI backend server (`127.0.0.1:48720` by default).
+
+Access rules (bind address, PIN, sessions, rate limits, Host/Origin checks) live in
+`cue/server/security.py`.
 
 Serves the mobile-first Cue Web UI from `cue/web/dist/` and exposes `/api/*`
 endpoints that proxy strictly over loopback (`127.0.0.1`) to Eye, Hand, and
@@ -32,6 +35,20 @@ from cue.server.clients import (
     discover_tailscale_urls,
 )
 from cue.server.mock_backend import MockBackend
+from cue.server.security import (
+    MIN_PIN_LENGTH,
+    SECURITY_HEADERS,
+    SESSION_COOKIE,
+    SESSION_TTL_S,
+    ConfigError,
+    SessionStore,
+    UnlockThrottle,
+    host_allowed,
+    is_ip_literal,
+    is_loopback_host,
+    origin_allowed,
+    validate_bind,
+)
 from cue.server.runner import (
     EventBus,
     GoalRunner,
@@ -139,6 +156,28 @@ def _constant_time_eq(a: str, b: str) -> bool:
     return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
 
 
+def _client_addr(request: Request) -> str:
+    return request.client.host if request.client else ""
+
+
+def _is_remote_client(request: Request) -> bool:
+    """True for a client that reached us over the network. In-process test transports
+    report a non-IP name and are treated as local."""
+    addr = _client_addr(request)
+    return is_ip_literal(addr) and not is_loopback_host(addr)
+
+
+def _presented_pin(request: Request) -> str:
+    pin = request.headers.get("x-cue-pin") or ""
+    if pin:
+        return pin
+    auth = request.headers.get("authorization") or ""
+    return auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+
+
+_UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
 class CueContext:
     """Holds server state, clients, mock backend, active session, and runner."""
 
@@ -155,6 +194,15 @@ class CueContext:
         self.mock_mode = _env_truthy("CUE_MOCK") if mock_mode is None else mock_mode
         raw_pin = os.environ.get("CUE_PIN") if pin is None else pin
         self.pin = raw_pin.strip() if raw_pin and raw_pin.strip() else None
+        if self.pin is not None and len(self.pin) < MIN_PIN_LENGTH:
+            raise ConfigError(f"CUE_PIN must be at least {MIN_PIN_LENGTH} characters.")
+        self.sessions = SessionStore()
+        self.throttle = UnlockThrottle()
+        self.allowed_hosts = frozenset(
+            h.strip().lower()
+            for h in (os.environ.get("CUE_ALLOWED_HOSTS") or "").split(",")
+            if h.strip()
+        )
         self.port = port if port is not None else int(os.environ.get("CUE_PORT") or "48720")
 
         self.eye = EyeClient()
@@ -211,20 +259,13 @@ class CueContext:
         )
 
     def is_authenticated(self, request: Request) -> bool:
+        """Session cookie or a correct PIN header. Without a PIN, local clients only."""
         if not self.pin:
+            return not _is_remote_client(request)
+        if self.sessions.valid(request.cookies.get(SESSION_COOKIE)):
             return True
-        cookie_pin = request.cookies.get("cue_pin") or ""
-        if cookie_pin and _constant_time_eq(cookie_pin, self.pin):
-            return True
-        header_pin = request.headers.get("x-cue-pin") or ""
-        if header_pin and _constant_time_eq(header_pin, self.pin):
-            return True
-        auth = request.headers.get("authorization") or ""
-        if auth.lower().startswith("bearer "):
-            token = auth[7:].strip()
-            if token and _constant_time_eq(token, self.pin):
-                return True
-        return False
+        presented = _presented_pin(request)
+        return bool(presented) and _constant_time_eq(presented, self.pin)
 
 
 def create_app(
@@ -249,29 +290,49 @@ def create_app(
     app.state.ctx = ctx
 
     # ------------------------------------------------------------------
-    # Optional PIN Auth Middleware
+    # Access control middleware (see cue/server/security.py)
     # ------------------------------------------------------------------
 
+    def _deny(status: int, error: str, detail: str, headers: dict[str, str] | None = None) -> Response:
+        resp = JSONResponse(status_code=status, content={"error": error, "detail": detail}, headers=headers)
+        resp.headers.update(SECURITY_HEADERS)
+        return resp
+
     @app.middleware("http")
-    async def pin_auth_middleware(request: Request, call_next):
+    async def access_middleware(request: Request, call_next):
         path = request.url.path
-        if (
-            ctx.pin
-            and path.startswith("/api/")
-            and path not in ("/api/status", "/api/auth/unlock")
-        ):
-            if not ctx.is_authenticated(request):
-                return JSONResponse(
-                    status_code=401,
-                    content={"error": "unauthorized", "detail": "PIN unlock required."},
-                )
+        host_header = request.headers.get("host") or ""
+        if not host_allowed(host_header, ctx.allowed_hosts):
+            return _deny(403, "forbidden", "Unknown Host header. Add the name to CUE_ALLOWED_HOSTS.")
+        if not ctx.pin and _is_remote_client(request):
+            return _deny(403, "forbidden", "Cue has no PIN set, so it only answers this computer.")
+        if path.startswith("/api/"):
+            if request.method in _UNSAFE_METHODS and (
+                not origin_allowed(request.headers.get("origin"), host_header)
+                or request.headers.get("sec-fetch-site") == "cross-site"
+            ):
+                return _deny(403, "forbidden", "Cross-site requests are not allowed.")
+            if ctx.pin and path not in ("/api/status", "/api/auth/unlock", "/api/auth/logout"):
+                client = _client_addr(request)
+                presented = _presented_pin(request)
+                if presented:
+                    wait = ctx.throttle.retry_after(client)
+                    if wait > 0:
+                        return _deny(429, "too_many_attempts", "Too many wrong PINs; wait and retry.",
+                                     {"Retry-After": str(int(wait) + 1)})
+                if not ctx.is_authenticated(request):
+                    if presented:
+                        ctx.throttle.record_failure(client)
+                    return _deny(401, "unauthorized", "PIN unlock required.")
         try:
-            return await call_next(request)
+            response = await call_next(request)
         except UpstreamError as exc:
-            return JSONResponse(
+            response = JSONResponse(
                 status_code=exc.status_code,
                 content={"error": "upstream_unavailable", "detail": str(exc)},
             )
+        response.headers.update(SECURITY_HEADERS)
+        return response
 
     # ------------------------------------------------------------------
     # System & Auth
@@ -279,6 +340,15 @@ def create_app(
 
     @app.get("/api/status")
     def api_status(request: Request) -> dict[str, Any]:
+        authenticated = ctx.is_authenticated(request)
+        if not authenticated:
+            # Enough for the UI to show the unlock screen; nothing about the machine.
+            return {
+                "ok": True,
+                "mock_mode": ctx.mock_mode,
+                "pin_required": bool(ctx.pin),
+                "authenticated": False,
+            }
         if ctx.mock_mode and ctx.mock:
             eye_info = {"ok": True, "detail": "mock", "health": ctx.mock.eye_health()}
             hand_info = {"ok": True, "detail": "mock", "health": ctx.mock.hand_health()}
@@ -313,7 +383,7 @@ def create_app(
             "mock_mode": ctx.mock_mode,
             "tailscale_urls": discover_tailscale_urls(ctx.port),
             "pin_required": bool(ctx.pin),
-            "authenticated": ctx.is_authenticated(request),
+            "authenticated": True,
             "eye": eye_info,
             "hand": hand_info,
             "llm": llm_info,
@@ -322,21 +392,38 @@ def create_app(
         }
 
     @app.post("/api/auth/unlock")
-    async def api_auth_unlock(request: Request, response: Response) -> dict[str, Any]:
-        body = await request.json() if await request.body() else {}
-        submitted = str(body.get("pin") or "").strip()
+    async def api_auth_unlock(request: Request, response: Response) -> Any:
         if not ctx.pin:
             return {"ok": True}
+        client = _client_addr(request)
+        wait = ctx.throttle.retry_after(client)
+        if wait > 0:
+            return _deny(429, "too_many_attempts",
+                         f"Too many wrong PINs. Try again in {int(wait) + 1} s.",
+                         {"Retry-After": str(int(wait) + 1)})
+        try:
+            body = await request.json() if await request.body() else {}
+        except json.JSONDecodeError:
+            body = {}
+        submitted = str(body.get("pin") or "").strip() if isinstance(body, dict) else ""
         if not _constant_time_eq(submitted, ctx.pin):
+            ctx.throttle.record_failure(client)
             raise HTTPException(status_code=401, detail="Invalid PIN.")
+        ctx.throttle.record_success(client)
         response.set_cookie(
-            key="cue_pin",
-            value=ctx.pin,
+            key=SESSION_COOKIE,
+            value=ctx.sessions.issue(),
             httponly=True,
-            samesite="lax",
+            samesite="strict",
             path="/",
-            max_age=60 * 60 * 24 * 30,
+            max_age=SESSION_TTL_S,
         )
+        return {"ok": True}
+
+    @app.post("/api/auth/logout")
+    def api_auth_logout(request: Request, response: Response) -> dict[str, Any]:
+        ctx.sessions.revoke(request.cookies.get(SESSION_COOKIE))
+        response.delete_cookie(SESSION_COOKIE, path="/")
         return {"ok": True}
 
     # ------------------------------------------------------------------
@@ -627,7 +714,7 @@ def create_app(
             rel = full_path.lstrip("/")
             if rel:
                 candidate = (dist_dir / rel).resolve()
-                if str(candidate).startswith(str(dist_dir)) and candidate.is_file():
+                if candidate.is_relative_to(dist_dir) and candidate.is_file():
                     return FileResponse(candidate)
             index_file = dist_dir / "index.html"
             if index_file.is_file():
@@ -653,12 +740,18 @@ app = create_app()
 def main() -> None:
     import uvicorn
 
-    host = os.environ.get("CUE_HOST", "0.0.0.0")
+    host = (os.environ.get("CUE_HOST") or "127.0.0.1").strip()
     port = int(os.environ.get("CUE_PORT", "48720"))
-    urls = discover_tailscale_urls(port)
+    try:
+        validate_bind(host, app.state.ctx.pin, _env_truthy("CUE_ALLOW_ALL_INTERFACES"))
+    except ConfigError as exc:
+        print(f"[cue] {exc}", file=sys.stderr, flush=True)
+        raise SystemExit(2) from exc
     print(f"[cue] starting on http://{host}:{port} (mock={_env_truthy('CUE_MOCK')})", flush=True)
-    for u in urls:
-        print(f"[cue] reachable at {u}", flush=True)
+    if is_loopback_host(host):
+        print("[cue] loopback only: other devices cannot connect.", flush=True)
+    else:
+        print(f"[cue] PIN required for other devices. Reachable at http://{host}:{port}", flush=True)
     uvicorn.run(app, host=host, port=port, log_level="info")
 
 

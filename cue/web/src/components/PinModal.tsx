@@ -41,7 +41,7 @@ export function PinModal({ open, onUnlocked }: PinModalProps) {
         </div>
         <form className="card-body stack" onSubmit={handleSubmit}>
           <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: 13 }}>
-            This Cue server is protected with a PIN (`CUE_PIN`). Enter your PIN to continue.
+            This Cue server is protected with a PIN (shown in the window where Cue was started). Enter it to continue.
           </p>
           <div>
             <label className="field-label" htmlFor="cue-pin-input">
@@ -51,7 +51,7 @@ export function PinModal({ open, onUnlocked }: PinModalProps) {
               id="cue-pin-input"
               className="input mono"
               type="password"
-              inputMode="numeric"
+              autoComplete="off"
               autoFocus
               placeholder="Enter PIN"
               value={pin}

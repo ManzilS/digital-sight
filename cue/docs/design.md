@@ -2,8 +2,8 @@
 
 `cue/` is the third top-level component of AgentDigitalSight, sitting alongside `eye/` (`sight-server`, `:48721`) and `hand/` (`sight-hand`, `:48722`).
 
-- **Network Model (Tailscale-First):** `sight-server` and `sight-hand` stay strictly loopback-only (`127.0.0.1`) for security. `cue` binds to `0.0.0.0:48720` (configurable via `CUE_HOST` / `CUE_PORT`) and serves both the mobile-friendly Web UI and `/api/*` from one origin, proxying to Eye, Hand, and LM Studio strictly over `127.0.0.1` (bypassing any system HTTP proxy). Open `http://<tailscale-ip>:48720` on any phone or laptop on your Tailnet—no public server required.
-- **Optional Auth:** Set `CUE_PIN=<pin>` to require PIN unlock before API access; omit for frictionless personal Tailscale use.
+- **Network Model (Tailscale-First):** `sight-server` and `sight-hand` stay strictly loopback-only (`127.0.0.1`) for security. `cue` binds to `127.0.0.1:48720` by default (configurable via `CUE_HOST` / `CUE_PORT`; see Security below) and serves both the mobile-friendly Web UI and `/api/*` from one origin, proxying to Eye, Hand, and LM Studio strictly over `127.0.0.1` (bypassing any system HTTP proxy). Open `http://<tailscale-ip>:48720` on any phone or laptop on your Tailnet—no public server required.
+- **Auth:** Without `CUE_PIN`, Cue answers loopback clients only. Listening on any other address requires a PIN of 6+ characters (`start-cue.ps1 -Listen tailscale` generates one). See [Security](#security).
 
 ---
 
@@ -44,7 +44,7 @@ All JSON responses are `application/json`. Static SPA built in `cue/web/dist/` i
 
 ### System & Auth
 - `GET /api/status` -> `{ ok, mock_mode, tailscale_urls: string[], pin_required: bool, eye: { ok, detail, health }, hand: { ok, detail, health }, llm: { ok, models: string[], url }, active_session: string | null, runner: { state, run_id, goal, step, max_steps } }`
-- `POST /api/auth/unlock` `{ pin }` -> `{ ok: true }` (sets `cue_pin` cookie when `CUE_PIN` is configured)
+- `POST /api/auth/unlock` `{ pin }` -> `{ ok: true }` (sets a random `cue_session` HttpOnly cookie when `CUE_PIN` is configured; rate limited)
 
 ### Eye Proxy (`/api/eye/*`)
 - `GET /api/eye/sources` -> Eye `/sources`
@@ -84,7 +84,31 @@ All JSON responses are `application/json`. Static SPA built in `cue/web/dist/` i
 # 1. Build frontend
 cd cue/web && npm install && npm run build
 
-# 2. Start Cue server (binds 0.0.0.0:48720; set CUE_MOCK=1 for offline UI demo)
+# 2. Start Cue server (binds 127.0.0.1:48720; set CUE_MOCK=1 for offline UI demo)
 python cue/server/app.py
 ```
 Then open `http://127.0.0.1:48720` locally or `http://<your-tailscale-ip>:48720` from your phone.
+
+## Security
+
+Cue can move the real mouse and type on the real keyboard, so reaching its API is the same as
+sitting at the computer. Rules (code in [`cue/server/security.py`](../server/security.py),
+tests in [`cue/server/test_security.py`](../server/test_security.py)):
+
+| Threat | Defence |
+|---|---|
+| Someone on the same Wi-Fi/LAN | Cue binds `127.0.0.1` by default. `start-cue.ps1 -Listen tailscale` binds only the Tailscale address. Every-interface binds (`0.0.0.0`, `::`) need `-Listen lan` / `CUE_ALLOW_ALL_INTERFACES=1`. |
+| Reaching Cue without a PIN | Cue refuses to start on a non-loopback address without a PIN of 6+ characters. Without a PIN it serves loopback clients only, whatever address it is bound to. The launcher generates an 8-digit PIN when needed. |
+| Guessing the PIN | 5 free attempts per client, then a 30 s lockout that doubles per further failure (max 15 min); at most 30 failures per minute across all clients. Header PINs share the counter. |
+| Stolen cookie revealing the PIN | Unlocking issues a random 256-bit session token (HttpOnly, SameSite=Strict, 12 h); the PIN is never stored in the browser. Sessions live in memory; restarting Cue signs everyone out. `POST /api/auth/logout` revokes one. |
+| A web page you visit attacking Cue (DNS rebinding) | The `Host` header must be an IP literal, `localhost`, or a name in `CUE_ALLOWED_HOSTS` (the launcher adds your Tailscale MagicDNS name). |
+| A web page you visit attacking Cue (CSRF) | POST/PUT/PATCH/DELETE with a foreign `Origin` or `Sec-Fetch-Site: cross-site` are refused. |
+| Clickjacking | `X-Frame-Options: DENY`, `frame-ancestors 'none'`, plus `nosniff` and `no-referrer`. |
+| Other programs on this computer driving the eye/hand directly | The launcher gives the eye and hand fresh random bearer tokens on every start (it used to turn auth off). Both only listen on loopback and refuse browser-origin and non-loopback `Host` requests. |
+| Leaking machine details before unlock | `/api/status` returns only `pin_required`/`authenticated` until unlocked. |
+| Unattended destructive actions | The hand starts in `guarded`. `risky` must be passed explicitly and the launcher prints a warning. |
+
+Not covered: Cue speaks plain HTTP. Over Tailscale the link is already encrypted by WireGuard;
+on `-Listen lan` it is not, so the PIN and session cookie cross the network in the clear.
+Use Tailscale.
+

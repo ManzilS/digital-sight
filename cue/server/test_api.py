@@ -18,6 +18,8 @@ from fastapi.testclient import TestClient
 from cue.server.app import create_app
 from cue.server.clients import EyeClient, HandClient, LlmClient
 
+LOCAL = "http://127.0.0.1:48720"
+
 
 class TestLoopbackGuards(unittest.TestCase):
     def test_rejects_non_loopback_urls(self) -> None:
@@ -49,7 +51,7 @@ class TestCueApiMock(unittest.TestCase):
             runs_path=self.runs_path,
             audit_path=self.audit_path,
         )
-        self.client = TestClient(self.app)
+        self.client = TestClient(self.app, base_url=LOCAL)
 
     def tearDown(self) -> None:
         self.client.post("/api/runs/stop")
@@ -73,36 +75,51 @@ class TestCueApiMock(unittest.TestCase):
     def test_pin_auth_cookie_and_header(self) -> None:
         pin_app = create_app(
             mock_mode=True,
-            pin="2468",
+            pin="246813",
             runs_path=self.runs_path,
             audit_path=self.audit_path,
         )
-        c = TestClient(pin_app)
+        c = TestClient(pin_app, base_url=LOCAL)
 
-        # /api/status is accessible without PIN so frontend can display unlock modal
+        # /api/status is reachable without the PIN so the UI can show the unlock screen,
+        # but says nothing about the machine.
         st = c.get("/api/status")
         self.assertEqual(st.status_code, 200)
         self.assertTrue(st.json()["pin_required"])
         self.assertFalse(st.json()["authenticated"])
+        self.assertNotIn("tailscale_urls", st.json())
+        self.assertNotIn("eye", st.json())
 
         # Protected endpoints reject without PIN
-        blocked = c.get("/api/eye/observe")
-        self.assertEqual(blocked.status_code, 401)
+        self.assertEqual(c.get("/api/eye/observe").status_code, 401)
+        self.assertEqual(c.get("/api/events").status_code, 401)
+        self.assertEqual(c.post("/api/hand/act", json={"do": "click"}).status_code, 401)
 
         # Wrong PIN fails
-        bad = c.post("/api/auth/unlock", json={"pin": "0000"})
+        bad = c.post("/api/auth/unlock", json={"pin": "000000"})
         self.assertEqual(bad.status_code, 401)
 
         # Header PIN works
-        hdr_ok = c.get("/api/eye/observe", headers={"X-Cue-Pin": "2468"})
+        hdr_ok = c.get("/api/eye/observe", headers={"X-Cue-Pin": "246813"})
         self.assertEqual(hdr_ok.status_code, 200)
 
-        # Cookie unlock works
-        ok = c.post("/api/auth/unlock", json={"pin": "2468"})
+        # Cookie unlock works, and the cookie is a session token, not the PIN
+        ok = c.post("/api/auth/unlock", json={"pin": "246813"})
         self.assertEqual(ok.status_code, 200)
         self.assertTrue(ok.json()["ok"])
+        cookie = c.cookies.get("cue_session")
+        self.assertTrue(cookie)
+        self.assertNotIn("246813", cookie)
+        self.assertNotIn("cue_pin", c.cookies)
+        self.assertIn("samesite=strict", ok.headers["set-cookie"].lower())
+        self.assertIn("httponly", ok.headers["set-cookie"].lower())
         self.assertEqual(c.get("/api/eye/observe").status_code, 200)
         self.assertTrue(c.get("/api/status").json()["authenticated"])
+
+        # Logout revokes the session server-side
+        self.assertEqual(c.post("/api/auth/logout").status_code, 200)
+        c.cookies.set("cue_session", cookie)
+        self.assertEqual(c.get("/api/eye/observe").status_code, 401)
 
     def test_eye_observe_frame_query_and_memory(self) -> None:
         # Sources & test-set

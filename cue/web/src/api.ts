@@ -40,7 +40,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     headers,
   });
 
-  if (res.status === 401) {
+  // A wrong PIN on the unlock call itself is reported below with the server's message.
+  if (res.status === 401 && path !== '/api/auth/unlock') {
     onUnauthorized?.();
     throw new ApiError('PIN unlock required', 401);
   }
@@ -76,6 +77,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ pin }),
     }),
+
+  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
 
   // Eye
   getEyeSources: () => request<unknown>('/api/eye/sources'),

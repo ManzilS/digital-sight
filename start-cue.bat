@@ -1,8 +1,8 @@
 @echo off
 where pwsh >nul 2>&1
 if %ERRORLEVEL%==0 (
-    pwsh -NoProfile -ExecutionPolicy Bypass -File "%~dp0start-cue.ps1" -GateMode risky %*
+    pwsh -NoProfile -ExecutionPolicy Bypass -File "%~dp0start-cue.ps1" %*
 ) else (
-    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0start-cue.ps1" -GateMode risky %*
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0start-cue.ps1" %*
 )
 pause
