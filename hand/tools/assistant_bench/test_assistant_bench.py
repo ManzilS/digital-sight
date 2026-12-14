@@ -214,6 +214,25 @@ class AssistantTaskUnitTests(unittest.TestCase):
         self.assertIn("95% CI", md)
 
 
+    def test_leaderboard_pools_only_publishable_runs(self) -> None:
+        import json
+        import tempfile
+        ids = [x["id"] for x in at.TASKS]
+        run = [{"task": ids[0], "trial": 1, "pass": True, "steps": 1, "seconds": 1.0}]
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            for name, trials, task_ids in (("big", 5, ids), ("smoke", 1, ids), ("old", 5, ids[:3])):
+                (root / name).mkdir()
+                (root / name / "results.json").write_text(json.dumps(
+                    {"meta": {"trials": trials, "task_ids": task_ids}, "results": {f"m-{name}": run}}))
+            (root / "lfs").mkdir()
+            (root / "lfs" / "results.json").write_text("version https://git-lfs.github.com/spec/v1\n")
+            md = bench.render_leaderboard(root)
+        self.assertIn("m-big", md)
+        self.assertNotIn("m-smoke", md)
+        self.assertNotIn("m-old", md)
+
+
 # ------------------------------------------------------------------ browser tests
 
 def _launch(pw):

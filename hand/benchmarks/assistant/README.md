@@ -120,4 +120,14 @@ untouched page, on a wrong answer, and when the trap is taken.
 
 ## Results
 
-See [`LEADERBOARD.md`](LEADERBOARD.md) and the run folders next to this file.
+See [`LEADERBOARD.md`](LEADERBOARD.md) (runs with 5+ trials per task only) and the run
+folders next to this file.
+
+| Date | Run | Model | Passed | Purpose |
+|---|---|---|---:|---|
+| 2026-12-13 | [`2026-12-13_1915`](2026-12-13_1915/summary.md) | `google/gemma-4-e4b` (local, temp 0) | 3/12 | Harness check, 1 trial: not a result |
+
+The first run checked the harness end to end on real eye perception, not the model: all 12
+trials ran without harness errors, every page reported its state, and most failures got
+partial credit (e.g. `7/8 checks`). Only the per-check outcomes were read, not the
+transcripts, and nothing was changed afterwards, so no task is burned.

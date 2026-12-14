@@ -29,6 +29,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]  # hand/
 PAGES_DIR = HERE / "pages"
 RESULTS_DIR = ROOT / "benchmarks" / "assistant"
+MIN_PUBLISH_TRIALS = 5  # runs with fewer trials per task stay out of the leaderboard
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "tools" / "sight_agent"))
 
@@ -151,12 +152,14 @@ def render_leaderboard(results_dir: pathlib.Path = RESULTS_DIR) -> str:
             continue  # e.g. a Git LFS pointer in a clone made without `git lfs`
         if set(data.get("meta", {}).get("task_ids", [])) != task_ids:
             continue  # a different version of the task set; not comparable
+        if int(data.get("meta", {}).get("trials", 0)) < MIN_PUBLISH_TRIALS:
+            continue  # smoke and debugging runs are too small to rank models
         for model, rs in data.get("results", {}).items():
             pooled.setdefault(model, []).extend(rs)
             runs_used.setdefault(model, set()).add(f.parent.name)
     lines = [
         "# Assistant benchmark leaderboard\n",
-        "Pooled over every saved run of the current task set. Regenerate with "
+        f"Pooled over every saved run of the current task set with {MIN_PUBLISH_TRIALS}+ trials per task. Regenerate with "
         "`python hand/tools/assistant_bench/bench.py --leaderboard`.\n",
         "| Rank | Model | Passed | 95% CI | Easy | Medium | Hard | Weighted | Runs |",
         "|---:|---|---:|---:|---:|---:|---:|---:|---|",
