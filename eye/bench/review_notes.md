@@ -2,19 +2,21 @@
 
 Each entry is something seen while checking the engine's draft labels (`labels_auto.json`), with the code it comes from and a fix to try. Add new ones as you find them.
 
-## windows_screenshot_easy.jpg (reviewed 2026-11-30)
+## Desktop screenshot (reviewed 2026-11-30)
+
+The image this section was written from has since been removed from the test set, so its draft ids no longer exist; the patterns still apply.
 
 Overall the labels are mostly right. About 10 of ~300 drafts are completely wrong. Most of the noise is extra boxes, not bad ones.
 
 ### 1. Boxes on empty background
-- `auto-windows-screenshot-easy-084`: a 176×66 "Button" on plain black desktop. Every pixel inside has the same color, and the detector's confidence is 0.27.
-- The same happens with tiny boxes (about 12×24) in the Explorer file list at x≈1539, with confidence 0.22–0.37, for example `-113` and `-138`.
+- A 176×66 "Button" on plain black desktop. Every pixel inside has the same color, and the detector's confidence is 0.27.
+- The same happens with tiny boxes (about 12×24) in the Explorer file list at x≈1539, with confidence 0.22–0.37.
 - **Cause:** the detector keeps anything scoring 0.22 or more (`Tier1Config::confidence_threshold`). Nothing checks whether the box contains anything.
-- **Fix to try:** drop a detection that has no text, no recognized icon, confidence under ~0.35, and an almost uniform interior (max channel spread under ~12). Empty input fields are also flat, so the confidence and text checks are needed. For example, the Explorer search box (`-044`) scores 0.86.
+- **Fix to try:** drop a detection that has no text, no recognized icon, confidence under ~0.35, and an almost uniform interior (max channel spread under ~12). Empty input fields are also flat, so the confidence and text checks are needed. For example, the Explorer search box scored 0.86.
 
 ### 2. Neighboring captions merged into one label
-- `auto-windows-screenshot-easy-018`: "FurMark_w...chat-deal-t..." is two desktop captions, "FurMark_w..." and "chat-deal-t...".
-- `-014`: "7- Google Cloud S..." picked up a stray "7-" from beside it.
+- Two adjacent desktop icon captions came back as one label.
+- Another caption picked up a stray "7-" from beside it.
 - **Cause:** the text finder joins nearby text into one line. Desktop captions sit close together on the same row, so the gap between them gets bridged.
 - **Fix to try:** split an OCR line at a gap wider than about 1.2× the text height when the pieces sit under different icons. Fusion step 4 already does this for wide controls, but not for loose text lines.
 

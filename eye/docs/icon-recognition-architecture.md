@@ -59,7 +59,7 @@ Trace rasterized `16×16`–`48×48` screen crops into Bézier curves/polygons a
 - **Upsides:** Appealing in theory because most UI icons originate from vector SVG design systems; resolution-independent math once clean contours exist.
 - **Downsides (Why Runtime Tracing Breaks):**
   1. **Anti-aliasing & subpixel hinting destroy contour topology:** At `16–24 px`, a gear (`⚙`) or magnifying glass has 1–2 px strokes blended with background colors via alpha anti-aliasing or ClearType subpixel rendering. Thresholding merges adjacent teeth into a blob or fractures thin strokes into disconnected islands.
-  2. **Camera noise, blur, glare & JPEG blockiness:** On webcam/HDMI or phone-camera captures (`Camera_hard.jpg`), sensor noise, perspective keystone, and `8×8` DCT artifacts cause `Potrace`/`VTracer` to emit chaotic jagged splines that bear no resemblance to the clean source SVG.
+  2. **Camera noise, blur, glare & JPEG blockiness:** On webcam/HDMI or phone-camera captures, sensor noise, perspective keystone, and `8×8` DCT artifacts cause `Potrace`/`VTracer` to emit chaotic jagged splines that bear no resemblance to the clean source SVG.
   3. **SVG structural non-uniqueness:** Even two visually identical icons in SVG form can have completely different path topologies—one drawn with `<line stroke-width="2">`, another as a filled compound `<path>` with winding holes, another split across 4 `<circle>` primitives. Graph/path matching across arbitrary Bézier decompositions is slower and *less* accurate than comparing `32×32` spatial intensity/gradient features directly.
 - **Key Takeaway:** Runtime raster-to-SVG vectorization is a dead end for perception—**but open SVG icon repositories are a goldmine offline** as an infinite, perfectly labeled synthetic generator for training neural models (Paths 3 & 4).
 
@@ -146,7 +146,7 @@ To deliver maximum real-world accuracy **immediately** with zero dataset/trainin
 2. **Surgical precision fixes in Layer 1 (`icons.rs` & `fallback.rs`):**
    - Aspect-aware ink-density threshold (`>= 0.010` when `ink_aspect >= 2.5`) accurately captures `1 px`-thin horizontal `Minimize` (`-`) dashes without admitting blank noise boxes.
    - Taskbar (`y > 0.90 * H`) and mobile status-bar (`y < 0.04 * H`) exclusion zones prevent app icons and signal bars from receiving false navigation priors.
-   - Resolution-proportional max icon dimension (`(max(W, H) * 0.12).clamp(120.0, 320.0)`) ensures large kiosk/tablet icons on high-res camera photos (`Camera_hard.jpg`) are classified alongside `16 px` desktop icons.
+   - Resolution-proportional max icon dimension (`(max(W, H) * 0.12).clamp(120.0, 320.0)`) ensures large kiosk/tablet icons on high-res camera photos are classified alongside `16 px` desktop icons.
 3. **Human + VLM flywheel:** Every Tier 2 VLM resolution and every 1-click `"Teach Icon Name"` action in the HUD Hover Inspector permanently enriches `models/icon_memory.json` via `VisualMemory::export_entries` / `import_entries` (`no_std`-compatible serde structs).
 4. **Identical API contract for embedded migration:** External agents already interact through `/observe` (`unknown_icon_count`) and `/query`. Dropping in Path #4 later upgrades recall transparently without breaking a single API route or `sight-core` type.
 

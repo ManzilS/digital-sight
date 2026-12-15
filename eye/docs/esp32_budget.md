@@ -105,7 +105,7 @@ What the numbers say:
   running one tile per frame instead of 5-16 is another 5-16x. Together that is the
   difference between ~550 and ~6.5 GFLOPs.
 - OCR recognition is the second cost on text-heavy pages (up to 399 GFLOPs for 324 lines on
-  `windows_screenshot_easy.jpg`) and grows with every line: width-bucket padding (lines are
+  a desktop screenshot since removed from the test set) and grows with every line: width-bucket padding (lines are
   padded to 160/320/640/960/1280) is part of it. Recognizing only lines relevant to the
   query, or caching recognized lines across frames, scales with the query instead of the
   page.

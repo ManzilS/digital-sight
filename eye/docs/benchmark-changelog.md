@@ -6,6 +6,8 @@ Tracks every perception, OCR, region-detection, and compute optimization applied
 
 ## Summary of Measured Gains
 
+> **2026-12-15:** the main set (`bench/labels.json`) is now 34 cases on 10 public-website screenshots. The five personal captures were removed, so the n=57 rows below are not comparable with runs after that date. See `bench/README.md`.
+
 | Benchmark | Metric | Before | After | Delta | Primary Drivers |
 |---|---|---:|---:|---:|---|
 | `bench` (`bench/labels.json`, n=57) | Cold `found_ok` | 77.2% | **82.5%** | **+5.3 pp** | Split merged horizontal OCR spans, wide `<input>` preservation, label-to-control pairing, exact-match + Dialog query boost |

@@ -43,21 +43,21 @@ A query is a **hit** when the top candidate's safe point (or box center) falls i
 | `abstain` | The status is `Ambiguous`, `NotObserved` or `FrameUnstable`. |
 | `p50/p95` | Wall-clock time per query. |
 
-## Current results: 15 images, 57 cases (2026-12-01, GPU, `--max-tier 1`, min_confidence 0.70)
+## Current results: 10 images, 34 cases (2026-12-15, GPU, `--max-tier 1`, min_confidence 0.70)
 
-`results/gpu_tier1_15img.json`. The test set now covers phone and computer screens only. The five gas-station equipment photos (`real-*`) and the BIOS listing photo were removed, which took out 30 cases. They are kept in `trash/removed-test-images/`, which git ignores. All the results below this section were measured on the old 87-case set, which still had those photos.
+`results/gpu_tier1_10img.json`. The test set is now public-website screenshots only (`web_*.png`, captured by `capture_web.py` with a fresh profile and no sign-ins). The five personal captures (two phone screenshots, one desktop screenshot, two phone-camera photos of screens) were removed on 2026-12-15 because they carried personal information and location metadata, which took out 23 cases. Their rows were also stripped from the older result files and from `labels_auto.json`, so the totals printed in those older files no longer match their rows. Earlier still, the five gas-station equipment photos (`real-*`) and the BIOS listing photo were removed, which took out 30 cases. All removed images are kept in `trash/removed-test-images/`, which git ignores.
 
-| Metric (cold) | all 57 | easy (19) | medium (26) | hard (12) |
+| Metric (cold) | all 34 | easy (11) | medium (18) | hard (5) |
 |---|---|---|---|---|
-| found_ok | 77.2% | 89.5% | 73.1% | 66.7% |
-| WRONG_found | 3.5% | 0% | 7.7% | 0% |
-| abstain | 19.3% | 10.5% | 19.2% | 33.3% |
-| top1 | 86.0% | 94.7% | 88.5% | 66.7% |
-| p50 cold | 0.41 s | | | |
-| p95 cold | 1.03 s | | | |
-| p50 warm | 45 ms | | | |
+| found_ok | 73.5% | 81.8% | 77.8% | 40.0% |
+| WRONG_found | 2.9% | 0% | 5.6% | 0% |
+| abstain | 23.5% | 18.2% | 16.7% | 60.0% |
+| top1 | 79.4% | 90.9% | 83.3% | 40.0% |
+| p50 cold | 0.19 s | | | |
+| p95 cold | 0.69 s | | | |
+| p50 warm | 12 ms | | | |
 
-This is after the first edge-case iteration (icon glyph extraction, see `edge/NOTES.md`). Before it, found_ok was 75.4%.
+Not comparable with the numbers below: different cases. The previous 57-case set (2026-12-01, `results/gpu_tier1_15img.json`, now trimmed to its 34 web rows) scored found_ok 77.2% and WRONG_found 3.5% overall; on its 34 web cases alone it scored 64.7% and 5.9%, against 73.5% and 2.9% now. All the results below this section were measured on the old 87-case set.
 
 Edge-case set: `bench/labels_edge.json` holds 96 cases on 9 synthetic pages built to break the engine. `bench/edge/NOTES.md` tracks its failure patterns and each fix.
 
