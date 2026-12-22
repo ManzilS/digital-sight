@@ -313,6 +313,7 @@ from llm_providers import is_cloud_ref, resolve, response_text, response_usage, 
 from sight_agent import (  # noqa: E402
     StuckTracker,
     build_system_prompt,
+    confirmation_line,  # noqa: F401  (desktop_run.py reaches it through this module)
     notes_line,
     open_list_under,
     parse_reply,
