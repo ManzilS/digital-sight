@@ -7,6 +7,7 @@ from sight_agent import (
     StuckTracker,
     batch_signature,
     build_system_prompt,
+    confirmation_line,
     notes_line,
     open_list_under,
     parse_reply,
@@ -116,6 +117,21 @@ class TestSightAgent(unittest.TestCase):
         self.assertIsNone(st.should_abort())
         self.assertIn("pivot to a DIFFERENT recovery strategy", st.format_failures())
 
+
+class ConfirmationLineTests(unittest.TestCase):
+    def test_a_new_sent_banner_after_send_is_pointed_out(self):
+        before = [{"label": "Send"}, {"label": "Write your reply"}]
+        after = [{"label": "Inbox"}, {"label": "Message sent."}]
+        line = confirmation_line("Send", after, before)
+        self.assertIn("'Message sent.'", line)
+        self.assertIn("done", line)
+
+    def test_nothing_without_a_final_click_or_a_new_message(self):
+        after = [{"label": "Message sent."}]
+        self.assertEqual(confirmation_line("Inbox", after, []), "")
+        self.assertEqual(confirmation_line(None, after, []), "")
+        self.assertEqual(confirmation_line("Send", after, after), "")  # it was already there
+        self.assertEqual(confirmation_line("Send", [{"label": "Sent"}], []), "")  # the folder, 1 word
 
 if __name__ == "__main__":
     unittest.main()

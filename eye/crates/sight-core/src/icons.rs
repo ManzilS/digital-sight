@@ -794,6 +794,18 @@ fn glyph_corner_ink(bits: &[u16; GLYPH_DIM]) -> f32 {
     hits as f32 / total as f32
 }
 
+/// True when all four outermost glyph lines are inked along most of their middle (9 of the
+/// 12 cells 2..=13): the straight sides of a square or rounded square. A circle touches each
+/// edge line for only about 6 of them.
+fn glyph_has_straight_sides(bits: &[u16; GLYPH_DIM]) -> bool {
+    let on = |r: usize, c: usize| (bits[r] >> (15 - c)) & 1 != 0;
+    let side = |f: &dyn Fn(usize) -> bool| (2..=13).filter(|&i| f(i)).count() >= 9;
+    side(&|i| on(0, i))
+        && side(&|i| on(GLYPH_DIM - 1, i))
+        && side(&|i| on(i, 0))
+        && side(&|i| on(i, GLYPH_DIM - 1))
+}
+
 /// Detect whether a small circular crop (`10..=32 px`) is an unselected (`Some(false)`) or
 /// selected (`Some(true)`) radio button (`○` vs `◉`).
 pub fn detect_radio(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<bool> {
@@ -808,8 +820,9 @@ pub fn detect_radio(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<bool
     if !(0.78..=1.28).contains(&glyph.ink_aspect) {
         return None;
     }
-    // Circles leave the four 3x3 corners mostly empty, unlike square checkboxes.
-    if glyph_corner_ink(&glyph.bits) > 0.14 {
+    // Circles leave the four 3x3 corners mostly empty, unlike square checkboxes; a rounded
+    // square can too, but its sides run straight along the glyph's edges.
+    if glyph_corner_ink(&glyph.bits) > 0.14 || glyph_has_straight_sides(&glyph.bits) {
         return None;
     }
     let mut ring_hits = 0u32;
@@ -860,7 +873,11 @@ pub fn detect_checkbox(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<b
         return None;
     }
     let glyph = extract_glyph(frame, bounds)?;
-    if !(0.78..=1.28).contains(&glyph.ink_aspect) || glyph.border_ink < CHECKBOX_MIN_BORDER_INK {
+    // A 1 px outline inks too little of the border band, but its four straight sides still
+    // say "box" (light-theme rounded checkboxes, returns `2026-12-22_0827` t2).
+    if !(0.78..=1.28).contains(&glyph.ink_aspect)
+        || (glyph.border_ink < CHECKBOX_MIN_BORDER_INK && !glyph_has_straight_sides(&glyph.bits))
+    {
         return None;
     }
     // Circular radio buttons have empty corners; leave them for detect_radio.
@@ -2341,5 +2358,126 @@ mod tests {
             classify_icon_crop(frame.as_view(), b).is_none(),
             "empty checkbox must not be mislabeled as Settings/Maximize"
         );
+    }
+
+    /// A light-theme checkbox with a 4 px corner radius (returns `2026-12-22_0827` t2, the
+    /// "USB-C cable" box). Its corners are as empty as a radio's, so the corner test alone
+    /// called it a radio or nothing; it has straight sides, which a circle doesn't.
+    const ROUNDED_CHECKBOX_LUMA: [[u8; 25]; 24] = [
+        [
+            255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            255, 255, 255, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            255, 255, 255, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 255, 255, 244, 255, 244, 251, 255, 250, 253, 255, 249, 243, 255,
+            246, 255, 255, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 252, 249, 255, 244, 255, 255, 249, 250, 251, 249, 255, 255, 244,
+            255, 249, 252, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 251, 255, 252, 188, 150, 121, 110, 145, 145, 110, 122, 150, 187,
+            251, 255, 252, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 255, 233, 173, 209, 234, 255, 255, 251, 250, 255, 255, 234, 207,
+            171, 233, 255, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 254, 200, 206, 255, 250, 255, 255, 254, 253, 255, 255, 251, 255,
+            203, 200, 255, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 251, 137, 248, 255, 255, 253, 249, 254, 254, 250, 253, 255, 255,
+            246, 138, 253, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 255, 123, 255, 250, 255, 254, 248, 255, 255, 248, 253, 255, 250,
+            255, 123, 255, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 252, 135, 247, 253, 255, 255, 251, 251, 254, 251, 255, 255, 254,
+            249, 136, 250, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 255, 120, 255, 253, 252, 253, 247, 255, 255, 244, 255, 247, 255,
+            255, 123, 255, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 251, 133, 236, 255, 255, 255, 255, 247, 247, 255, 255, 255, 255,
+            237, 132, 252, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 248, 140, 249, 255, 245, 249, 255, 255, 254, 255, 243, 251, 255,
+            254, 136, 250, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 255, 123, 255, 247, 255, 255, 252, 255, 255, 254, 255, 255, 243,
+            255, 121, 255, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 251, 139, 251, 249, 255, 251, 238, 249, 250, 236, 254, 255, 253,
+            248, 141, 250, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 255, 193, 204, 248, 254, 255, 255, 255, 255, 255, 255, 248, 254,
+            199, 197, 253, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 255, 235, 179, 215, 230, 255, 255, 238, 239, 255, 255, 229, 216,
+            178, 236, 255, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 247, 255, 245, 193, 143, 129, 126, 137, 136, 129, 125, 148, 188,
+            250, 255, 248, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            255, 255, 255, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            255, 255, 255, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            255, 255, 255, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            255, 255, 255, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            255, 255, 255, 255, 255, 255, 255, 255,
+        ],
+        [
+            255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            255, 255, 255, 255, 255, 255, 255, 255,
+        ],
+    ];
+
+    fn luma_frame(rows: &[[u8; 25]; 24]) -> RawFrame {
+        let mut frame = RawFrame::solid(25, 24, [255, 255, 255, 255], 100);
+        for (y, row) in rows.iter().enumerate() {
+            for (x, &l) in row.iter().enumerate() {
+                let off = (y * 25 + x) * 4;
+                frame.rgba[off..off + 3].copy_from_slice(&[l, l, l]);
+            }
+        }
+        frame
+    }
+
+    #[test]
+    fn a_rounded_light_checkbox_is_an_unchecked_checkbox_not_a_radio() {
+        let frame = luma_frame(&ROUNDED_CHECKBOX_LUMA);
+        let b = BoundingBox::new(2.0, 2.0, 19.0, 19.0).unwrap();
+        assert_eq!(detect_checkbox(frame.as_view(), b), Some(false));
+        assert_eq!(detect_radio(frame.as_view(), b), None);
     }
 }

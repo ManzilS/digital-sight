@@ -1262,10 +1262,11 @@ fn mark_selected_in_group(elements: &mut [UiElement], frame: RawFrameView<'_>) {
         ) && e.state.and_then(|s| s.checked).is_none()
             && e.label
                 .as_deref()
-                .is_some_and(|l| !l.is_empty() && l.chars().count() <= 14)
+                .is_some_and(|l| !l.is_empty() && l.chars().count() <= 32)
             && (14.0..=64.0).contains(&e.bounds.height)
-            && (14.0..=240.0).contains(&e.bounds.width)
+            && (14.0..=320.0).contains(&e.bounds.width)
     };
+    let short = |e: &UiElement| e.label.as_deref().is_some_and(|l| l.chars().count() <= 14);
     let idx: Vec<usize> = (0..elements.len())
         .filter(|&i| chip(&elements[i]))
         .collect();
@@ -1280,14 +1281,36 @@ fn mark_selected_in_group(elements: &mut [UiElement], frame: RawFrameView<'_>) {
             }
         })
         .collect();
+    // Text pills of different widths ("Wrong item sent", "Defective or damaged": returns
+    // 2026-12-22_0827 t2, clicked 15 more times once chosen) are a group when they sit side by
+    // side: same height, same row, at most 24 px apart, chained.
+    let pill_row = |i: usize| -> Vec<usize> {
+        let mut group = vec![i];
+        let mut k = 0;
+        while k < group.len() {
+            let bk = elements[group[k]].bounds;
+            for &j in &idx {
+                let bj = elements[j].bounds;
+                if !group.contains(&j)
+                    && (bj.height - bk.height).abs() <= 4.0
+                    && (bj.y - bk.y).abs() <= 4.0
+                    && (bj.x - bk.right()).max(bk.x - bj.right()) <= 24.0
+                {
+                    group.push(j);
+                }
+            }
+            k += 1;
+        }
+        group
+    };
     let mut picked = Vec::new();
     for &i in &idx {
         let Some(fi) = fills[i] else { continue };
         let bi = elements[i].bounds;
         // Look-alikes in the same row or column as this chip.
-        let peers: Vec<(i32, i32)> = idx
+        let mut peers: Vec<(i32, i32)> = idx
             .iter()
-            .filter(|&&j| j != i)
+            .filter(|&&j| j != i && short(&elements[i]) && short(&elements[j]))
             .filter(|&&j| {
                 let bj = elements[j].bounds;
                 (bj.width - bi.width).abs() <= 4.0
@@ -1296,6 +1319,13 @@ fn mark_selected_in_group(elements: &mut [UiElement], frame: RawFrameView<'_>) {
             })
             .filter_map(|&j| fills[j])
             .collect();
+        if peers.len() < 3 {
+            peers = pill_row(i)
+                .into_iter()
+                .filter(|&j| j != i)
+                .filter_map(|j| fills[j])
+                .collect();
+        }
         if peers.len() < 3 {
             continue;
         }
@@ -2474,5 +2504,19 @@ mod selected_chip_tests {
         els.truncate(3); // too few to tell a selection from a coloured button
         mark_selected_in_group(&mut els, frame);
         assert!(checked(&els).is_empty());
+    }
+
+    #[test]
+    fn the_filled_pill_in_a_row_of_text_pills_is_marked_selected() {
+        // Widths differ and labels are long, as on the returns page's reason row.
+        let (px, mut els) = row_of_chips(Some(3), [29, 78, 216]);
+        let widths = [30.0, 36.0, 32.0, 38.0, 31.0, 35.0, 33.0];
+        for (e, w) in els.iter_mut().zip(widths) {
+            e.bounds.width = w;
+            e.label = Some(format!("Reason number {}", e.id));
+        }
+        let frame = RawFrameView::new(340, 60, &px).unwrap();
+        mark_selected_in_group(&mut els, frame);
+        assert_eq!(checked(&els), vec![3]);
     }
 }

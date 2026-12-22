@@ -203,6 +203,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     proc, profile, hwnd = open_firefox(url)
     tracker = wb.StuckTracker()
     reclick_up: set[str] = set()  # open lists a re-click scroll found at their bottom
+    prev_els: list[dict] | None = None
+    last_click: str | None = None  # the last click that went through, for confirmation_line
     try:
         wb.focus_window(hwnd)  # also moves it to 140,60 at 1180x860 on the primary monitor
         title = window_title(hwnd)
@@ -215,13 +217,15 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
             obs = drop_browser_chrome(rig.observe())
             els, formatted = wb.select_and_format_scene(obs, prev_obs=prev_obs)
             prev_obs = obs
+            confirmed = wb.confirmation_line(last_click, els, prev_els)
+            prev_els, last_click = els, None
             _save_frame(wb, rig, frames_dir / f"{stem}_s{step:02d}.jpg")
             hint = tracker.hint()
             prompt = (
                 f"Task: {task['prompt']}\nStep {step} of {task['steps']}.\n"
                 f"Done so far: {'; '.join(history) or 'nothing'}\nLast result: {last}\n"
                 f"{wb.notes_line(thoughts)}"
-                f"{(hint + chr(10)) if hint else ''}\n"
+                f"{(hint + chr(10)) if hint else ''}{confirmed}\n"
                 f"Webpage (SightBench):\n{formatted}"
             )
             (frames_dir / f"{stem}_s{step:02d}.txt").write_text(prompt, encoding="utf-8")
@@ -331,6 +335,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                              " scrolled; look for your option among the elements under it)")
                 target_desc = (e.get("label") if e else None) or req.get("text") or req.get("keys") or ""
                 tracker.record(a, target_desc, st, (e or {}).get("role", ""))
+                last_click = target_desc if a == "click" and st == "Done" else None
                 if a == "type":
                     target_lbl = (e.get("label") if e else None) or "focused"
                     history.append(f"type {req.get('text')!r} into {target_lbl!r} -> {st}")

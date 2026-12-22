@@ -310,6 +310,29 @@ def open_list_under(dropdown: dict, els: list[dict]) -> dict | None:
     return opts[0]
 
 
+_FINAL_CLICK = re.compile(r"\b(send|submit|confirm|save|book|reserve|apply|update|finish|complete|place)\b"
+                          r"|\bcancel\s+(my\s+)?(subscription|membership|plan|order)\b", re.I)
+_CONFIRMED = re.compile(r"\b(sent|saved|submitted|confirmed|booked|reserved|cancell?ed|updated|received"
+                        r"|success(ful(ly)?)?|thank(s| you)|all set|is complete)\b", re.I)
+
+
+def confirmation_line(last_click: str | None, els: list[dict], prev_els: list[dict] | None) -> str:
+    """After a click on a Send/Submit/Save-like control, a short message that just appeared and
+    says it worked ("Message sent.") is pointed out, so the model replies done instead of doing
+    the task again (mail_reply `2026-12-22_0827` t2 sent the reply, missed the banner and sent
+    three more). Returns "" when there is no such message."""
+    if not last_click or not _FINAL_CLICK.search(last_click):
+        return ""
+    before = {(e.get("label") or "").strip().lower() for e in (prev_els or [])}
+    for e in els:
+        lbl = (e.get("label") or "").strip()
+        # two words at least: a lone "Sent" is the mail folder, not news of a send
+        if len(lbl.split()) >= 2 and len(lbl) <= 80 and lbl.lower() not in before and _CONFIRMED.search(lbl):
+            return (f"After your click on {last_click!r} the screen now says {lbl!r}. If that "
+                    f"finishes the task, reply \"done\" instead of doing it again.\n")
+    return ""
+
+
 def notes_line(thoughts: list[str], keep: int = 3) -> str:
     """The model's own last few thoughts, so a fact it read on an earlier screen (an order
     number in an email) survives switching to the screen where it is needed. Empty and

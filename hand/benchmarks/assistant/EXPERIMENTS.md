@@ -586,7 +586,7 @@ per-task moves cancel out; the causes below say which are the changes and which 
   Replay of all 508 `0648` frames: first version grouped any same-size icons on the page and
   marked mail's sidebar "4"/"+" and a stray "Hi," icon; requiring row/column alignment left only
   the chosen date (calendar, all seeds), the chosen party size and the picked time slot
-  (restaurant). Eye bench top1 79.4%. Bench: pending.
+  (restaurant). Eye bench top1 79.4%. Bench: `2026-12-22_0827`, below.
 
 ### E22 - Clicking a Dropdown whose list is open scrolls the list (desktop harness)
 
@@ -596,7 +596,7 @@ per-task moves cancel out; the causes below say which are the changes and which 
   (`open_list_under`) becomes a scroll of that list (-5; +5 for that Dropdown once a re-click
   scroll came back NoEffect), and the step result says the list was scrolled instead of closed.
   Headless `run.py` unchanged.
-- Evidence: tests pass. Bench: pending.
+- Evidence: tests pass. Bench: `2026-12-22_0827`, below.
 
 ### E23 - A tall box with its text in the top-left corner is a TextBox (eye)
 
@@ -608,4 +608,69 @@ per-task moves cancel out; the causes below say which are the changes and which 
   28 px of its top and in its upper half, becomes a TextBox.
 - Evidence: replay of 508 `0648` frames, old eye vs new: the only role changes are mail_reply's
   message box (16 frames) and auto_reply's message and signature boxes (108), all Button to
-  TextBox. Eye bench top1 79.4%. Bench: pending.
+  TextBox. Eye bench top1 79.4%. Bench: `2026-12-22_0827`, below.
+
+### Result: E21 - E23 (run `2026-12-22_0827`, gemma-4-e4b at `1289dfa`)
+
+**44/60 (73%, CI 61-83%)**, the same total as `0648`. Weighted 72.0 (76.0): the hard returns
+task fell, the easier tasks rose.
+
+| Task | `0648` | `0827` | Notes |
+|---|---:|---:|---|
+| mail_appointment_lookup | 5 | 4 | t5 answered at step 1 without opening the email (planning) |
+| mail_archive_promo | 3 | 3 | planning, as before |
+| mail_auto_reply | 2 | **4** | message box now a TextBox (E23). t2: the switch was missing from the live element list (it is found when the saved frame is replayed; seed 2 lost it in `0648` too) |
+| store_add_variant | 4 | 5 | |
+| bank_grocery_total | 5 | 5 | |
+| mail_reply | 2 | 3 | t2 now types into the box and sends (E23), but misses the "Message sent." banner and sends three more, failing `sent_once` (E25) |
+| calendar_add_event | 1 | 2 | "18" clicked once more at most (E21). Re-click scrolls fired 14 times (E22); t1 and t4 pass with them. t2 saved with a wrong start, t3 never found 5:30 PM, t5 opened an existing event and never pressed Back |
+| flights_cheapest_nonstop | 3 | 3 | |
+| contacts_update_phone | 5 | 5 | |
+| restaurant_constraints | 5 | 4 | t3 party size 3, not 4 |
+| desktop_return_from_email | 4 | **1** | see below |
+| subscription_cancel | 5 | 5 | |
+
+- Returns: no eye change touched this page in the replay (old and new eye give the same
+  elements on its frames). Two eye gaps it hit are older:
+  - t2: the light-theme item checkboxes (19 px, 1 px outline, 4 px corner radius) come out as
+    `Icon "O"`, so the headphones were never seen ticked (E24).
+  - t2 and t5: the chosen reason pill ("Defective or damaged", solid blue) has no
+    `[selected]`, so the model clicked it 10-15 more times (NoEffect) until out of steps. E21
+    needs same-size chips with short labels; these pills differ in width (E26).
+  - t3 invented "NW-123456" again; t4 typed the number into a label and then scrolled 18 times.
+- Chrome clicks: 0. Stale scrolls: 0.
+
+### E24 - A rounded checkbox with a 1 px outline is a checkbox (eye)
+
+- Why: returns `0827` t2 (above). `detect_checkbox` wants 55% of the glyph's border band
+  inked; a 1 px outline inks 37%, and `detect_radio` rejects it for its corner ink.
+- Change (`icons.rs`): new `glyph_has_straight_sides`: each outermost line of the 16x16 glyph
+  is inked on 9 or more of its middle 12 cells (a circle reaches about 6). `detect_checkbox`
+  accepts a box with straight sides even when the border band is thin; `detect_radio` rejects
+  one. `classify_icon_crop` is unchanged.
+- Evidence: unit test built from the real pixels of the "USB-C cable" box (unchecked
+  checkbox, not a radio). Eye bench top1 79.4% (unchanged). Replay: below. Bench: pending.
+
+### E25 - Point out a "sent / saved / confirmed" message after a final click (planning)
+
+- Why: mail_reply `0827` t2: the reply went out at step 3 ("Message sent." banner), the model
+  went back into the thread and sent three more.
+- Change: `confirmation_line` (`sight_agent.py`), used by `desktop_run.py`: after a click
+  that went through on a Send / Submit / Confirm / Save / Book / Reserve / ... control (or
+  "Cancel subscription"), a new element of two or more words saying sent / saved /
+  submitted / confirmed / booked / cancelled / thank you ... gets one line in the next prompt:
+  the screen now says X; if that finishes the task, reply done. Headless `run.py` unchanged.
+- Evidence: unit tests (banner after Send; nothing after a non-final click, for a banner that
+  was already there, or for the one-word "Sent" folder). Bench: pending.
+
+### E26 - The filled pill in a row of text pills is `[selected]` (eye)
+
+- Why: returns `0827` t2 and t5 (above).
+- Change (`fallback.rs`, `mark_selected_in_group`): chips may have labels up to 32
+  characters and be up to 320 px wide. When a chip has fewer than 3 same-size look-alikes,
+  its group is the chain of chips of the same height (within 4 px), in the same row, at most
+  24 px apart. The same odd-fill test then applies. The same-size rule still needs labels of
+  14 characters or fewer.
+- Evidence: unit test (7 pills of different widths with long labels, one filled blue: only it
+  is marked; a run of 3 still marks nothing). Replay: below. Bench: pending.
+
