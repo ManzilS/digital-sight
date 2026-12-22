@@ -839,7 +839,7 @@ same PC during this run, so its timings are not comparable.
   78%: a link now named "comments" was dropped as a copy of the nav line containing the word.
   `link_on_line` keeps both.
 - Evidence: table above; tuning sites, first pass: 81 names fixed, 1 lost. About 3-4 s more over
-  20 pages. Eye bench top1 79.4%. Bench: pending.
+  20 pages. Eye bench top1 79.4%. Bench: `2026-12-22_1249`, below.
 
 ### E32 - Captions that touch their field; checkboxes and radios found beside captions (eye)
 
@@ -850,7 +850,7 @@ same PC during this run, so its timings are not comparable.
   `find_box_beside` finds a lone 11-26 px box or ring left of a caption from its pixels; a thick
   ring round a light centre is a chosen radio.
 - Evidence: table above; unit test. False checkboxes, radios and switches on the 20 tuning sites:
-  19 before, 19 after (still to fix). Bench: pending.
+  19 before, 19 after (still to fix). Bench: `2026-12-22_1249`, below.
 
 ### E33 - A nameless box over a switch becomes the switch (eye)
 
@@ -859,4 +859,33 @@ same PC during this run, so its timings are not comparable.
   nameless Icon over the switch with higher confidence, and de-duplication kept the Icon.
 - Change: when an unnamed Icon or Button would win over a named Toggle, Checkbox or Radio at the
   same place (IoU >= 0.45), the named control is kept.
-- Evidence: the switch is found on lossless renders of all 5 seeds (4 before). Bench: pending.
+- Evidence: the switch is found on lossless renders of all 5 seeds (4 before). Bench: `2026-12-22_1249`, below.
+
+### Result: E31 - E33 (runs `2026-12-22_1249` and `2026-12-22_1337`, gemma-4-e4b at `51b40b0`)
+
+**Seeds 1-5 (tuned): 52/60 (87%, CI 76-93%)**, weighted 87.2; `1148` had 50/60 (81.4).
+**Seeds 101-105 (never tuned on): 43/60 (72%, CI 59-81%)**, weighted 77.7. First run on these
+seeds, so there is no earlier score to compare it with.
+
+| Task | `1148` | `1249` | unseen `1337` |
+|---|---:|---:|---:|
+| mail_appointment_lookup | 5 | 4 | 2 |
+| mail_archive_promo | 4 | 3 | 1 |
+| mail_auto_reply | 4 | 5 | 4 |
+| store_add_variant | 5 | 5 | 2 |
+| bank_grocery_total | 5 | 5 | 5 |
+| mail_reply | 4 | 5 | 5 |
+| calendar_add_event | 3 | 4 | 3 |
+| flights_cheapest_nonstop | 3 | 3 | 4 |
+| contacts_update_phone | 5 | 5 | 5 |
+| restaurant_constraints | 5 | 5 | 4 |
+| desktop_return_from_email | 2 | 3 | 3 |
+| subscription_cancel | 5 | 5 | 5 |
+
+- mail_auto_reply t2, the trial E33 was for, passes.
+- 50 to 52 is within noise. The intervals of the tuned and unseen scores also overlap, but 9
+  trials is a large gap and most of it is in three tasks (archive, store, lookup), so part of the
+  tuned score is probably fitted to its five variants.
+- The unseen score is the one to quote for "how good is it". Which checks failed there was seen
+  in the summary; the transcripts and frames were not opened. To close the gap, tune on other
+  seeds (6 and up) and keep 101+ for scoring.
