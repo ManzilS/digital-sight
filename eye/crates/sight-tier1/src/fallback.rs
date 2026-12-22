@@ -468,19 +468,59 @@ pub(crate) fn analyze_structural_and_fuse(
         let mut checkbox_sub_box: Option<BoundingBox> = None;
 
         // Detect small square checkboxes and circular radio buttons (10..=32px) before generic icon classification.
-        if label.is_none()
+        // A label that can't be the box's own text doesn't rule it out: OCR reads an empty box
+        // as "0", or a padded crop borrows the caption beside it ("Desk lamp" on a 24 px box).
+        // Seen on returns `2026-12-22_0510` t1: both item checkboxes were Icons, so the model
+        // never ticked one and "Submit" stayed blocked.
+        // A labeled box needs text right beside it, as every checkbox has: without that check
+        // the window's Maximize square (OCR "0") and a title-bar icon became checkboxes.
+        let text_right_of = |b: &BoundingBox| {
+            let cy = b.center().1;
+            roi_spans.iter().any(|sp| {
+                let gap = sp.bounds.x - b.right();
+                (-2.0..=28.0).contains(&gap)
+                    && (sp.bounds.center().1 - cy).abs() <= b.height.max(sp.bounds.height) * 0.75
+                    && sp.text.chars().filter(|c| c.is_alphanumeric()).count() >= 2
+            })
+        };
+        let label_is_borrowed_or_noise = label.as_deref().is_none_or(|l| {
+            let n = l.trim().chars().count();
+            (n <= 2 || n as f32 * 5.0 > bounds.width) && text_right_of(&bounds)
+        });
+        // Its caption: the attached text to the right of the box, if any.
+        let caption_right: Option<String> = {
+            let words: Vec<&str> = attached
+                .iter()
+                .filter(|(b, _, _)| {
+                    b.x >= bounds.x + bounds.width * 0.5 && !span_inside_control(b, &bounds)
+                })
+                .map(|(_, t, _)| t.as_str())
+                .collect();
+            (!words.is_empty()).then(|| words.join(" "))
+        };
+        if label_is_borrowed_or_noise
             && matches!(role, ElementRole::Icon | ElementRole::Button)
             && bounds.width <= 32.0
             && bounds.height <= 32.0
         {
             if let Some(is_checked) = detect_checkbox(frame, bounds) {
                 role = ElementRole::Checkbox;
+                // its caption, else none: a caption beside it is paired further down
+                label = caption_right.clone();
+                elem_state = Some(ElementState {
+                    enabled: true,
+                    checked: Some(is_checked),
+                });
+            } else if let Some(is_checked) = detect_filled_checkbox(frame, bounds) {
+                role = ElementRole::Checkbox;
+                label = caption_right.clone();
                 elem_state = Some(ElementState {
                     enabled: true,
                     checked: Some(is_checked),
                 });
             } else if let Some(is_selected) = detect_radio(frame, bounds) {
                 role = ElementRole::Radio;
+                label = caption_right.clone();
                 elem_state = Some(ElementState {
                     enabled: true,
                     checked: Some(is_selected),
@@ -853,6 +893,19 @@ pub(crate) fn analyze_structural_and_fuse(
                 .map(|l| (i, e.bounds, l.clone(), e.confidence))
         })
         .collect();
+    // A checkbox's caption can also come out as its own Button (the detector boxes the text):
+    // returns `2026-12-22_0510` t1 had Button "Aria wired earbuds" beside an unnamed box.
+    let button_captions: Vec<(usize, BoundingBox, String, f32)> = elements
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.role == ElementRole::Button && e.bounds.height <= 40.0)
+        .filter_map(|(i, e)| {
+            e.label
+                .as_ref()
+                .filter(|l| !l.trim().is_empty())
+                .map(|l| (i, e.bounds, l.clone(), e.confidence))
+        })
+        .collect();
     let elem_centers: Vec<(usize, f32, f32)> = elements
         .iter()
         .enumerate()
@@ -889,7 +942,10 @@ pub(crate) fn analyze_structural_and_fuse(
         let (_, el_cy) = el.bounds.center();
         let mut best: Option<(f32, usize, BoundingBox, &str, f32, bool)> = None;
 
-        for (l_idx, lb, ltext, lconf) in &text_labels {
+        let candidates = text_labels
+            .iter()
+            .chain(button_captions.iter().filter(|_| is_checkbox_or_radio));
+        for (l_idx, lb, ltext, lconf) in candidates {
             if suppressed_labels[*l_idx] {
                 continue;
             }
@@ -1342,6 +1398,90 @@ fn find_field_around(frame: RawFrameView<'_>, span: BoundingBox) -> Option<Bound
 /// Returns its box and whether it is on (knob at the right). Measured on the test mail page:
 /// dark theme page 38, track 63, knob 255; light theme page 255, track 218, knob 255 (the
 /// same as the page, so the knob is only its ring); 42x24 px, 10 px from "Automatic reply".
+/// A checkbox drawn as a solid rounded square (Firefox's native checkbox on a dark page: a
+/// light 14 px square, no outline to speak of), which `detect_checkbox` rejects as all ink.
+/// Plain fill is unchecked; a contrasting mark inside is checked. Page colour must surround
+/// it, and an unchecked one must be grey, so a colour swatch is not a checkbox.
+fn detect_filled_checkbox(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<bool> {
+    let px = |x: i32, y: i32| -> [i32; 3] {
+        let x = x.clamp(0, frame.width as i32 - 1) as u32;
+        let y = y.clamp(0, frame.height as i32 - 1) as u32;
+        let [r, g, b, _] = frame.rgba_at(x, y);
+        [r as i32, g as i32, b as i32]
+    };
+    let luma = |c: [i32; 3]| (299 * c[0] + 587 * c[1] + 114 * c[2]) / 1000;
+    let (x0, y0) = (bounds.x.round() as i32, bounds.y.round() as i32);
+    let (x1, y1) = (
+        x0 + bounds.width.round() as i32 - 1,
+        y0 + bounds.height.round() as i32 - 1,
+    );
+    let bg = (luma(px(x0, y0)) + luma(px(x1, y0)) + luma(px(x0, y1)) + luma(px(x1, y1))) / 4;
+    let ink = |x: i32, y: i32| (luma(px(x, y)) - bg).abs() > 40;
+    let (mut l, mut t, mut r, mut b, mut n) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN, 0);
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            if ink(x, y) {
+                (l, t, r, b, n) = (l.min(x), t.min(y), r.max(x), b.max(y), n + 1);
+            }
+        }
+    }
+    if n == 0 {
+        return None;
+    }
+    let (w, h) = (r - l + 1, b - t + 1);
+    if !(11..=22).contains(&w) || !(11..=22).contains(&h) {
+        return None;
+    }
+    let aspect = w as f32 / h as f32;
+    if !(0.8..=1.25).contains(&aspect) || (n as f32) < 0.8 * (w * h) as f32 {
+        return None;
+    }
+    // Page colour 2 px outside the square all round.
+    let mut ring = 0;
+    let mut ring_bg = 0;
+    for x in (l - 2)..=(r + 2) {
+        for y in [t - 2, b + 2] {
+            ring += 1;
+            ring_bg += i32::from(!ink(x, y));
+        }
+    }
+    for y in (t - 2)..=(b + 2) {
+        for x in [l - 2, r + 2] {
+            ring += 1;
+            ring_bg += i32::from(!ink(x, y));
+        }
+    }
+    if (ring_bg as f32) < 0.9 * ring as f32 {
+        return None;
+    }
+    // Inside, inset 3 px: the fill colour and how much of it a mark covers.
+    let mut lumas = Vec::new();
+    let mut sat_sum = 0;
+    for y in (t + 3)..=(b - 3) {
+        for x in (l + 3)..=(r - 3) {
+            let c = px(x, y);
+            lumas.push(luma(c));
+            sat_sum += c.iter().max().unwrap() - c.iter().min().unwrap();
+        }
+    }
+    if lumas.len() < 16 {
+        return None;
+    }
+    let mut sorted = lumas.clone();
+    sorted.sort_unstable();
+    let fill = sorted[sorted.len() / 2];
+    let marked =
+        lumas.iter().filter(|&&v| (v - fill).abs() > 60).count() as f32 / lumas.len() as f32;
+    let grey = sat_sum / lumas.len() as i32 <= 40;
+    if marked < 0.04 && grey {
+        Some(false)
+    } else if (0.08..=0.5).contains(&marked) {
+        Some(true)
+    } else {
+        None
+    }
+}
+
 fn find_switch_beside(
     frame: RawFrameView<'_>,
     caption: BoundingBox,
@@ -2045,6 +2185,55 @@ mod switch_tests {
             height: 16.0,
         };
         assert!(find_switch_beside(frame, caption).is_none());
+    }
+
+    /// A 14 px rounded square of `fill` on a dark page, with an optional dark tick inside, and
+    /// the 24x21 detector box around it.
+    fn page_with_filled_box(fill: [u8; 3], tick: bool) -> (Vec<u8>, BoundingBox) {
+        let (w, h) = (60u32, 40u32);
+        let mut px = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let (ix, iy) = (x as i32 - 20, y as i32 - 12); // square at 20..34, 12..26
+                let inside = (0..14).contains(&ix) && (0..14).contains(&iy);
+                let corner = (ix == 0 || ix == 13) && (iy == 0 || iy == 13);
+                let mark = tick && (4..10).contains(&ix) && (5..9).contains(&iy);
+                let c = if inside && !corner {
+                    if mark {
+                        [20, 20, 30]
+                    } else {
+                        fill
+                    }
+                } else {
+                    [17, 24, 39]
+                };
+                px.extend_from_slice(&[c[0], c[1], c[2], 255]);
+            }
+        }
+        let b = BoundingBox {
+            x: 15.0,
+            y: 8.0,
+            width: 24.0,
+            height: 21.0,
+        };
+        (px, b)
+    }
+
+    #[test]
+    fn a_solid_light_square_is_an_unchecked_checkbox_and_a_ticked_one_is_checked() {
+        let (px, b) = page_with_filled_box([235, 235, 235], false);
+        let frame = RawFrameView::new(60, 40, &px).unwrap();
+        assert_eq!(detect_filled_checkbox(frame, b), Some(false));
+        let (px, b) = page_with_filled_box([120, 170, 250], true);
+        let frame = RawFrameView::new(60, 40, &px).unwrap();
+        assert_eq!(detect_filled_checkbox(frame, b), Some(true));
+    }
+
+    #[test]
+    fn a_plain_colour_swatch_is_not_a_checkbox() {
+        let (px, b) = page_with_filled_box([200, 40, 40], false);
+        let frame = RawFrameView::new(60, 40, &px).unwrap();
+        assert_eq!(detect_filled_checkbox(frame, b), None);
     }
 }
 
