@@ -464,3 +464,76 @@ Also found while replaying (not counted above):
   Live repro: the three + clicks now return Done (dirty tile 352,384). Eye tests pass; eye
   bench top1 79.4%. Risk to watch: more sensitive to a blinking caret (could turn a NoEffect
   into Done). Bench: **pending**.
+
+### Result: E14 - E17 (run `2026-12-22_0510`, gemma-4-e4b at `f80691b`)
+
+**40/60 (CI 54-77%), same total as `0325`.** Easy 10 -> 10, medium 20 -> 20, hard 10 -> 10. The
+per-task moves cancel out; the causes below say which are the changes and which are not.
+
+| Task | `0325` (E1-E13) | `0510` (+E14-E17) | Change targeted by |
+|---|---:|---:|---|
+| mail_appointment_lookup | 5/5 | 5/5 | |
+| mail_archive_promo | 2/5 | 3/5 | (none) - t1 and t4 clicked **Firefox's Refresh** (see E19) |
+| mail_auto_reply | 3/5 | 2/5 | |
+| store_add_variant | 2/5 | **4/5** | E17: kept. "+" clicks now return Done; t4 never picked a size |
+| bank_grocery_total | 5/5 | 5/5 | |
+| mail_reply | 5/5 | 3/5 | t2 opened "Dana White." (a decoy sender); t3 typed into nothing and looped Reply/Send |
+| calendar_add_event | 0/5 | 0/5 | E15: **fired but every redirected scroll was Stale** (see E18) |
+| flights_cheapest_nonstop | 3/5 | 3/5 | |
+| contacts_update_phone | 5/5 | 5/5 | |
+| restaurant_constraints | 4/5 | 3/5 | |
+| desktop_return_from_email | 1/5 | 2/5 | E14 + E16: partly (below) |
+| subscription_cancel | 5/5 | 5/5 | |
+
+- E17 (sub-block tile diff) kept: store 2 -> 4/5. No sign of the feared caret-blink false Done.
+- E15 fired (`scrolled_list_of` in t1, t3, t4) but the hand answered **Stale** each time: the
+  redirect sent a bounds-only target, which the hand accepts only on the exact frame revision,
+  and the open list's frame had moved on by then. Fixed in E18.
+- Calendar t2 died for another reason: the eye named Firefox's new-tab "+" `Icon "Add"`, the
+  model clicked it, a blank tab opened, and the window gate refused the next 20 actions. Fixed in E19.
+- Returns (E14/E16): t1 now reads the number, opens Returns, types it, finds the order and
+  picks the reason, then clicks "Submit" 14 times (NoEffect): the page says "Choose at least one
+  item", and the two item checkboxes came out as `Icon "0"` / `Icon "ng"` with their captions
+  as Buttons. Fixed in E20. t3/t5 still went back to Mail (t3 typed "10000"; t5 typed a
+  made-up "NW-123456"), so E14 does not stop the model inventing a number. 1 -> 2/5.
+- mail_reply / restaurant / auto_reply drops: different first steps at temperature 0 with the
+  extra notes line (E14 changes every prompt); no hand or eye failure in those trials.
+
+### E18 - The open-list scroll aims at the option by name, not by bounds (hand glue)
+
+- Why: E15's redirected scrolls were all Stale in `0510` ("the bounds target is for a different
+  frame"). A bounds-only target is only valid on the revision the agent saw.
+- Change: `desktop_run.py` and `web_bench/run.py` send the option's id/label/role/bounds (as a
+  normal click does), so the hand can find it again on a newer frame; bounds-only stays for
+  synthetic elements.
+- Bench: **pending**.
+
+### E19 - Desktop runs hide Firefox's own controls from the element list (harness)
+
+- Why: `0510`: calendar t2 clicked the new-tab "+" (read as "Add") and lost the trial to a blank
+  tab; mail_archive_promo t1 and t4 clicked "Refresh", which reloads Mail and drops what was
+  archived (both failed); calendar t5 opened the Firefox menu 4 times. 25 chrome clicks in
+  `0510`, 2 in `0325`. The tasks never need the tab strip, address bar or bookmarks bar.
+- Change: `drop_browser_chrome()` in `desktop_run.py` removes elements whose centre is less than
+  108 px below the window top (Firefox's tab strip + address bar + bookmarks/notification bar)
+  before the scene is formatted. The page starts at 112-126 px. The frames still show it.
+- Evidence: unit test `BrowserChromeTest`. Bench: **pending**.
+
+### E20 - Firefox's solid checkboxes, and checkbox captions from Buttons (eye)
+
+- Why: returns `0510` t1 (above): the checkboxes are solid light 14 px rounded squares (Firefox
+  native, dark page). `detect_checkbox` rejects them (all ink, no outline), and it only ran on
+  boxes with no label, while OCR had read them as "0" or borrowed the caption ("Desk lamp").
+- Change (`fallback.rs`): the checkbox/radio test also runs on a <=32 px box whose label is
+  noise (<=2 chars) or too long to be its own text; the box keeps the caption to its right as
+  its label. New `detect_filled_checkbox`: an 11-22 px solid square, page colour all round,
+  grey fill = unchecked, a contrasting mark inside (8-50%) = checked. An unnamed checkbox can
+  take a short Button right beside it as its caption (the Button is folded in).
+- Evidence: on the saved t1 frame both items are now `Checkbox [unchecked]` ("Desk lamp"
+  named; the other caption isn't in the replay's OCR at all). Unit tests: unchecked, ticked,
+  red swatch rejected. Replay of 281 `0510` frames, old eye vs new: first version also made
+  the window's Maximize square (OCR "0") and Firefox's tab-search icon checkboxes (26 frames);
+  a labeled box now also needs OCR text within 28 px to its right. Final diff: 33 changed
+  elements, all real checkboxes (returns items in t1-t5 incl. "Aria wireless headphones",
+  restaurant "Send me news and offers"), nothing else. Eye bench top1 79.4% (unchanged).
+  Bench: **pending**.
