@@ -675,6 +675,19 @@ pub(crate) fn analyze_structural_and_fuse(
         }
     }
 
+    // Switches (pill + round knob) next to a short caption. The single-class detector folds them
+    // into the surrounding row ("Automatically reply ... Automatic reply ..."), so an agent
+    // could not find or click them. Found from pixels beside each caption instead.
+    let switches: Vec<(BoundingBox, bool, String, BoundingBox)> = roi_spans
+        .iter()
+        .filter(|sp| {
+            let words = sp.text.split_whitespace().count();
+            (1..=5).contains(&words) && (8.0..=32.0).contains(&sp.bounds.height)
+        })
+        .filter_map(|sp| {
+            find_switch_beside(frame, sp.bounds).map(|(b, on)| (b, on, sp.text.clone(), sp.bounds))
+        })
+        .collect();
     // Emit remaining unattached text spans as TextLabel elements.
     let mut next_id = elements.len();
     for (s_idx, span) in roi_spans.into_iter().enumerate() {
@@ -705,6 +718,41 @@ pub(crate) fn analyze_structural_and_fuse(
             provenance: TierLevel::T1Onnx,
             state: None,
             parts: Vec::new(),
+            group: None,
+            region: None,
+        };
+        if elem.validate().is_ok() {
+            elements.push(elem);
+            next_id += 1;
+        }
+    }
+
+    for (bounds, on, text, text_bounds) in switches {
+        if elements.iter().any(|e| {
+            matches!(
+                e.role,
+                ElementRole::Toggle | ElementRole::Checkbox | ElementRole::Radio
+            ) && e.bounds.iou(&bounds) > 0.3
+        }) {
+            continue;
+        }
+        let elem = UiElement {
+            id: format!("t1:{next_id}"),
+            role: ElementRole::Toggle,
+            label: Some(text.clone()),
+            bounds,
+            safe_point: bounds.safe_interior_point(1.0),
+            calibrated: None,
+            confidence: 0.80,
+            provenance: TierLevel::T1Onnx,
+            state: Some(ElementState {
+                enabled: true,
+                checked: Some(on),
+            }),
+            parts: vec![
+                ElementPart::new(PartKind::Control, None, bounds),
+                ElementPart::new(PartKind::Text, Some(text), text_bounds),
+            ],
             group: None,
             region: None,
         };
@@ -1117,6 +1165,104 @@ fn has_field_border(frame: RawFrameView<'_>, bounds: BoundingBox) -> bool {
     left_side && band_has_rule(bounds.y) && band_has_rule(bounds.bottom())
 }
 
+/// A switch (rounded track with a round knob at one end) just left or right of a caption.
+/// Returns its box and whether it is on (knob at the right). Measured on the test mail page:
+/// dark theme page 38, track 63, knob 255; light theme page 255, track 218, knob 255 (the
+/// same as the page, so the knob is only its ring); 42x24 px, 10 px from "Automatic reply".
+fn find_switch_beside(
+    frame: RawFrameView<'_>,
+    caption: BoundingBox,
+) -> Option<(BoundingBox, bool)> {
+    let luma = |x: i32, y: i32| -> i32 {
+        let x = x.clamp(0, frame.width as i32 - 1) as u32;
+        let y = y.clamp(0, frame.height as i32 - 1) as u32;
+        let [r, g, b, _] = frame.rgba_at(x, y);
+        (299 * r as i32 + 587 * g as i32 + 114 * b as i32) / 1000
+    };
+    let cy = caption.center().1.round() as i32;
+    let try_side = |dir: i32| -> Option<(BoundingBox, bool)> {
+        // Start in the gap between caption and switch; that pixel is the page colour.
+        let start = if dir < 0 {
+            caption.x as i32 - 3
+        } else {
+            caption.right() as i32 + 3
+        };
+        let bg = luma(start, cy);
+        let differs = |x: i32, y: i32| (luma(x, y) - bg).abs() > 10;
+        // Rows within 14 px of the caption's middle where column x is not page colour.
+        let col_hits = |x: i32| (cy - 14..=cy + 14).filter(|&y| differs(x, y)).count() as i32;
+        // Walk outwards to the first column holding non-page pixels, within 24 px.
+        let mut x = start;
+        let mut steps = 0;
+        while col_hits(x) < 3 {
+            x += dir;
+            steps += 1;
+            if steps > 24 || x <= 1 || x >= frame.width as i32 - 2 {
+                return None;
+            }
+        }
+        let near = x;
+        // Then on to where whole columns are page colour again for 3 px.
+        let mut far = x;
+        let mut gap = 0;
+        let mut len = 0;
+        while len < 90 {
+            x += dir;
+            len += 1;
+            if x <= 1 || x >= frame.width as i32 - 2 {
+                return None;
+            }
+            if col_hits(x) > 0 {
+                far = x;
+                gap = 0;
+            } else {
+                gap += 1;
+                if gap > 2 {
+                    break;
+                }
+            }
+        }
+        let (xl, xr) = if dir < 0 { (far, near) } else { (near, far) };
+        let w = xr - xl + 1;
+        if !(26..=72).contains(&w) {
+            return None;
+        }
+        // Height: the band of rows around the middle that hold a non-page pixel in [xl, xr].
+        let row_hit = |y: i32| (xl..=xr).any(|x| differs(x, y));
+        let (mut top, mut bot) = (cy, cy);
+        while top > cy - 24 && row_hit(top - 1) {
+            top -= 1;
+        }
+        while bot < cy + 24 && row_hit(bot + 1) {
+            bot += 1;
+        }
+        let h = bot - top + 1;
+        if !(12..=36).contains(&h) || top <= cy - 24 || bot >= cy + 24 {
+            return None;
+        }
+        let aspect = w as f32 / h as f32;
+        if !(1.4..=2.7).contains(&aspect) {
+            return None;
+        }
+        // Rounded ends: the outermost columns cover fewer rows than the height.
+        let cover = |x: i32| (top..=bot).filter(|&y| differs(x, y)).count() as i32;
+        if cover(xl + 1) * 4 > h * 3 || cover(xr - 1) * 4 > h * 3 {
+            return None;
+        }
+        // The knob is the lighter end: compare the quarter points of the middle row.
+        let mid_y = (top + bot) / 2;
+        let q1 = luma(xl + w / 4, mid_y);
+        let q3 = luma(xr - w / 4, mid_y);
+        if (q1 - q3).abs() < 25 {
+            return None;
+        }
+        let on = q3 > q1;
+        let b = BoundingBox::new(xl as f32, top as f32, w as f32, h as f32).ok()?;
+        Some((b, on))
+    };
+    try_side(-1).or_else(|| try_side(1))
+}
+
 fn refine_single_class_role(
     bounds: BoundingBox,
     initial: ElementRole,
@@ -1506,5 +1652,78 @@ mod field_border_tests {
         assert!(has_field_border(frame, bx(38.0, 18.0, 300.0, 44.0)));
         assert!(!has_field_border(frame, bx(38.0, 78.0, 300.0, 44.0)));
         assert!(!has_field_border(frame, bx(38.0, 140.0, 300.0, 40.0)));
+    }
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::*;
+
+    /// A 42x24 capsule at (x0, y0) with a radius-9 knob at the left or right end.
+    fn page_with_switch(page: u8, track: u8, knob: u8, on: bool) -> (Vec<u8>, BoundingBox) {
+        let (w, h) = (300u32, 80u32);
+        let (x0, y0) = (40.0f32, 28.0f32);
+        let mut px = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let seg_x = fx.clamp(x0 + 12.0, x0 + 30.0);
+                let in_track = ((fx - seg_x).powi(2) + (fy - (y0 + 12.0)).powi(2)).sqrt() <= 12.0;
+                let kx = if on { x0 + 30.0 } else { x0 + 12.0 };
+                let in_knob = ((fx - kx).powi(2) + (fy - (y0 + 12.0)).powi(2)).sqrt() <= 9.0;
+                let v = if in_knob {
+                    knob
+                } else if in_track {
+                    track
+                } else {
+                    page
+                };
+                px.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        let caption = BoundingBox {
+            x: x0 + 52.0,
+            y: y0 + 4.0,
+            width: 110.0,
+            height: 16.0,
+        };
+        (px, caption)
+    }
+
+    #[test]
+    fn finds_a_switch_beside_its_caption_and_reads_on_or_off_in_both_themes() {
+        for (page, track, knob) in [(38u8, 63u8, 255u8), (255, 218, 255)] {
+            for on in [false, true] {
+                let (px, caption) = page_with_switch(page, track, knob, on);
+                let frame = RawFrameView::new(300, 80, &px).unwrap();
+                let (b, read_on) =
+                    find_switch_beside(frame, caption).expect("switch beside caption");
+                assert_eq!(read_on, on, "page {page} on {on}");
+                assert!(
+                    (b.x - 40.0).abs() <= 2.0 && (b.width - 42.0).abs() <= 3.0,
+                    "{b:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_square_button_beside_a_caption_is_not_a_switch() {
+        let (w, h) = (300u32, 80u32);
+        let mut px = vec![38u8; (w * h * 4) as usize];
+        for y in 28..52u32 {
+            for x in 40..82u32 {
+                let i = ((y * w + x) * 4) as usize;
+                px[i..i + 3].copy_from_slice(&[90, 90, 90]);
+            }
+        }
+        let frame = RawFrameView::new(w, h, &px).unwrap();
+        let caption = BoundingBox {
+            x: 92.0,
+            y: 32.0,
+            width: 110.0,
+            height: 16.0,
+        };
+        assert!(find_switch_beside(frame, caption).is_none());
     }
 }

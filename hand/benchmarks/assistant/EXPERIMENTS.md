@@ -266,3 +266,22 @@ Also found while replaying (not counted above):
     "Tab Bar".
   - Eye bench top1 79.4% before and after. 1 new unit test; all eye tests pass.
 - Bench: **pending** (next run, after E6-E8's run `bgbpfi7dg` finishes).
+
+### E10. Find switches from pixels beside their caption
+
+- File: `eye/crates/sight-tier1/src/fallback.rs` (`find_switch_beside`, run on every 1-5 word
+  text line; adds a `Toggle` with the caption as label and `[checked]`/`[unchecked]`).
+- Why: mail_auto_reply failed `enabled` in 5/5 trials of both `2253` and `0026`. The detector
+  boxed the description, the switch and the next caption as one 670x148 Button ("Automatically
+  reply ... Automatic reply Auto-reply message"); clicking its centre hit nothing (NoEffect
+  5 times in t1). The switch itself was never an element.
+- Rule: walk out from the caption's side (left first, then right, within 24 px) to the first
+  non-page column; the shape must be 26-72 x 12-36 px, aspect 1.4-2.7, with rounded ends
+  (end columns cover < 75% of the height). On/off: the lighter quarter point is the knob.
+  First try failed on the light theme (t2-t3): the knob there is page-white, so the walk
+  stopped at it; now whole columns are tested and gaps up to 2 px are crossed.
+- Evidence before the bench: found in all 5 auto-reply trials (dark and light), at the
+  switch's exact pixels, `[unchecked]`; 0 toggles found in 105 frames of the other 11 tasks
+  (two runs). Eye bench top1 79.4% before and after. 2 new unit tests (on/off in both
+  themes; a square box is not a switch).
+- Bench: **pending** (with E9).
