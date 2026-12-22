@@ -187,6 +187,17 @@ Also found while replaying (not counted above):
   its COCO weights in Colab (`eye/tools/distill/colab_rtdetr.ipynb`).
 - Status: dataset being captured.
 
+- Training log (2026-12-22): first two starts crashed at the end of epoch 0/1 in evaluation
+  (`'COCO' object has no attribute 'getAnns'`; faster-coco-eval 1.7+ calls it on RT-DETR's
+  ground truth). Pinned 1.6.8 in the notebook; resumed from last.pth. Val mAP@[.5:.95] by
+  epoch: 0.226 (2), 0.320 (3), 0.395 (4), 0.463 (5).
+- Interim look at epoch 5 (exported locally with `export_eye.py`, same as notebook cell 7;
+  ONNX vs PyTorch max diff 0.007): on the auto-reply and store frames it finds the Toggle
+  (319,355 43x24) and shoe size 9, which the single-class detector never boxed. Problems:
+  Firefox's own toolbar gets Radio/Checkbox boxes (the URL bar is a "Radio"), there is no
+  browser chrome in the training data; section headings ("Out of office", "Danger zone") come
+  out as Button; the quantity stepper is one box. Not used for any bench yet.
+
 ### E6. Typing into a named field replaces its text (hand `type` gets `replace`)
 
 - Files: `hand/crates/sight-hand/src/{protocol.rs,reflex.rs}` (new `replace` flag: click, ctrl+a,
