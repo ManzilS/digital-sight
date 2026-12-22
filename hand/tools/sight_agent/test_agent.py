@@ -7,6 +7,8 @@ from sight_agent import (
     StuckTracker,
     batch_signature,
     build_system_prompt,
+    notes_line,
+    open_list_under,
     parse_reply,
     screen_fingerprint,
     strip_premature_done,
@@ -138,3 +140,34 @@ class DropdownRepeatHintTest(unittest.TestCase):
         t.record("click", "Save", "Done", "Button")
         self.assertIn("twice in a row", t.hint())
         self.assertNotIn('"scroll"', t.hint())
+
+
+class NotesLineTest(unittest.TestCase):
+    def test_empty_gives_nothing(self):
+        self.assertEqual(notes_line([]), "")
+        self.assertEqual(notes_line(["", "  "]), "")
+
+    def test_keeps_last_three_distinct_oldest_first(self):
+        line = notes_line(["a", "Order is NW-1", "b", "b", "c"])
+        self.assertEqual(line, "Your earlier notes (oldest first): Order is NW-1 | b | c\n")
+
+    def test_fact_survives_screen_switch(self):
+        line = notes_line(["I found the order number (Nw-594970).", "Open the Returns app."])
+        self.assertIn("Nw-594970", line)
+
+
+def _el(role, x, y, w=150, h=30, label=""):
+    return {"role": role, "label": label, "bounds": {"x": x, "y": y, "width": w, "height": h}}
+
+
+class OpenListUnderTest(unittest.TestCase):
+    def test_scroll_goes_to_the_first_option_of_an_open_list(self):
+        dd = _el("Dropdown", 270, 502, 154, 38, "Choose start time")
+        opts = [_el("Button", 275, 548 + 34 * i, 120, 28, f"{7 + i}:00 AM") for i in range(6)]
+        els = [_el("Dropdown", 433, 502, 148, 38), dd, *reversed(opts)]
+        self.assertIs(open_list_under(dd, els), opts[0])
+
+    def test_closed_dropdown_with_one_button_below_has_no_list(self):
+        dd = _el("Dropdown", 270, 502, 154, 38)
+        els = [dd, _el("Button", 270, 558, 107, 38, "Save event"), _el("Button", 386, 558, 78, 38)]
+        self.assertIsNone(open_list_under(dd, els))

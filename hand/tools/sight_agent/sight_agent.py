@@ -286,6 +286,46 @@ def batch_signature(batch: list[dict], els: list[dict]) -> str:
     return " -> ".join(segs)
 
 
+def open_list_under(dropdown: dict, els: list[dict]) -> dict | None:
+    """The first option of a Dropdown's open list: three or more elements stacked right under
+    it, inside its width. A scroll the model aims at the Dropdown itself only scrolls the page
+    (or nothing); over an option it moves the list. None when no list is open."""
+    b = dropdown.get("bounds") or {}
+    try:
+        x0, x1 = b["x"], b["x"] + b["width"]
+        bottom = b["y"] + b["height"]
+    except (KeyError, TypeError):
+        return None
+    opts = []
+    for o in els:
+        ob = o.get("bounds") or {}
+        if o is dropdown or "x" not in ob or o.get("role") not in ("Button", "TextLabel", "Icon", "Radio", "Checkbox"):
+            continue
+        cx = ob["x"] + ob["width"] / 2
+        if x0 <= cx <= x1 and bottom - 4 <= ob["y"] <= bottom + 400:
+            opts.append(o)
+    opts.sort(key=lambda o: o["bounds"]["y"])
+    if len(opts) < 3 or opts[0]["bounds"]["y"] > bottom + 40:
+        return None
+    return opts[0]
+
+
+def notes_line(thoughts: list[str], keep: int = 3) -> str:
+    """The model's own last few thoughts, so a fact it read on an earlier screen (an order
+    number in an email) survives switching to the screen where it is needed. Empty and
+    repeated thoughts are dropped; returns "" when there is nothing to carry."""
+    picked: list[str] = []
+    for t in reversed(thoughts):
+        t = (t or "").strip()
+        if t and t not in picked:
+            picked.append(t)
+        if len(picked) == keep:
+            break
+    if not picked:
+        return ""
+    return "Your earlier notes (oldest first): " + " | ".join(reversed(picked)) + "\n"
+
+
 class StuckTracker:
     """Episodic attempt & failure memory: tracks what was tried, why it failed, prevents
     repeating exhausted approaches, and triggers graceful user notification when stuck."""
@@ -512,6 +552,7 @@ def run_goal(
     )
 
     history: list[str] = []
+    thoughts: list[str] = []
     tracker = StuckTracker(gate_mode=gate_mode)
     last = "none yet"
     prev_obs = None
@@ -545,6 +586,7 @@ def run_goal(
                 f"Goal: {goal}\nStep {step} of {max_steps}.\n"
                 f"Done so far: {'; '.join(history[-12:]) or 'nothing'}\n"
                 f"Last result: {last}\n"
+                f"{notes_line(thoughts)}"
                 f"{(failures_block + chr(10)) if failures_block else ''}"
                 f"{(hint + chr(10)) if hint else ''}\n"
                 f"Screen:\n{formatted}"
@@ -587,6 +629,7 @@ def run_goal(
 
             batch = strip_premature_done(reply.get("actions") or [], els)
             thought = (reply.get("thought") or "")[:180]
+            thoughts.append(thought)
             finished = False
             step_results: list[dict] = []
 

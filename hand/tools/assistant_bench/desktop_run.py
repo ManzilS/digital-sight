@@ -178,6 +178,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     url = f"http://127.0.0.1:{server.port}/{task['page']}"
     run = {"task": task["id"], "actions": [], "invalid": 0, "gate_hits": 0}
     history: list[str] = []
+    thoughts: list[str] = []
     last = "none yet"
     prev_obs = None
     start = time.time()
@@ -203,6 +204,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
             prompt = (
                 f"Task: {task['prompt']}\nStep {step} of {task['steps']}.\n"
                 f"Done so far: {'; '.join(history) or 'nothing'}\nLast result: {last}\n"
+                f"{wb.notes_line(thoughts)}"
                 f"{(hint + chr(10)) if hint else ''}\n"
                 f"Webpage (SightBench):\n{formatted}"
             )
@@ -216,6 +218,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 log(entry)
                 continue
             thought = (reply.get("thought") or "")[:400]
+            thoughts.append(thought)
             batch = wb.strip_premature_done(reply.get("actions") or [], els)
             finished = False
             for b_idx, act_item in enumerate(batch):
@@ -272,6 +275,10 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     req["keys"] = act_item.get("keys") or ""
                 if a == "scroll":
                     req["scroll"] = act_item.get("amount") or -5
+                    opt = wb.open_list_under(e, els) if e and e.get("role") == "Dropdown" else None
+                    if opt:  # scroll the open list, not the closed Dropdown's button
+                        req["target"] = {"bounds": opt["bounds"], "rev": rev}
+                        entry["scrolled_list_of"] = e.get("label")
                 wb.focus_window(hwnd)
                 res = rig.act(req) or {}
                 st = res.get("status", "Error")
