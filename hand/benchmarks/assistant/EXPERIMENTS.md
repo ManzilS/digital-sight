@@ -234,3 +234,35 @@ Also found while replaying (not counted above):
   look again. Clicking the Dropdown itself again only closes the list."
 - Bench: **pending**. E6, E7 and E8 run together (one 1.5 h run instead of three); each targets
   different tasks (contacts / restaurant+store / calendar), so they are read per task.
+
+### E9. Eye roles on dark pages: fields are TextBox, centred buttons are not Dropdowns
+
+- File: `eye/crates/sight-tier1/src/fallback.rs`.
+- Why: desktop_return_from_email failed 5/5 in `2026-12-22_0026`. In t1 the model knew the
+  order number (NW-453164) but never typed it: the eye showed the order field as
+  `Button "NW-000000"` and the yellow "Find order" button as `Dropdown`. It went back and
+  forth between Mail and Returns for 22 steps. The same `Button` role was on the calendar
+  title field and the contacts fields (E2 analysis).
+- Causes found:
+  1. A TextBox became Button when its HSV saturation was >= 0.22. A dark input such as
+     rgb(22,33,58) has saturation 0.62 at value 0.23, so every dark-page field was a Button.
+  2. The chevron check read the end of a centred caption ("...er" of "Find order") as a
+     down-arrow.
+  3. An empty field's caption 1 px above it ("Full name") was outside the 2..42 px window, so
+     the line above that (the flight summary) was taken as the field's label.
+- Rules now:
+  1. "Filled colored" needs value >= 0.40 as well. A wide TextBox-shaped box is a field
+     only if it has a drawn border: a line across its top, its bottom and down its left side
+     (`has_field_border`). Without that left side, table rows passed; without the border
+     test at all, sidebar links (Month, Tasks, All contacts) became TextBox.
+  2. No chevron when a caption >= 30% of the box width sits centred (within 12%).
+  3. Captions above a field from -4 px.
+- Evidence before the bench, by replaying frames before (`wt_e8` build) and after:
+  - The returns order field, calendar title, contacts name/phone/email, flights
+    "Full name" and date, and the mail subject are now TextBox (with the right label).
+  - "Find order", "Pay balance" and "Save for later" are now Button, no longer Dropdown.
+  - Bank table cells and sidebar links are unchanged (Button).
+  - Remaining wart: Firefox's active tab title (bordered) now reads TextBox, under
+    "Tab Bar".
+  - Eye bench top1 79.4% before and after. 1 new unit test; all eye tests pass.
+- Bench: **pending** (next run, after E6-E8's run `bgbpfi7dg` finishes).

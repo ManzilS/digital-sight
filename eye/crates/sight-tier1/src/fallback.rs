@@ -554,8 +554,13 @@ pub(crate) fn analyze_structural_and_fuse(
         // - Plain horizontal text links (aspect >= 2.2) with a text label are Button, not Icon.
         let wide_white_input =
             bounds.width >= 200.0 && hsv.mean_saturation < 0.12 && hsv.mean_value > 0.85;
+        // Saturation only means "colored" on a lit surface: a dark-theme input such as
+        // rgb(22,33,58) has HSV saturation 0.62 at value 0.23. Without the value floor every
+        // text field on a dark page read as a Button (returns order number, calendar title).
+        let filled_colored = hsv.mean_saturation >= 0.22 && hsv.mean_value >= 0.40;
         if role == ElementRole::TextBox
-            && (hsv.mean_saturation >= 0.22
+            && (filled_colored
+                || (!wide_white_input && !has_field_border(frame, bounds))
                 || (!wide_white_input
                     && label.is_some()
                     && attached.len() == 1
@@ -567,10 +572,16 @@ pub(crate) fn analyze_structural_and_fuse(
             role = ElementRole::Button;
         }
         // Detect closed <select> / combo-box dropdowns via right-edge downward chevron or "Select ..." label.
+        // A select left-aligns its value; a button centres its caption. A centred caption that
+        // reaches the right-hand strip ("Find order") is letters, not a chevron.
+        let centred_caption = attached.iter().any(|(b, _, _)| {
+            b.width >= bounds.width * 0.30
+                && (b.center().0 - bounds.center().0).abs() <= bounds.width * 0.12
+        });
         if matches!(role, ElementRole::TextBox | ElementRole::Button)
             && bounds.width >= 80.0
             && (22.0..=58.0).contains(&bounds.height)
-            && (detect_dropdown_chevron(frame, bounds)
+            && ((!centred_caption && detect_dropdown_chevron(frame, bounds))
                 || label.as_deref().is_some_and(|l| {
                     let t = l.trim();
                     let lower = t.to_ascii_lowercase();
@@ -765,8 +776,10 @@ pub(crate) fn analyze_structural_and_fuse(
             if is_above_target {
                 let v_gap = el.bounds.y - lb.bottom();
                 let x_diff = (el.bounds.x - lb.x).abs();
-                if (2.0..=42.0).contains(&v_gap) && x_diff <= 36.0 {
-                    let dist = v_gap + x_diff * 0.5;
+                // From -4: detector boxes are a few px loose, and a caption 1 px above its field
+                // ("Full name") otherwise lost to the line above it (the flight summary).
+                if (-4.0..=42.0).contains(&v_gap) && x_diff <= 36.0 {
+                    let dist = v_gap.max(0.0) + x_diff * 0.5;
                     if best.is_none_or(|(bd, ..)| dist < bd) {
                         best = Some((dist, *l_idx, *lb, ltext.as_str(), *lconf, false));
                     }
@@ -1048,6 +1061,60 @@ fn strip_leading_widget_glyph_noise(label: &str) -> String {
         }
     }
     s.to_string()
+}
+
+/// True when a line or edge runs across most of the box near its top and its bottom and down
+/// its left side: the drawn border of a text field. A sidebar link or a tab title is the same wide strip with no
+/// such lines (sampled flat at 34 on the dark test pages, where the field border is a 60 line).
+fn has_field_border(frame: RawFrameView<'_>, bounds: BoundingBox) -> bool {
+    let luma = |x: u32, y: u32| -> i32 {
+        let [r, g, b, _] = frame.rgba_at(x, y);
+        (299 * r as i32 + 587 * g as i32 + 114 * b as i32) / 1000
+    };
+    let x0 = (bounds.x + bounds.width * 0.15).max(0.0) as u32;
+    let x1 = ((bounds.x + bounds.width * 0.85) as u32).min(frame.width.saturating_sub(1));
+    if x1 <= x0 + 12 || frame.height < 8 {
+        return false;
+    }
+    let row_is_rule = |y: u32| -> bool {
+        let mut n = 0u32;
+        let mut hits = 0u32;
+        let mut x = x0;
+        while x <= x1 {
+            let c = luma(x, y);
+            if (c - luma(x, y - 2)).abs() > 12 || (c - luma(x, y + 2)).abs() > 12 {
+                hits += 1;
+            }
+            n += 1;
+            x += 3;
+        }
+        n > 0 && hits * 10 >= n * 7
+    };
+    let band_has_rule = |edge: f32| -> bool {
+        let lo = (edge - 7.0).max(2.0) as u32;
+        let hi = ((edge + 7.0) as u32).min(frame.height - 3);
+        (lo..=hi).any(row_is_rule)
+    };
+    // A table row has the same lines above and below each cell; a field also closes its left
+    // side. (Only the left: the detector's right edge often stops short of a wide field.)
+    let y0 = (bounds.y + bounds.height * 0.15).max(0.0) as u32;
+    let y1 = ((bounds.y + bounds.height * 0.85) as u32).min(frame.height.saturating_sub(1));
+    let col_is_rule = |x: u32| -> bool {
+        let mut n = 0u32;
+        let mut hits = 0u32;
+        for y in y0..=y1 {
+            let c = luma(x, y);
+            if (c - luma(x - 2, y)).abs() > 12 || (c - luma(x + 2, y)).abs() > 12 {
+                hits += 1;
+            }
+            n += 1;
+        }
+        n > 0 && hits * 10 >= n * 8
+    };
+    let lo = (bounds.x - 7.0).max(2.0) as u32;
+    let hi = ((bounds.x + 7.0) as u32).min(frame.width.saturating_sub(3));
+    let left_side = y1 > y0 && (lo..=hi).any(col_is_rule);
+    left_side && band_has_rule(bounds.y) && band_has_rule(bounds.bottom())
 }
 
 fn refine_single_class_role(
@@ -1390,5 +1457,54 @@ fn analyze_hsv(frame: RawFrameView<'_>, bounds: BoundingBox) -> HsvSignature {
         saturated_buckets,
         mean_saturation: sat_sum / denom,
         mean_value: val_sum / denom,
+    }
+}
+
+#[cfg(test)]
+mod field_border_tests {
+    use super::*;
+
+    fn dark_page(w: u32, h: u32) -> Vec<u8> {
+        let mut px = Vec::with_capacity((w * h * 4) as usize);
+        for _ in 0..w * h {
+            px.extend_from_slice(&[22, 33, 58, 255]);
+        }
+        px
+    }
+
+    fn hline(px: &mut [u8], w: u32, y: u32, x0: u32, x1: u32) {
+        for x in x0..x1 {
+            let i = ((y * w + x) * 4) as usize;
+            px[i..i + 3].copy_from_slice(&[55, 65, 90]);
+        }
+    }
+
+    fn bx(x: f32, y: f32, width: f32, height: f32) -> BoundingBox {
+        BoundingBox {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn a_dark_text_field_has_its_border_and_a_table_row_or_flat_strip_does_not() {
+        let (w, h) = (400u32, 200u32);
+        let mut px = dark_page(w, h);
+        // Field 40..360 x 20..60: a 1-px border on top, bottom and left.
+        hline(&mut px, w, 20, 40, 360);
+        hline(&mut px, w, 59, 40, 360);
+        for y in 20..60 {
+            let i = ((y * w + 40) * 4) as usize;
+            px[i..i + 3].copy_from_slice(&[55, 65, 90]);
+        }
+        // A table row: lines above and below across the page, nothing down the side.
+        hline(&mut px, w, 80, 0, w);
+        hline(&mut px, w, 119, 0, w);
+        let frame = RawFrameView::new(w, h, &px).unwrap();
+        assert!(has_field_border(frame, bx(38.0, 18.0, 300.0, 44.0)));
+        assert!(!has_field_border(frame, bx(38.0, 78.0, 300.0, 44.0)));
+        assert!(!has_field_border(frame, bx(38.0, 140.0, 300.0, 40.0)));
     }
 }
