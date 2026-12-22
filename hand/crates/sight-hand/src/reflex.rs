@@ -799,6 +799,11 @@ fn build_actions(
             let mut v = Vec::new();
             if point.is_some() {
                 v.push(click(Button::Left, 1)?);
+                if req.replace {
+                    v.push(InputAction::Key {
+                        combo: "ctrl+a".to_string(),
+                    });
+                }
             }
             v.push(InputAction::Type {
                 text: req.text.clone().unwrap_or_default(),

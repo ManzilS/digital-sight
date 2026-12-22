@@ -150,7 +150,7 @@ def build_system_prompt(gate_mode: str) -> str:
         '- "click", "double_click", "right_click": on "element".\n'
         '- "hover": move pointer onto "element" without clicking (reveals hover menus/tooltips).\n'
         '- "drag": drag "element" and drop it onto "to_element".\n'
-        '- "type": clicks "element" (or types into the already-focused field if "element" is null, e.g. the Run dialog or an open Notepad canvas) and types "text" in ONE step (NEVER use "type" on a Dropdown—click the Dropdown first to open its options, then click an option).\n'
+        '- "type": clicks "element" and REPLACES whatever text it already holds with "text" (or, if "element" is null, types into the already-focused field without clearing it, e.g. the Run dialog or an open Notepad canvas), in ONE step (NEVER use "type" on a Dropdown—click the Dropdown first to open its options, then click an option).\n'
         '- "key": press shortcut/control keys using "keys" (NEVER put typed text in "key"), e.g. "enter", "tab", "esc", "page_down", "ctrl+a", "win+r", "win+d".\n'
         '- "scroll": scroll over "element" by "amount" notches (negative scrolls down, positive up).\n'
         '- "done": the task is verified finished on the current screen.\n'
@@ -650,6 +650,7 @@ def run_goal(
 
                 if act_kind == "type":
                     req["text"] = item.get("text") or ""
+                    req["replace"] = "target" in req  # a named field: its old text is replaced
                     req["expect"] = "change"
                 elif act_kind == "key":
                     req["keys"] = item.get("keys") or ""

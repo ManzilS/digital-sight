@@ -795,6 +795,7 @@ def run_task(rig: Rig, server: PageServer, model: Model, task: dict, log) -> dic
                 continue
             if a == "type":
                 req["text"] = reply.get("text") or ""
+                req["replace"] = "target" in req  # a named field: its old text is replaced
                 req["expect"] = "change"
             if a == "key":
                 req["keys"] = reply.get("keys") or ""
@@ -942,6 +943,7 @@ def run_task_playwright(rig: Rig, server: PageServer, model: Model, task: dict, 
                             break
                     if a == "type":
                         req["text"] = act_item.get("text") or ""
+                        req["replace"] = "target" in req  # a named field: its old text is replaced
                     if a == "key":
                         req["keys"] = act_item.get("keys") or ""
                     if a == "scroll":

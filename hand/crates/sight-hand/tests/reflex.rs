@@ -273,6 +273,7 @@ fn ctrl_enter_is_gated() {
         dx: None,
         dy: None,
         text: None,
+        replace: false,
         keys: Some("Control+Return".into()),
         scroll: None,
         expect: None,

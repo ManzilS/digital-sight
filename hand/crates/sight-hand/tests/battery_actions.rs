@@ -98,6 +98,28 @@ fn type_into_a_field_clicks_it_first() {
 }
 
 #[test]
+fn type_with_replace_selects_the_old_text_first() {
+    let mut req = on(ActionKind::Type, "t1:2", "Message body");
+    req.text = Some("hello".into());
+    req.replace = true;
+    let (r, rec) = run(req);
+    assert_eq!(r.status, ActStatus::Done);
+    assert!(matches!(rec[1], InputAction::Click { .. }));
+    assert_eq!(
+        rec[2],
+        InputAction::Key {
+            combo: "ctrl+a".into()
+        }
+    );
+    assert_eq!(
+        rec[3],
+        InputAction::Type {
+            text: "hello".into()
+        }
+    );
+}
+
+#[test]
 fn type_without_a_target_types_where_the_focus_is() {
     let mut req = step(ActionKind::Type);
     req.text = Some("hello".into());

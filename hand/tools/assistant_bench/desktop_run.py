@@ -267,6 +267,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         break
                 if a == "type":
                     req["text"] = act_item.get("text") or ""
+                    req["replace"] = "target" in req  # a named field: its old text is replaced
                 if a == "key":
                     req["keys"] = act_item.get("keys") or ""
                 if a == "scroll":

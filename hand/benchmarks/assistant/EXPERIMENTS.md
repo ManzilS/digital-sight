@@ -163,3 +163,18 @@ Also found while replaying (not counted above):
 - Model: RT-DETRv2-S (r18vd) from github.com/lyuwenyu/RT-DETR (Apache-2.0), fine-tuned from
   its COCO weights in Colab (`eye/tools/distill/colab_rtdetr.ipynb`).
 - Status: dataset being captured.
+
+### E6. Typing into a named field replaces its text (hand `type` gets `replace`)
+
+- Files: `hand/crates/sight-hand/src/{protocol.rs,reflex.rs}` (new `replace` flag: click, ctrl+a,
+  type), `hand/tools/{assistant_bench/desktop_run.py,web_bench/run.py,sight_agent/sight_agent.py}`
+  (send `replace` whenever the step names a field; the prompt says "type" replaces the field's
+  text).
+- Why: in E2's run `2026-12-21_2253`, contacts_update_phone t1 did every step right (opened
+  Marcus Lee, clicked Edit, typed the new number into the phone field, saved) and still failed:
+  the field read "(312) 555-0108(415) 555-0187". Typing added to the old value. The same
+  applies to any form with a prefilled value. Not an eye problem (although the eye also called
+  that field a Button, which E5 targets).
+- Evidence before the bench: hand unit test `type_with_replace_selects_the_old_text_first`;
+  all hand tests pass.
+- Bench: **pending** (next run after E3+E4).

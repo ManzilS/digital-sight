@@ -99,6 +99,11 @@ pub struct ActRequest {
     /// For `type`.
     #[serde(default)]
     pub text: Option<String>,
+    /// For `type` with a target: select the field's current text (ctrl+a) after clicking it, so
+    /// the typed text replaces it instead of being added to it. A form field that already holds
+    /// a value (a phone number, a title) otherwise ends up with both.
+    #[serde(default)]
+    pub replace: bool,
     /// For `key`.
     #[serde(default)]
     pub keys: Option<String>,
