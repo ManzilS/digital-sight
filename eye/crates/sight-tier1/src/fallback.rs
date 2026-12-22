@@ -574,13 +574,38 @@ pub(crate) fn analyze_structural_and_fuse(
         // rgb(22,33,58) has HSV saturation 0.62 at value 0.23. Without the value floor every
         // text field on a dark page read as a Button (returns order number, calendar title).
         let filled_colored = hsv.mean_saturation >= 0.22 && hsv.mean_value >= 0.40;
+        // Horizontal centre and width of all the text attached to the box, taken together (a
+        // caption is often read as two spans: "No thanks," + "continue to cancel").
+        let caption_span = if attached.is_empty() {
+            None
+        } else {
+            let l = attached
+                .iter()
+                .map(|(b, _, _)| b.x)
+                .fold(f32::MAX, f32::min);
+            let r = attached
+                .iter()
+                .map(|(b, _, _)| b.right())
+                .fold(f32::MIN, f32::max);
+            Some(((l + r) / 2.0, r - l))
+        };
         if role == ElementRole::TextBox
             && (filled_colored
                 || (!wide_white_input && !has_field_border(frame, bounds))
-                || (!wide_white_input
-                    && label.is_some()
-                    && attached.len() == 1
-                    && (attached[0].0.center().0 - bounds.center().0).abs() <= bounds.width * 0.18))
+                // A centred caption is a button's, also on a wide white box (the light-theme
+                // "No thanks, continue to cancel" read TextBox): there the padding must be equal on
+                // both sides, as a field's text starts at its left.
+                || (label.is_some()
+                    && caption_span.is_some_and(|(cx, w)| {
+                        let off = (cx - bounds.center().0).abs();
+                        let left_pad = cx - w / 2.0 - bounds.x;
+                        if wide_white_input {
+                            // Equal padding both sides (within 8 px or 8%), not touching the edge.
+                            left_pad >= 6.0 && off * 2.0 <= (bounds.width * 0.08).max(8.0)
+                        } else {
+                            off <= bounds.width * 0.18
+                        }
+                    })))
         {
             role = ElementRole::Button;
         }

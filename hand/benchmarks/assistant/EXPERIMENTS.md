@@ -320,3 +320,22 @@ Also found while replaying (not counted above):
   Python suites 27 passed.
 - Bench: **pending**. Also from that partial run: in calendar t2 the model clicked Firefox's
   new-tab "+" (labelled "Add") and lost the page: a planning slip, noted, not addressed.
+
+### E13. A centred caption makes a wide white box a Button (light-theme outlined buttons)
+
+- File: `eye/crates/sight-tier1/src/fallback.rs` (TextBox -> Button refinement).
+- Why: subscription_cancel failed t3 and t4 of `0026`: "No thanks, continue to cancel" was
+  clicked 2 and 12 times, every time NoEffect, frames unchanged. On the light theme that
+  white outlined button reads `TextBox` (5/5 frames replayed, also with the pre-E9 eye): the
+  centred-caption rule was switched off for wide white boxes (kept for placeholder fields),
+  and it looked at one attached span only.
+- Rule: use all attached spans together; on a wide white box it is a Button when the padding
+  left and right of the caption is equal (within 8 px or 8%) and >= 6 px; elsewhere the old
+  "centre within 18%" stays. A first version capped the caption at 85% of the box: this
+  caption fills 86%.
+- Not proven: that the role caused the missed clicks. The hand clicks the element's centre
+  (634,239), inside the button; t2 passed with the same TextBox role. To reproduce live on
+  seed 3/4 once the desktop is free.
+- Evidence: the button is Button in all 5 trials; real fields unchanged (returns, calendar,
+  contacts, flights, mail subject). Eye bench top1 79.4%; eye tests pass.
+- Bench: **pending** (with E9-E12).
