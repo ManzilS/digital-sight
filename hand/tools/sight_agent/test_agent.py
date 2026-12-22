@@ -8,6 +8,7 @@ from sight_agent import (
     batch_signature,
     build_system_prompt,
     confirmation_line,
+    mark_dead_clicks,
     notes_line,
     open_list_under,
     parse_reply,
@@ -132,6 +133,17 @@ class ConfirmationLineTests(unittest.TestCase):
         self.assertEqual(confirmation_line(None, after, []), "")
         self.assertEqual(confirmation_line("Send", after, after), "")  # it was already there
         self.assertEqual(confirmation_line("Send", [{"label": "Sent"}], []), "")  # the folder, 1 word
+        offer = [{"label": "No thanks, continue to cancel"}]
+        self.assertEqual(confirmation_line("Cancel subscription", offer, []), "")
+
+class DeadClickTests(unittest.TestCase):
+    def test_an_element_clicked_twice_for_nothing_is_tagged_on_its_line(self):
+        scene = '[Grid]\n  [27] Icon "17"\n  [28] Icon "18"\n[3] Button "New event"'
+        out = mark_dead_clicks(scene, {"18": 3, "17": 1})
+        self.assertIn('[28] Icon "18" (clicked 3 times, nothing happened', out)
+        self.assertIn('  [27] Icon "17"\n', out)
+        self.assertTrue(out.endswith('[3] Button "New event"'))
+        self.assertEqual(mark_dead_clicks(scene, {}), scene)
 
 if __name__ == "__main__":
     unittest.main()

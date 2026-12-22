@@ -1319,14 +1319,33 @@ fn mark_selected_in_group(elements: &mut [UiElement], frame: RawFrameView<'_>) {
             })
             .filter_map(|&j| fills[j])
             .collect();
+        // Two look-alikes are enough for a coloured pill when something else continues the
+        // row: its fourth pill is sometimes read as plain text (returns `2026-12-22_0954` t5).
+        // Three buttons with nothing beside them stay ambiguous (Back / Cancel / Save).
+        let mut need = 3;
         if peers.len() < 3 {
-            peers = pill_row(i)
-                .into_iter()
-                .filter(|&j| j != i)
-                .filter_map(|j| fills[j])
+            let group = pill_row(i);
+            peers = group
+                .iter()
+                .filter(|&&j| j != i)
+                .filter_map(|&j| fills[j])
                 .collect();
+            let cy = bi.y + bi.height / 2.0;
+            let continued = (0..elements.len()).any(|k| {
+                let bk = elements[k].bounds;
+                !group.contains(&k)
+                    && bk.height <= bi.height + 4.0
+                    && (bk.y + bk.height / 2.0 - cy).abs() <= 6.0
+                    && group.iter().any(|&g| {
+                        let bg = elements[g].bounds;
+                        (bk.x - bg.right()).max(bg.x - bk.right()) <= 30.0
+                    })
+            });
+            if fi.1 > 60 && continued {
+                need = 2;
+            }
         }
-        if peers.len() < 3 {
+        if peers.len() < need {
             continue;
         }
         let mut ls: Vec<i32> = peers.iter().map(|f| f.0).collect();
@@ -2518,5 +2537,15 @@ mod selected_chip_tests {
         let frame = RawFrameView::new(340, 60, &px).unwrap();
         mark_selected_in_group(&mut els, frame);
         assert_eq!(checked(&els), vec![3]);
+    }
+
+    #[test]
+    fn three_pills_and_a_text_label_continuing_the_row_still_mark_the_filled_one() {
+        let (px, mut els) = row_of_chips(Some(1), [29, 78, 216]);
+        els.truncate(4);
+        els[3].role = ElementRole::TextLabel; // the fourth pill, read as plain text
+        let frame = RawFrameView::new(340, 60, &px).unwrap();
+        mark_selected_in_group(&mut els, frame);
+        assert_eq!(checked(&els), vec![1]);
     }
 }

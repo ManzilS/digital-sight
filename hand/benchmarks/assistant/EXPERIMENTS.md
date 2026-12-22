@@ -652,7 +652,7 @@ task fell, the easier tasks rose.
   checkbox, not a radio). Eye bench top1 79.4% (unchanged). Replay of all 509 `0827` frames,
   old eye vs new: 32 frames differ, all real checkboxes turning from Icon (often "0") into
   `Checkbox [unchecked]`: the returns items in t2 ("Aria wireless headphones", "Phone case,
-  clear", the USB-C box unnamed) and restaurant's "Send me news and offers". Bench: pending.
+  clear", the USB-C box unnamed) and restaurant's "Send me news and offers". Bench: `2026-12-22_0954`, below.
 
 ### E25 - Point out a "sent / saved / confirmed" message after a final click (planning)
 
@@ -664,7 +664,7 @@ task fell, the easier tasks rose.
   submitted / confirmed / booked / cancelled / thank you ... gets one line in the next prompt:
   the screen now says X; if that finishes the task, reply done. Headless `run.py` unchanged.
 - Evidence: unit tests (banner after Send; nothing after a non-final click, for a banner that
-  was already there, or for the one-word "Sent" folder). Bench: pending.
+  was already there, or for the one-word "Sent" folder). Bench: `2026-12-22_0954`, below.
 
 ### E26 - The filled pill in a row of text pills is `[selected]` (eye)
 
@@ -680,5 +680,52 @@ task fell, the easier tasks rose.
   reason "Defective or damaged" (38), restaurant "Fri 21" (24) and its picked time slot (11),
   store colour "Black" (16) and size "10" (8), bank filter "All" (5), flights sort
   "Recommended" (2), subscription reason "Too expensive" (2). Checked by eye on the frames:
-  each is the filled, chosen one in its row. Bench: pending.
+  each is the filled, chosen one in its row. Bench: `2026-12-22_0954`, below.
+
+### Result: E24 - E26 (run `2026-12-22_0954`, gemma-4-e4b at `5ff6290`)
+
+**47/60 (78%, CI 66-87%)**, up from 44/60. Weighted 76.4 (72.0). Best run so far.
+
+| Task | `0827` | `0954` | Notes |
+|---|---:|---:|---|
+| mail_appointment_lookup | 4 | 5 | |
+| mail_archive_promo | 3 | 3 | t2/t4 archived the deal, then also another mail while scrolling for it |
+| mail_auto_reply | 4 | 4 | t2 again: no switch in the live element list (seed 2) |
+| store_add_variant | 5 | 5 | |
+| bank_grocery_total | 5 | 5 | |
+| mail_reply | 3 | **5** | the confirmation line (E25) fired in all 5 trials after Send; no repeat sends |
+| calendar_add_event | 2 | 1 | t1: clicked a month-view "18" 17 times despite the RECOVERY HINT (E27). t2: Save hidden under an open time list, clicked 8x. t4: both times set, the start list left open over Save; it re-clicked "5:30 PM" (the end Dropdown, now named by its value) 9 times. t3 pressed Enter instead of Save |
+| flights_cheapest_nonstop | 3 | 3 | t3/t5 picked the cheapest nonstop among the rows on screen without scrolling the list |
+| contacts_update_phone | 5 | 5 | |
+| restaurant_constraints | 4 | 4 | t3 party size 3 |
+| desktop_return_from_email | 1 | 2 | t5: "Defective or damaged" not `[selected]`: its row read as 3 pills + text, under E26's 3 look-alikes (E28). Live list also showed two item captions as `Radio [checked]` (unchecked boxes); the replayed frame does not reproduce this. t1/t4: order lookup and item planning |
+| subscription_cancel | 5 | 5 | the confirmation line fired too, harmless |
+
+- E25 fired in 32 prompts over 28 trials. 27 were real confirmations after a save / send /
+  submit / booking / cancellation. 5 were wrong: after "Cancel subscription" it read the
+  retention offer's "No thanks, continue to cancel" as a confirmation (the model went on
+  anyway, 5/5). Fixed: labels with "no thanks" are skipped (test added). Chrome clicks: 0.
+- The first launch of this run crashed in every trial (`confirmation_line` was not reachable
+  through `web_bench/run.py`); fixed in `5ff6290` and restarted, no results from that launch.
+
+### E27 - A dead click is tagged on the element's own line (planning)
+
+- Why: calendar `0954` t1 (above). The RECOVERY HINT sits above the list; the 4B model reads
+  the element line it picks and keeps picking it.
+- Change: `mark_dead_clicks` (`sight_agent.py`), used by `desktop_run.py`: a label clicked
+  with NoEffect 2+ times (reset by a click that does something) gets `(clicked N times,
+  nothing happened: pick something else)` appended to its line in the element list.
+- Evidence: unit test. Bench: pending.
+
+### E28 - A coloured pill with two look-alikes counts when the row goes on (eye)
+
+- Why: returns `0954` t5 (above).
+- Change (`mark_selected_in_group`): in the pill-row case, two look-alikes are enough when the
+  odd pill is saturated (>60) and some other element of no greater height continues the row
+  (centre within 6 px, at most 30 px from a member). A bare row of three is still ambiguous
+  (Back / Cancel / Save) and marks nothing (existing test).
+- Evidence: unit test (3 pills + a TextLabel, the blue one marked). Eye bench top1 79.4%.
+  Replay of the 417 `0954` frames, old eye vs new: 15 frames differ, all returns t5, each
+  "Defective or damaged" gaining `checked` while it was the chosen reason (the one frame
+  where "No longer needed" was chosen instead is unchanged). Bench: pending.
 

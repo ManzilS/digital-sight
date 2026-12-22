@@ -327,10 +327,33 @@ def confirmation_line(last_click: str | None, els: list[dict], prev_els: list[di
     for e in els:
         lbl = (e.get("label") or "").strip()
         # two words at least: a lone "Sent" is the mail folder, not news of a send
+        # "No thanks, continue to cancel" is a retention offer's button, not a confirmation
+        if "no thanks" in lbl.lower():
+            continue
         if len(lbl.split()) >= 2 and len(lbl) <= 80 and lbl.lower() not in before and _CONFIRMED.search(lbl):
             return (f"After your click on {last_click!r} the screen now says {lbl!r}. If that "
                     f"finishes the task, reply \"done\" instead of doing it again.\n")
     return ""
+
+
+_ELEMENT_LINE = re.compile(r'^(\s*\[\d+\] \w+ "(.*?)")(.*)$')
+
+
+def mark_dead_clicks(formatted: str, dead: dict[str, int], at_least: int = 2) -> str:
+    """Tag each listed element whose label was clicked `at_least` times in a row with no effect,
+    right on its own line: the small model ignores the RECOVERY HINT above the list but reads
+    the element it is about to pick (calendar `2026-12-22_0954` t1 clicked a month-view "18"
+    17 times)."""
+    if not dead:
+        return formatted
+    out = []
+    for line in formatted.splitlines():
+        m = _ELEMENT_LINE.match(line)
+        n = dead.get(m.group(2)) if m else None
+        if n and n >= at_least:
+            line = f"{line} (clicked {n} times, nothing happened: pick something else)"
+        out.append(line)
+    return "\n".join(out)
 
 
 def notes_line(thoughts: list[str], keep: int = 3) -> str:

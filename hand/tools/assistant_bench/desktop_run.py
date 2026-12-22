@@ -205,6 +205,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     reclick_up: set[str] = set()  # open lists a re-click scroll found at their bottom
     prev_els: list[dict] | None = None
     last_click: str | None = None  # the last click that went through, for confirmation_line
+    dead: dict[str, int] = {}  # label -> clicks in a row that had no effect, for mark_dead_clicks
     try:
         wb.focus_window(hwnd)  # also moves it to 140,60 at 1180x860 on the primary monitor
         title = window_title(hwnd)
@@ -218,6 +219,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
             els, formatted = wb.select_and_format_scene(obs, prev_obs=prev_obs)
             prev_obs = obs
             confirmed = wb.confirmation_line(last_click, els, prev_els)
+            formatted = wb.mark_dead_clicks(formatted, dead)
             prev_els, last_click = els, None
             _save_frame(wb, rig, frames_dir / f"{stem}_s{step:02d}.jpg")
             hint = tracker.hint()
@@ -336,6 +338,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 target_desc = (e.get("label") if e else None) or req.get("text") or req.get("keys") or ""
                 tracker.record(a, target_desc, st, (e or {}).get("role", ""))
                 last_click = target_desc if a == "click" and st == "Done" else None
+                if a == "click" and e and e.get("label"):
+                    dead[e["label"]] = dead.get(e["label"], 0) + 1 if st == "NoEffect" else 0
                 if a == "type":
                     target_lbl = (e.get("label") if e else None) or "focused"
                     history.append(f"type {req.get('text')!r} into {target_lbl!r} -> {st}")
