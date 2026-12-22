@@ -649,7 +649,10 @@ task fell, the easier tasks rose.
   accepts a box with straight sides even when the border band is thin; `detect_radio` rejects
   one. `classify_icon_crop` is unchanged.
 - Evidence: unit test built from the real pixels of the "USB-C cable" box (unchecked
-  checkbox, not a radio). Eye bench top1 79.4% (unchanged). Replay: below. Bench: pending.
+  checkbox, not a radio). Eye bench top1 79.4% (unchanged). Replay of all 509 `0827` frames,
+  old eye vs new: 32 frames differ, all real checkboxes turning from Icon (often "0") into
+  `Checkbox [unchecked]`: the returns items in t2 ("Aria wireless headphones", "Phone case,
+  clear", the USB-C box unnamed) and restaurant's "Send me news and offers". Bench: pending.
 
 ### E25 - Point out a "sent / saved / confirmed" message after a final click (planning)
 
@@ -672,5 +675,10 @@ task fell, the easier tasks rose.
   24 px apart. The same odd-fill test then applies. The same-size rule still needs labels of
   14 characters or fewer.
 - Evidence: unit test (7 pills of different widths with long labels, one filled blue: only it
-  is marked; a run of 3 still marks nothing). Replay: below. Bench: pending.
+  is marked; a run of 3 still marks nothing). Eye bench top1 79.4%. Replay of the 509 `0827`
+  frames against E24 alone: 87 frames differ, each one chip gaining `checked`: the returns
+  reason "Defective or damaged" (38), restaurant "Fri 21" (24) and its picked time slot (11),
+  store colour "Black" (16) and size "10" (8), bank filter "All" (5), flights sort
+  "Recommended" (2), subscription reason "Too expensive" (2). Checked by eye on the frames:
+  each is the filled, chosen one in its row. Bench: pending.
 
