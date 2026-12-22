@@ -373,3 +373,42 @@ Also found while replaying (not counted above):
 - E6 and E7 each moved their target task from 0/5 to 4/5: kept.
 - E8 (prompt line on scrolling open dropdowns) did not change calendar: the model still clicked
   the dropdown up to 19 times. Kept for now (harmless); E12 is the follow-up.
+
+### Result: E9 - E13 (run `2026-12-22_0325`, gemma-4-e4b at `93b1236`)
+
+**40/60 (CI 54-77%), from 33/60 at E6-E8 (`0202`).** Easy 7 -> 10, medium 17 -> 20, hard 9 -> 10.
+
+| Task | `0202` (E1-E8) | `0325` (+E9-E13) | Change targeted by |
+|---|---:|---:|---|
+| mail_appointment_lookup | 5/5 | 5/5 | |
+| mail_archive_promo | 2/5 | 2/5 | (none; planning) |
+| mail_auto_reply | 0/5 | **3/5** | E10 (switch beside caption) |
+| store_add_variant | 1/5 | 2/5 | E11 (+/- named) |
+| bank_grocery_total | 5/5 | 5/5 | |
+| mail_reply | 4/5 | 5/5 | |
+| calendar_add_event | 0/5 | 0/5 | E12: **no effect** |
+| flights_cheapest_nonstop | 3/5 | 3/5 | |
+| contacts_update_phone | 4/5 | 5/5 | |
+| restaurant_constraints | 4/5 | 4/5 | |
+| desktop_return_from_email | 1/5 | 1/5 | E9: **no effect on the score** (see below) |
+| subscription_cancel | 4/5 | **5/5** | E13 |
+
+- E10 kept: auto_reply 0 -> 3/5. t2 clicked the caption "Automatically reply to..." 13 times
+  (NoEffect) and never the switch; t3 toggled it on and off again.
+- E11 kept: the model can now find "+" (store 1 -> 2/5), but see the hand finding below: every
+  "+" click worked on the page (quantity 1 -> 2 -> 3 -> 4) yet the hand reported **NoEffect**,
+  so the model kept clicking. The remaining store failures are that, not the eye.
+- E12 (dropdown repeat hint) did not change calendar: same loop. Looking closer (t1 frames): the
+  list does open (7:00 AM ... 10:30 AM, with a scrollbar); the needed 4:30 PM is ~19 options
+  down. The model either clicks the Dropdown again (closes it) or scrolls with the pointer on
+  the Dropdown button, where the wheel does nothing. It also never clicked the date.
+- E9 did not lift returns. Two separate causes, from the frames:
+  1. Eye: in t1 and t5 the detector drew no box at all for the order field, so its
+     placeholder "NW-000000" came out as a TextLabel (E9 only re-roles boxes the detector made).
+     t2-t4 showed `TextBox "NW-000000"`.
+  2. Planning: in all trials the model read the number in the mail ("I have found the order
+     number (Nw-594970)") and then, on the Returns screen, went back to Mail to find it again,
+     4-6 round trips. The prompt carries actions, not what was read.
+- E13 kept: subscription 5/5; the "No thanks" clicks all landed this run (no NoEffect).
+- Correction: `bench.py` does have `--filter` (substring of the task id); the earlier note
+  that it had no task filter was wrong.
