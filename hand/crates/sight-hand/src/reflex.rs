@@ -486,7 +486,19 @@ impl Hand {
                 };
                 let role_ok =
                     t.rev == Some(rev_of(env)) || t.role.is_none_or(|expected| el.role == expected);
-                if same && role_ok {
+                // Ids are list positions and are dealt out again on every frame. When a page moves
+                // between the look and the step, the same id and label can be another row's
+                // "Select": trust them only if the label is the only one, or still in its place.
+                let placed = t.rev == Some(rev_of(env))
+                    || t.bounds.is_none_or(|b| center_in(&el.bounds, &b))
+                    || t.label.as_deref().is_some_and(|l| {
+                        env.elements
+                            .iter()
+                            .filter(|e| labels_match(e.label.as_deref(), l))
+                            .count()
+                            == 1
+                    });
+                if same && role_ok && placed {
                     let mut el = el.clone();
                     if let Some(kind) = t.part {
                         el.focus_part(kind);
@@ -588,7 +600,17 @@ impl Hand {
                 None,
             )),
             1 => Ok(candidates.remove(0)),
-            _ if answer.status == QueryStatus::Found => Ok(candidates.remove(0)),
+            // "Found" ranks by label and role. It can't tell equal labels apart, so with a
+            // position given that fits none or several of them, the agent has to look again.
+            _ if answer.status == QueryStatus::Found
+                && (t.bounds.is_none()
+                    || !labels_match(
+                        candidates[1].label.as_deref(),
+                        candidates[0].label.as_deref().unwrap_or(""),
+                    )) =>
+            {
+                Ok(candidates.remove(0))
+            }
             n => {
                 let mut r = early(
                     ActStatus::Ambiguous,

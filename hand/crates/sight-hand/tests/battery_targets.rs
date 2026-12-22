@@ -384,6 +384,53 @@ fn a_position_where_neither_is_now_stays_ambiguous() {
 }
 
 #[test]
+fn a_reused_id_on_a_list_that_moved_is_not_clicked() {
+    // Firefox's survey bar went away between the look and the click: every row moved up 40 px and
+    // ids were dealt again, so "t1:7" is now another row's "Select" (flights 2026-12-22_1532 t3
+    // picked the $239 flight for the $214 one).
+    let eye = one(vec![
+        button("t1:7", "Select", 1010.0, 390.0),
+        button("t1:3", "Select", 1010.0, 480.0),
+        button("t1:5", "Select", 1010.0, 560.0),
+    ]);
+    let mut req = click("t1:7", "Select");
+    let t = req.target.as_mut().unwrap();
+    t.rev = Some(RevRef {
+        epoch: 1,
+        sequence: 99,
+    });
+    t.bounds = Some(BoundingBox::new(1010.0, 520.0, 100.0, 20.0).unwrap());
+    let (r, sent, _) = act_on(&eye, req);
+    assert!(sent.is_empty(), "{:?} {}", r.point, r.detail);
+}
+
+#[test]
+fn a_reused_id_still_in_its_place_is_clicked_without_a_lookup() {
+    let eye = one(vec![
+        button("t1:7", "Select", 1010.0, 520.0),
+        button("t1:3", "Select", 1010.0, 440.0),
+    ]);
+    let mut req = click("t1:7", "Select");
+    let t = req.target.as_mut().unwrap();
+    t.rev = Some(RevRef {
+        epoch: 1,
+        sequence: 99,
+    });
+    t.bounds = Some(BoundingBox::new(1010.0, 522.0, 100.0, 20.0).unwrap());
+    let (r, sent, queries) = act_on(&eye, req);
+    assert_eq!(
+        r.point,
+        Some(Point {
+            x: 1060.0,
+            y: 530.0
+        }),
+        "{}",
+        r.detail
+    );
+    assert_eq!((sent.len(), queries), (1, 0));
+}
+
+#[test]
 fn two_neighbours_with_the_same_label_are_not_merged() {
     // Two separate "OK" buttons side by side: a position near both doesn't pick one.
     let eye = one(vec![

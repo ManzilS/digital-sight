@@ -901,7 +901,8 @@ The six tasks with failures on the unseen seeds, 10 trials each, on seeds that a
 - **Calendar, returns**: up to 20 scrolls of a page that does not scroll, each reported "Done".
   "Back" was in the list and never tried.
 - **Store**: "Cart (1)" becoming "Cart (2)" went unnoticed; a form message was listed as a Dropdown.
-- **Flights**: each of the 4 picked the cheapest flight on screen; a cheaper one was below.
+- **Flights**: 3 of the 4 picked the cheapest nonstop on screen while a cheaper one was below. In
+  t3 the model named the right one ($214) and got the $239 one above it.
 
 ### E34 - Snap controls to the boxes drawn on screen (eye, `rects.rs`)
 
@@ -958,3 +959,16 @@ The six tasks with failures on the unseen seeds, 10 trials each, on seeds that a
 | Eye bench top1 / wrong | 79.4% / 2.9% | 79.4% / 2.9% |
 
 Reading state got much better; naming links on real sites did not move. Bench: pending.
+
+### E39 - The hand no longer trusts a reused id on a list that moved (hand, `reflex.rs`)
+
+- Why: flights t3 on the development seeds. The model chose the right row and another was selected.
+  Element ids are list positions, given out again on every frame. When the page moved between the
+  look and the click, the same id with the same label ("Select") was another row's button. This
+  can press the wrong button on any page with a repeated label.
+- Change: on a newer frame an id counts only if its label is the only one on screen or the element
+  is still where the agent saw it. Several equal labels near the old place are now Ambiguous, so
+  the agent looks again; before, the first one was taken when the eye answered "Found".
+- Evidence: two new tests (moved list: nothing is sent; same place: clicked). All hand tests pass.
+  The page shift is the likely trigger, inferred from the frames; the live lookup is not logged.
+  Bench: pending (not in the runs started 2026-12-22 evening).
