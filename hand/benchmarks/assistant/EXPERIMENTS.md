@@ -197,6 +197,19 @@ Also found while replaying (not counted above):
   Firefox's own toolbar gets Radio/Checkbox boxes (the URL bar is a "Radio"), there is no
   browser chrome in the training data; section headings ("Out of office", "Danger zone") come
   out as Button; the quantity stepper is one box. Not used for any bench yet.
+- Training finished (40 epochs, 5 h 40 min on Colab): best val mAP@[.5:.95] **0.803** (epoch 39;
+  0.745 at epoch 21, 0.786 at 30). Exported from `best.pth` with `export_eye.py` (ONNX vs
+  PyTorch max diff 0.003); kept as `sight_detector/out_letterbox/ui_typed_rtdetrv2_r18_e39.onnx`
+  on Drive (not in the repo).
+- Eye bench with it swapped in for `ui_yolov8n.onnx` (same fusion code, `05a6745`): top1
+  **73.5%** vs 79.4%, WRONG_found 11.8% vs 2.9%, p50 210 ms vs 102 ms (the desktop bench was
+  running at the same time, so latency is rough). Gained: python.org search field and
+  duckduckgo-mobile Duck.ai (miss -> found but abstained). Lost: duckduckgo "Ask AI" (one
+  Checkbox box over "Search | Ask AI"), archive.org "Sign up" (box runs into "LOG IN"),
+  Hacker News "submit" (one Button over the whole nav line), wikipedia "Search" button
+  (missed). Not a box-offset problem: the boxes are merged/wider. The fusion rules were tuned to
+  the single-class detector; the typed model is not a drop-in for the eye bench. Assistant
+  bench with it: pending (it has the controls those tasks need: toggles, steppers, fields).
 
 ### E6. Typing into a named field replaces its text (hand `type` gets `replace`)
 
