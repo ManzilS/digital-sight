@@ -47,43 +47,51 @@ def button(r):
 
 
 def field(r):
+    # Weighted so the rarer controls (switches, radios, checkboxes, sliders, dropdowns) are
+    # common enough for typed_capture.py to teach a detector what they look like.
     k = r.random()
     lab = f"<label>{w(r)}</label>"
-    if k < 0.45:
+    if k < 0.32:
         return f'<div class="f">{lab}<input placeholder="{w(r)}"></div>'
-    if k < 0.6:
+    if k < 0.44:
         return f'<div class="f">{lab}<select><option>{w(r)}</option></select></div>'
-    if k < 0.72:
+    if k < 0.50:
+        return (f'<div class="f">{lab}<button role="combobox" aria-haspopup="listbox" class="combo">'
+                f'{w(r)} <span>&#9662;</span></button></div>')
+    if k < 0.62:
         return f'<div class="f"><label><input type="checkbox" {"checked" if r.random()<.5 else ""}> {w(r,3)}</label></div>'
-    if k < 0.82:
+    if k < 0.72:
         return f'<div class="f"><label><input type="radio" name="r{r.randint(0,3)}"> {w(r,2)}</label></div>'
-    if k < 0.9:
+    if k < 0.79:
         return f'<div class="f">{lab}<input type="range"></div>'
-    if k < 0.95:
+    if k < 0.91:
         return f'<div class="f row"><span>{w(r,2)}</span><span role="switch" class="tog {"on" if r.random()<.5 else ""}"><i></i></span></div>'
+    if k < 0.96:
+        return (f'<div class="f">{lab}<span class="step"><button class="ib">&minus;</button>'
+                f'<input type="number" value="{r.randint(1,9)}" style="min-width:0;width:3.5em"><button class="ib">+</button></span></div>')
     return f'<div class="f">{lab}<textarea rows="3">{w(r,6)}</textarea></div>'
 
 
 def section(r, depth=0):
     k = r.random()
-    if k < 0.2:
+    if k < 0.15:
         items = "".join(button(r) for _ in range(r.randint(2, 9)))
         return f'<div class="toolbar">{items}</div>'
-    if k < 0.45:
+    if k < 0.50:
         return '<div class="card"><h3>%s</h3>%s<div class="acts">%s</div></div>' % (
             w(r, 2), "".join(field(r) for _ in range(r.randint(1, 6))), "".join(button(r) for _ in range(r.randint(1, 3))))
-    if k < 0.58:
+    if k < 0.60:
         rows = "".join("<tr>%s</tr>" % "".join(f"<td>{w(r)}</td>" for _ in range(4)) + "" for _ in range(r.randint(2, 7)))
         return f'<table><tr><th>{w(r)}</th><th>{w(r)}</th><th>{w(r)}</th><th>{w(r)}</th></tr>{rows}</table>'
     if k < 0.7:
         items = "".join(f'<li><span class="ic">{r.choice(ICONS)}</span>{w(r,2)}<small>{w(r,3)}</small></li>' for _ in range(r.randint(3, 8)))
         return f'<ul class="list">{items}</ul>'
-    if k < 0.8:
+    if k < 0.78:
         tabs = "".join(f'<span role="tab" class="tab {"act" if i==0 else ""}">{w(r)}</span>' for i in range(r.randint(2, 6)))
         return f'<div class="tabs">{tabs}</div>'
-    if k < 0.88:
+    if k < 0.86:
         return f'<p>{" ".join(w(r,1) for _ in range(r.randint(10,40)))} <a href="#">{w(r,2)}</a>.</p>'
-    if k < 0.94:
+    if k < 0.93:
         tiles = "".join(f'<div class="tile"><div class="thumb">{r.choice(ICONS)}</div>{w(r,2)}</div>' for _ in range(r.randint(3, 8)))
         return f'<div class="grid">{tiles}</div>'
     return f'<div class="search"><span>⌕</span><input placeholder="{w(r,2)}"><button class="ib">{r.choice(ICONS)}</button></div>'
@@ -110,7 +118,7 @@ a{{color:{ac};margin:0 6px}} input,select,textarea{{font:inherit;padding:{r.rand
 .tog.on{{background:{ac}}} .tog i{{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:8px;background:#fff}} .tog.on i{{left:21px}}
 .toolbar{{display:flex;flex-wrap:wrap;gap:{r.randint(0,8)}px;padding:6px;background:{color(r,dark)};border-bottom:1px solid #8884}}
 .card{{background:{color(r,dark)};margin:{r.randint(6,20)}px;padding:{r.randint(8,24)}px;border-radius:{rad}px;box-shadow:0 1px 4px #0003}}
-.acts{{display:flex;justify-content:flex-end}} table{{border-collapse:collapse;margin:10px}} td,th{{border-bottom:1px solid #8885;padding:6px 12px;text-align:left}}
+.acts{{display:flex;justify-content:flex-end}} .combo{{min-width:{r.randint(90,220)}px;text-align:left;display:flex;justify-content:space-between}} .step{{display:inline-flex;align-items:center}} table{{border-collapse:collapse;margin:10px}} td,th{{border-bottom:1px solid #8885;padding:6px 12px;text-align:left}}
 .list{{list-style:none;padding:0;margin:0}} .list li{{padding:{r.randint(6,16)}px 12px;border-bottom:1px solid #8883;display:flex;gap:10px;align-items:center}}
 .list small{{opacity:.6;margin-left:auto}} .ic{{font-size:1.3em}} .tabs{{display:flex;border-bottom:1px solid #8886}}
 .tab{{padding:8px 16px}} .tab.act{{border-bottom:3px solid {ac};color:{ac}}} .grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax({r.randint(80,200)}px,1fr));gap:10px;padding:10px}}

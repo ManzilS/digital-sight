@@ -119,8 +119,9 @@ LABEL_JS = r"""
       if (sib) { target = sib; b = sib.getBoundingClientRect(); }
     }
     if (!visible(target, b)) continue;
-    // Page-wide links (a card or a whole row) are not controls the detector should box.
-    if (b.width > vw * 0.6 || b.height > vh * 0.4) continue;
+    // Page-wide links and buttons (a card or a whole row) are not controls to box; a wide text
+    // box (a search bar) is.
+    if ((ty === 'Button' || ty === 'Icon') && (b.width > vw * 0.6 || b.height > vh * 0.4)) continue;
     const x0 = Math.max(0, b.left), y0 = Math.max(0, b.top);
     const x1 = Math.min(vw, b.right), y1 = Math.min(vh, b.bottom);
     if (x1 - x0 < 6 || y1 - y0 < 6) continue;
