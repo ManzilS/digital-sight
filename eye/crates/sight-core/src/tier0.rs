@@ -34,7 +34,16 @@ impl Default for TileDiffConfig {
 struct TileSummary {
     mean_luma: f32,
     edge_energy: f32,
+    /// Mean luma of each 4x4 sub-block (8x8 px in a 32 px tile). A small glyph swap (a stepper's
+    /// 1 -> 2) barely moves the tile's mean or edge energy but moves its sub-block a lot.
+    sub_luma: [f32; 16],
 }
+
+/// A sub-block whose mean luma moves this much marks its tile dirty. Camera noise averaged over
+/// an 8x8 block stays well under it. A stepper's 1 -> 2 on the store page (45 px of ink, split
+/// over four sub-blocks) moved its largest sub-block by ~20 on the saved JPEG and under 18 on
+/// the live frame, so this sits lower, at the same scale as the tile-mean threshold (12).
+const SUB_BLOCK_DIFF: f32 = 10.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TileDiffReport {
@@ -168,6 +177,9 @@ impl TileDiffGate {
                 let mut luma_sum = 0.0_f32;
                 let mut edge_sum = 0.0_f32;
                 let mut count = 0_u32;
+                let mut sub_sum = [0.0_f32; 16];
+                let mut sub_n = [0_u32; 16];
+                let (tw, th) = ((x1 - x0).max(1), (y1 - y0).max(1));
 
                 let mut y = y0;
                 while y < y1 {
@@ -181,6 +193,10 @@ impl TileDiffGate {
 
                         luma_sum += l0;
                         edge_sum += fabsf(lx - l0) + fabsf(ly - l0);
+                        let si =
+                            (((y - y0) * 4 / th).min(3) * 4 + ((x - x0) * 4 / tw).min(3)) as usize;
+                        sub_sum[si] += l0;
+                        sub_n[si] += 1;
                         if l0 <= 3.0 || l0 >= 252.0 {
                             total_clipped += 1;
                         }
@@ -192,9 +208,18 @@ impl TileDiffGate {
 
                 total_samples += count as u64;
                 let denom = (count.max(1)) as f32;
+                let mut sub_luma = [0.0_f32; 16];
+                for (i, v) in sub_luma.iter_mut().enumerate() {
+                    *v = if sub_n[i] > 0 {
+                        sub_sum[i] / sub_n[i] as f32
+                    } else {
+                        luma_sum / denom
+                    };
+                }
                 let summary = TileSummary {
                     mean_luma: luma_sum / denom,
                     edge_energy: edge_sum / denom,
+                    sub_luma,
                 };
                 total_edge_energy += summary.edge_energy;
                 curr_tiles.push(summary);
@@ -264,8 +289,15 @@ impl TileDiffGate {
         {
             let luma_delta = fabsf(curr.mean_luma - prev.mean_luma);
             let edge_delta = fabsf(curr.edge_energy - prev.edge_energy);
+            let sub_delta = prev
+                .sub_luma
+                .iter()
+                .zip(curr.sub_luma.iter())
+                .map(|(a, b)| fabsf(a - b))
+                .fold(0.0_f32, f32::max);
             if luma_delta >= self.config.luma_diff_threshold
                 || edge_delta >= self.config.edge_diff_threshold
+                || sub_delta >= SUB_BLOCK_DIFF
             {
                 *dirty = true;
                 dirty_count += 1;
@@ -1126,6 +1158,26 @@ mod tests {
         let r = gate.evaluate_pending(modal.as_view(), 2);
         assert_eq!(r.health, FrameHealth::Clear);
         assert_eq!(r.occlusion_coverage, 0.0);
+    }
+
+    #[test]
+    fn a_digit_swapped_inside_one_tile_is_dirty() {
+        // A stepper's "1" becoming "2": the same amount of ink, moved within one tile. The
+        // tile's mean luma and edge energy hardly change; one 8x8 sub-block does.
+        let mut gate = TileDiffGate::default();
+        let ink = [230, 230, 230, 255];
+        let mut one = RawFrame::solid(320, 240, [24, 36, 60, 255], 100);
+        draw_rect(&mut one, 140, 100, 2, 12, ink); // "1": a stroke at the left of the cell
+        draw_rect(&mut one, 146, 100, 2, 12, ink);
+        gate.evaluate(one.as_view());
+        let mut two = RawFrame::solid(320, 240, [24, 36, 60, 255], 100);
+        draw_rect(&mut two, 140, 100, 8, 2, ink); // "2": top bar and bottom bar instead
+        draw_rect(&mut two, 140, 110, 8, 2, ink);
+        let r = gate.evaluate(two.as_view());
+        assert_eq!(r.dirty_regions.len(), 1, "{:?}", r.dirty_regions);
+        // And the same frame again is clean.
+        let again = gate.evaluate(two.as_view());
+        assert!(again.dirty_regions.is_empty());
     }
 
     #[test]
