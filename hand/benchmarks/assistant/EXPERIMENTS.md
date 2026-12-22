@@ -412,3 +412,55 @@ Also found while replaying (not counted above):
 - E13 kept: subscription 5/5; the "No thanks" clicks all landed this run (no NoEffect).
 - Correction: `bench.py` does have `--filter` (substring of the task id); the earlier note
   that it had no task filter was wrong.
+
+### E14 - Carry the model's own recent thoughts into the next prompt (planning)
+
+- Why: `desktop_return_from_email` in `0325`: the model wrote "I have found the order number
+  (Nw-594970)" in its thought, switched to the Returns app, and on that screen had lost it (the
+  prompt only lists actions), so it went back to Mail: 4-6 round trips in every trial.
+- Change: `notes_line()` in `sight_agent.py` adds "Your earlier notes (oldest first): ..." with
+  the last 3 distinct thoughts to each step's prompt, in sight_agent, web_bench headless and
+  desktop_run alike.
+- Checked before: no earlier entry carried thoughts or notes (grep of this file).
+- Evidence: unit tests (`NotesLineTest`); full Python suite passes. Bench: **pending**.
+
+### E15 - A scroll aimed at a Dropdown scrolls its open list (planning/hand glue)
+
+- Why: calendar, `0325` t1/t3 frames: the start-time list opens (7:00 AM ... 10:30 AM, with a
+  scrollbar) but 4:30 PM is ~19 options down. When the model did scroll (t3, 5 times), it aimed
+  at the Dropdown button, where the wheel does nothing. E8 (prompt) and E12 (hint) did not
+  change this.
+- Change: `open_list_under()`: when a scroll targets a Dropdown with 3+ elements stacked right
+  under it inside its width, the wheel goes over the first of them instead.
+- Evidence: unit tests (open list / closed dropdown with buttons below). Bench: **pending**.
+
+### E16 - A text field the detector missed, found around its placeholder (eye)
+
+- Why: returns `0325` t1 and t5: no detector box for the order field, so "NW-000000" was a
+  TextLabel and the model never typed (t2-t4 had the box). The miss doesn't reproduce on the
+  saved JPEG (the detector boxes it there), so it is fixed from pixels, not the detector.
+- Change: `find_field_around()` in `fallback.rs`: for a leftover 1-4 word span, walk out to the
+  nearest thin (<=3 px) rule on each side; all four must exist, close on left/top/bottom, the box
+  20-64 px tall and >=40 px wider than the text. Rejected: sides that run on past the corners
+  (rows of a bordered list) and strong non-blue borders (green/amber/red status banners).
+- First version made every mail and contact list row a TextBox (27 of 269 replayed frames);
+  the side check removed those, the border-colour check removed "Contact saved." and
+  "Conversation archived.". Final replay against the `0325` eye: the only new TextBox is the
+  real "Search contacts" field in contacts t1 (the detector missed it there too).
+- Evidence: unit tests (field, table row, card, bordered list, green banner). Eye bench top1
+  79.4% (unchanged). Bench: **pending**.
+
+### E17 - The tile diff notices a swapped digit (eye; fixes the hand's false NoEffect)
+
+- Why: store `0325`: every "+" click worked (quantity 1 -> 2 -> 3 -> 4 in the frames) but the
+  hand said NoEffect, so the model kept clicking +/- and Add to cart. Reproduced live with a
+  scripted run (`SIGHT_HAND_DEBUG=1`, new env flag in the hand that prints the watch): the eye
+  reported a new frame with **no dirty regions**. The tile diff only compares each 32 px tile's
+  mean luma (moved 0.6) and edge energy (6.1), under the 12/10 thresholds.
+- Change: `tier0.rs` also keeps each tile's 4x4 sub-block means; a tile is dirty when any
+  sub-block moves >= 10. 18 was tried first: still NoEffect live (the digit's 45 px of ink is
+  split over four sub-blocks).
+- Evidence: unit test `a_digit_swapped_inside_one_tile_is_dirty` (fails with the check off).
+  Live repro: the three + clicks now return Done (dirty tile 352,384). Eye tests pass; eye
+  bench top1 79.4%. Risk to watch: more sensitive to a blinking caret (could turn a NoEffect
+  into Done). Bench: **pending**.
