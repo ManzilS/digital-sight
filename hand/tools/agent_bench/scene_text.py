@@ -22,7 +22,9 @@ WINDOW_BANDS = (
     "[Status / Bottom Bar]",
 )
 
-MAX_ELEMENTS = 90
+# About 10 tokens a line, so 140 lines stay well inside an 8k context. At 90, a browser's own
+# tab strip and toolbar (~17 elements) plus a long table pushed the table's last rows out.
+MAX_ELEMENTS = 140
 MAX_LABEL_CHARS = 240
 
 
