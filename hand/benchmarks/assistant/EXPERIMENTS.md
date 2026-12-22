@@ -197,3 +197,17 @@ Also found while replaying (not counted above):
   sizes 7 and 10 and the quantity "1" (size 9 still unread at 0.63; struck-out sold-out sizes
   read "1" and "12"). Eye bench top1 79.4% before and after; all eye tests pass.
 - Bench: **pending**.
+
+### E8. Prompt: an open dropdown's list may need scrolling
+
+- File: `hand/tools/sight_agent/sight_agent.py` (system prompt, after the "scroll" action).
+- Why: calendar_add_event hit the 22-step limit in all 5 trials of `2026-12-21_2253`. In t1 the
+  model opened "Choose start time" (steps 5-22, 18 clicks): the open list showed 7:00-10:00 AM
+  (frame `calendar_add_event_t1_s06`), 4:30 PM was further down inside the list, and each new
+  click on the dropdown closed or reopened it. The prompt never said the list scrolls or that a
+  second click closes it.
+- Text added: "An open Dropdown lists its options below it. If the option you need is not in
+  that list, the list is longer than what shows: scroll over one of its options (amount -5) and
+  look again. Clicking the Dropdown itself again only closes the list."
+- Bench: **pending**. E6, E7 and E8 run together (one 1.5 h run instead of three); each targets
+  different tasks (contacts / restaurant+store / calendar), so they are read per task.

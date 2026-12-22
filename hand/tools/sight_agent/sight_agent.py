@@ -153,6 +153,9 @@ def build_system_prompt(gate_mode: str) -> str:
         '- "type": clicks "element" and REPLACES whatever text it already holds with "text" (or, if "element" is null, types into the already-focused field without clearing it, e.g. the Run dialog or an open Notepad canvas), in ONE step (NEVER use "type" on a Dropdown—click the Dropdown first to open its options, then click an option).\n'
         '- "key": press shortcut/control keys using "keys" (NEVER put typed text in "key"), e.g. "enter", "tab", "esc", "page_down", "ctrl+a", "win+r", "win+d".\n'
         '- "scroll": scroll over "element" by "amount" notches (negative scrolls down, positive up).\n'
+        'An open Dropdown lists its options below it. If the option you need is not in that list, the list '
+        'is longer than what shows: scroll over one of its options (amount -5) and look again. Clicking the '
+        'Dropdown itself again only closes the list.\n'
         '- "done": the task is verified finished on the current screen.\n'
         f"{give_up_desc}\n\n"
         "OS & Browser Shortcuts (check the 'Context (visual): OS=...' header when present):\n"
