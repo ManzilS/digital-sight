@@ -972,3 +972,31 @@ Reading state got much better; naming links on real sites did not move. Bench: p
 - Evidence: two new tests (moved list: nothing is sent; same place: clicked). All hand tests pass.
   The page shift is the likely trigger, inferred from the frames; the live lookup is not logged.
   Bench: pending (not in the runs started 2026-12-22 evening).
+
+### Result: E34 - E38 on development seeds 6-15 (2026-12-22 16:22-17:17, gemma-4-e4b at `fe5798f`)
+
+**43/60 (72%), 33/60 before**, same six tasks and seeds. E39 was not in this run.
+
+| Task (10 trials) | before | after |
+|---|---:|---:|
+| mail_archive_promo | 8 | 8 |
+| mail_appointment_lookup | 8 | 9 |
+| store_add_variant | 4 | 6 |
+| calendar_add_event | 4 | 8 |
+| flights_cheapest_nonstop | 6 | 7 |
+| desktop_return_from_email | 3 | 5 |
+
+- These seeds are now tuned on, so this is not a score for new pages.
+- What still fails: returns picks "Delivered: your order from last month" over "Your order has
+  shipped" (5 of 5, the model's choice); store opens "Trailrunner" for "Trailrunner 2" (3 of 4);
+  archive goes on to a second email after the first was archived (2 of 2); flights did not scroll
+  (3 of 3; E38's note never fired there, as the last row stops just short of the edge); a time list was
+  clicked shut while scrolling (1 of 2 calendar).
+
+### E40 - List ends, task words, more confirmations (`sight_agent.py`, `progress.py`)
+
+- Change: (1) an evenly spaced table with less than one row of room under it counts as going on
+  below the window; (2) an open list's top option may be read as a TextBox, as it is when cut off;
+  (3) labels that are exactly words of the task are pointed out, the longest one when they nest;
+  (4) "archived", "deleted", "removed" and "added" messages count as confirmation after such a click.
+- Evidence: unit tests; replayed over the saved scenes, (3) names only words of the task. Bench: pending.

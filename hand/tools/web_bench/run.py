@@ -310,7 +310,7 @@ class Rig:
 
 sys.path.insert(0, str(ROOT / "tools" / "sight_agent"))
 from llm_providers import is_cloud_ref, resolve, response_text, response_usage, safe_filename  # noqa: E402
-from progress import Progress  # noqa: E402, F401  (for desktop_run.py)
+from progress import Progress, task_words  # noqa: E402, F401  (for desktop_run.py)
 from sight_agent import (  # noqa: E402
     OpenListScroller,  # noqa: F401  (for desktop_run.py)
     StuckTracker,

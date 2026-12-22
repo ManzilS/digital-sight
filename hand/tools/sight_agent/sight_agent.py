@@ -298,7 +298,9 @@ def open_list_options(dropdown: dict, els: list[dict]) -> list[dict]:
     opts = []
     for o in els:
         ob = o.get("bounds") or {}
-        if o is dropdown or "x" not in ob or o.get("role") not in ("Button", "TextLabel", "Icon", "Radio", "Checkbox"):
+        if o is dropdown or "x" not in ob or o.get("role") not in (
+                # the option cut off at the list's edge often reads as a TextBox
+                "Button", "TextLabel", "Icon", "Radio", "Checkbox", "TextBox"):
             continue
         cx = ob["x"] + ob["width"] / 2
         if x0 <= cx <= x1 and bottom - 4 <= ob["y"] <= bottom + 400:
@@ -334,9 +336,11 @@ def options_named(thought: str | None, options: list[dict]) -> list[str]:
     return named
 
 
-_FINAL_CLICK = re.compile(r"\b(send|submit|confirm|save|book|reserve|apply|update|finish|complete|place)\b"
+_FINAL_CLICK = re.compile(r"\b(send|submit|confirm|save|book|reserve|apply|update|finish|complete|place"
+                          r"|archive|delete|remove|add to cart)\b"
                           r"|\bcancel\s+(my\s+)?(subscription|membership|plan|order)\b", re.I)
 _CONFIRMED = re.compile(r"\b(sent|saved|submitted|confirmed|booked|reserved|cancell?ed|updated|received"
+                        r"|archived|deleted|removed|added"
                         r"|success(ful(ly)?)?|thank(s| you)|all set|is complete)\b", re.I)
 
 

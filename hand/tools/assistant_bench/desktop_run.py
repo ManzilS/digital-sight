@@ -233,7 +233,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 f"Task: {task['prompt']}\nStep {step} of {task['steps']}.\n"
                 f"Done so far: {'; '.join(history) or 'nothing'}\nLast result: {last}\n"
                 f"{wb.notes_line(thoughts)}"
-                f"{(hint + chr(10)) if hint else ''}{news}{confirmed}\n"
+                f"{(hint + chr(10)) if hint else ''}{news}{confirmed}"
+                f"{wb.task_words(task['prompt'], els)}\n"
                 f"Webpage (SightBench):\n{formatted}"
             )
             (frames_dir / f"{stem}_s{step:02d}.txt").write_text(prompt, encoding="utf-8")

@@ -1,5 +1,5 @@
 """Tests for progress.py: python -m pytest hand/tools/sight_agent/test_progress.py"""
-from progress import Progress, label_changes
+from progress import Progress, label_changes, task_words
 
 
 def el(role, label, x=0, y=0, w=80, h=20):
@@ -65,3 +65,19 @@ def test_content_running_into_the_window_edge_is_pointed_out_until_the_end_is_re
     assert "goes on below" not in p.look(rows, 852)[0]
     taskbar = [el("Button", "Mail", 20, 811, h=34), el("Button", "Notes", 120, 811, h=34)]
     assert "goes on below" not in Progress().look(taskbar, 852)[0]
+
+
+def test_a_table_that_stops_one_row_short_of_the_edge_goes_on():
+    def table(n):
+        return [{**el("TextLabel", f"${100 + k}.00", 900, 300 + 80 * k), "group": f"table-row@280,{300 + 80 * k}"}
+                for k in range(n)]
+    assert "goes on below" in Progress().look(table(6), 780)[0]
+    assert "goes on below" not in Progress().look(table(6), 900)[0]
+
+
+def test_the_exact_words_of_the_task_are_pointed_out():
+    els = [el("Button", "Trailrunner"), el("TextLabel", "Trailrunner 2"), el("Button", "Trailrunner 2 Pro"),
+           el("Button", "Add to cart")]
+    got = task_words("Add two pairs of the Trailrunner 2 running shoes in Black, size 10, to the cart.", els)
+    assert "[2] 'Trailrunner 2'" in got and "[1]" not in got and "Pro" not in got
+    assert task_words("Reply to Dana", els) == ""

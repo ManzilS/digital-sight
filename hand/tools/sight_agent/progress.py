@@ -55,6 +55,22 @@ def same_place_share(prev: list[dict], cur: list[dict]) -> float:
     return kept / len(once)
 
 
+def task_words(task: str, els: list[dict]) -> str:
+    """Where the task's own words stand on screen, exactly. A small model asked for "Trailrunner 2"
+    picked the button "Trailrunner"; of labels inside one another only the longest is named."""
+    said = " " + re.sub(r"[^a-z0-9]+", " ", task.lower()) + " "
+    hits: list[tuple[str, int, str]] = []
+    for i, e in enumerate(els, 1):
+        n = _name(e)
+        key = re.sub(r"[^a-z0-9]+", " ", n.lower()).strip()
+        if len(key) >= 5 and " " in key and not e.get("_synthetic") and f" {key} " in said:
+            hits.append((key, i, n))
+    if not hits or len(hits) > 6:
+        return ""
+    best = [h for h in hits if not any(h[0] != o[0] and h[0] in o[0] for o in hits)]
+    return "Words of your task on this screen, exactly: " + ", ".join(f"[{i}] {n!r}" for _, i, n in best) + ".\n"
+
+
 def label_changes(prev: list[dict], cur: list[dict]) -> list[tuple[str, str]]:
     """(before, after) for labels that changed in place: "Cart (1)" -> "Cart (2)"."""
     out = []
@@ -169,10 +185,23 @@ class Progress:
 
     @staticmethod
     def cut_off(els: list[dict], window_bottom: float) -> bool:
-        """Two or more things run into the lower edge of the window (a taskbar stops short of it)."""
+        """Two or more things run into the lower edge of the window (a taskbar stops short of it),
+        or an evenly spaced table ends with less than one row of room left under it."""
         low = [e for e in _real(els)
                if e["bounds"]["y"] + e["bounds"]["height"] >= window_bottom - 4]
-        return len(low) >= 2
+        if len(low) >= 2:
+            return True
+        rows: dict[str, list[float]] = {}
+        for e in els:
+            if str(e.get("group") or "").startswith("table-row"):
+                b = e["bounds"]
+                top, end = rows.get(e["group"], [b["y"], b["y"] + b["height"]])
+                rows[e["group"]] = [min(top, b["y"]), max(end, b["y"] + b["height"])]
+        spans = sorted(rows.values())
+        if len(spans) < 4:
+            return False
+        steps = sorted(b[0] - a[0] for a, b in zip(spans, spans[1:]))
+        return window_bottom - spans[-1][1] < steps[len(steps) // 2]
 
     def _remember(self, els: list[dict]) -> None:
         for e in _real(els):
