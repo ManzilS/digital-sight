@@ -23,3 +23,6 @@ __pycache__/
 .env
 .env.*
 *.key
+
+# assistant bench: per-step screenshots and scenes stay on the bench machine
+/hand/benchmarks/assistant/*/frames/

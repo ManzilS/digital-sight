@@ -1,0 +1,123 @@
+# Assistant bench: experiment log
+
+Every change tested on the assistant bench gets an entry here: what changed, why, the evidence
+before the bench (replays, unit tests, the eye bench), and the bench result with its run folder
+and commit. Changes that didn't help stay in the log too, so nobody repeats them.
+
+**Before trying a fix, read this log.** If a similar change is already here, start from its
+result.
+
+## Ground rules
+
+- Same settings for every run unless an entry says otherwise: `bench.py --mode desktop
+  --use-lms --trials 5`, temperature 0, max_tokens 1500, context 8192, guarded gate mode,
+  22-step limit. Desktop mode means a visible, fresh-profile Firefox with real mouse and
+  keyboard.
+- Main yardstick model: `google/gemma-4-e4b` (the fastest model, about 1.5 h for 60 runs).
+  Others are re-run when a change looks worth confirming.
+- **All 12 tasks are burned.** The fixes below were designed from these tasks' transcripts and
+  screenshots, so gains here overstate gains on new tasks. Treat the numbers as "did the fix
+  work as intended", not as a clean score. A fresh, held-out task set is needed for that.
+- Run folders keep `summary.md`, `results.json` and `transcripts/` in git. `frames/` (a
+  screenshot and the exact scene text per step) stay on the bench machine and are not
+  committed.
+- 95% intervals are Wilson. With 5 trials per task, a change of 1/5 on one task is noise; look
+  for consistent movement across trials and tasks.
+
+## Baselines (2026-12-17, before any change)
+
+| Model | Mode | Run folder | Passed | 95% CI | Easy / Medium / Hard |
+|---|---|---|---:|---:|---|
+| gemma-4-e4b | desktop | `2026-12-17_0552` | 8/60 (13%) | 7-24% | 0/15 · 4/30 · 4/15 |
+| gemma-4-12b-qat | desktop | `2026-12-17_0726` | 20/60 (33%) | 23-46% | 8/15 · 5/30 · 7/15 |
+| gpt-oss-20b | desktop | `2026-12-17_1307` | 10/60 (17%) | 9-28% | 4/15 · 2/30 · 4/15 |
+| gemma-4-e4b | headless | `2026-12-17_0404` | 17/60 (28%) | 19-41% | 6/15 · 6/30 · 5/15 |
+
+Not scored: bonsai-27b (80 of 97 replies empty: its reasoning used up max_tokens; stopped),
+qwen4-35b-a3b (stopped after 7 tasks of trial 1, 4/7, folder `2026-12-17_1443`), inkling-2-mini
+(not run, about 90 s a step).
+
+### Where the baseline failures came from
+
+From the 142 failed runs of the three finished desktop models (counts are runs, by the layer
+that broke first; read from transcripts and the per-step scene text in `frames/`):
+
+| Layer | Failed runs | What went wrong |
+|---|---:|---|
+| Eye: control typed wrong | ~74 | Text boxes reported as Button or TextLabel (calendar title, contact fields, return-form order number); the auto-reply switch an unnamed Icon; the shoe store's quantity stepper three unnamed Icons with no value. Tasks: calendar, contacts, auto-reply, store, return form. |
+| Eye: table broken apart | ~26 | Rows read as columns, so amounts lost their merchants (bank, 10 wrong totals) and prices their flights (flights, 11 wrong picks). |
+| Scene text: label cut at 70 chars | ~11 | "June 8 at 4:00 PM" reached the model as "June 8 a...". Task: appointment lookup. |
+| Planning | ~31 | Archived an extra email, wrong party size, wrong reply text, stuck on retention offers, repeating a click after NoEffect. |
+| Hand | ~0 | Its refusals (wrong window in front, target gone) all traced back to a model or eye mistake. |
+
+Also found while replaying (not counted above):
+
+- The eye's Firefox window outline started 720 px into the page (at the tab strip's gradient),
+  so every scene was printed in two pieces.
+- The scene text showed at most 90 elements; Firefox's own tab strip and toolbar take about
+  17, and the bank table ran past the cut.
+
+## Changes
+
+### E1. Scene labels up to 240 characters (was 70)
+
+- Commit `6fdc8e7`. File: `hand/tools/agent_bench/scene_text.py`.
+- Why: the eye read the email body in full; the formatter cut it at 70 characters, which hid
+  the appointment time.
+- Evidence before the bench: unit test `test_sentence_label_is_not_cut`.
+- Bench: gemma-4-e4b, run `2026-12-21_2108` (E1 only). **Result: pending.**
+
+### E2. Table rows rebuilt from position (TableRow groups)
+
+- Commit `bc55ec6`. Files: `eye/crates/sight-core/src/layout.rs` (new `table_rows` pass and
+  `GroupKind::TableRow`), `hand/tools/agent_bench/scene_text.py` (a group is printed whole, in
+  the region and band of its first member; table cells left to right).
+- Rule: text on one line is a row (each element joins the line of the tallest element spanning
+  its centre, so two-line cells stay with their row). A table needs 3+ lines, linked when they
+  share 3+ cells aligned left, right or centre (matched one to one, left to right), evenly
+  spaced (within 1.5x), and 3+ columns that each run down 3+ lines and half the table.
+- Tried and dropped on the way (all on replayed 2026-12-17 screenshots):
+  - Any 3 aligned cells between lines: the browser tab strip and toolbar became a "table".
+    Fixed by one-to-one ordered matching, even spacing, and long columns.
+  - Columns of 3+ lines only: the mail sidebar (Sent, Archive, Settings) joined the inbox
+    rows. Fixed by requiring a column to cover half the table.
+  - Grouping alone did not reach the model: the scene formatter split groups across regions
+    and bands (bank rows printed as "date, merchant" in one place and "category, amount" in
+    another). Fixed in `scene_text.py`.
+- Evidence before the bench: replays of `bank_grocery_total_t1_s02`,
+  `flights_cheapest_nonstop_t1_s02` and `mail_appointment_lookup_t1_s01` give one TableRow per
+  bank line (date, merchant, category, amount), per flight (airline, number, times, stops,
+  price, Select) and per email (sender, subject, date). Eye bench (`bench`, 34 cases): top1
+  79.4% before and after, same per tier. Unit tests: 4 in `layout.rs`, 1 in
+  `test_scene_text.py`.
+- Bench: **pending** (next run, E1+E2).
+
+### E3. Window left edge must continue down the window's side
+
+- Commit `73fc292`. File: `eye/crates/sight-core/src/regions.rs` (`window_from_controls`,
+  new `is_side_seam`).
+- Why: walking left along the title bar stopped at the first colour change; in Firefox that is
+  the tab strip's gradient, so the Window region started 720 px into the page.
+- Evidence before the bench: Window region on three replayed Firefox screenshots went from
+  x=720 (or no window) to x=8, and each scene prints as one window. Eye bench: top1 79.4%
+  before and after. Unit test `a_tab_strip_inside_the_title_bar_is_not_the_window_edge`.
+- Bench: **pending** (run after E1+E2, together with E4).
+
+### E4. Scene text shows up to 140 elements (was 90)
+
+- Commit `8538f70`. File: `hand/tools/agent_bench/scene_text.py`.
+- Why: see "Also found" above. About 10 tokens a line; 140 lines fit an 8k context.
+- Bench: **pending** (with E3).
+
+### E5. Typed control detector (in progress)
+
+- Goal: a detector that outputs the eye's control types (Button, Icon, TextBox, Toggle,
+  Checkbox, Radio, Dropdown, Slider) instead of one "interactable" class, and drops the
+  AGPL-3.0 OmniParser model for an Apache-2.0 one.
+- Data: `eye/tools/distill/typed_capture.py` labels controls with their type from the page's
+  DOM, on synthetic pages (`synth_ui.py`, weighted toward rare controls) and the public sites
+  in `capture.py`. The assistant bench's pages and the eye bench's sites are excluded.
+  `pack_coco.py` packs it as JPEG COCO. Commits `1280efe`, `8527b06`, `8722758`.
+- Model: RT-DETRv2-S (r18vd) from github.com/lyuwenyu/RT-DETR (Apache-2.0), fine-tuned from
+  its COCO weights in Colab (`eye/tools/distill/colab_rtdetr.ipynb`).
+- Status: dataset being captured.
