@@ -65,7 +65,27 @@ Also found while replaying (not counted above):
 - Why: the eye read the email body in full; the formatter cut it at 70 characters, which hid
   the appointment time.
 - Evidence before the bench: unit test `test_sentence_label_is_not_cut`.
-- Bench: gemma-4-e4b, run `2026-12-21_2108` (E1 only). **Result: pending.**
+- Bench: gemma-4-e4b, run `2026-12-21_2108` (E1 only, eye and hand as at baseline).
+  **Result: helped. 8/60 -> 15/60 (13% -> 25%, CI 16-37%).** Easy 0 -> 5/15, medium 4 -> 6/30,
+  hard 4 -> 4/15.
+
+  | Task | Baseline `0552` | E1 `2108` |
+  |---|---:|---:|
+  | mail_appointment_lookup | 0/5 | **5/5** |
+  | mail_archive_promo | 0/5 | 0/5 |
+  | mail_auto_reply | 0/5 | 0/5 |
+  | store_add_variant | 0/5 | 1/5 |
+  | bank_grocery_total | 0/5 | 0/5 |
+  | mail_reply | 4/5 | 4/5 |
+  | calendar_add_event | 0/5 | 0/5 |
+  | flights_cheapest_nonstop | 0/5 | 1/5 |
+  | contacts_update_phone | 0/5 | 0/5 |
+  | restaurant_constraints | 0/5 | 1/5 |
+  | desktop_return_from_email | 0/5 | 0/5 |
+  | subscription_cancel | 4/5 | 3/5 |
+
+  The appointment task, the one E1 targeted, went from 0/5 to 5/5; the other moves are 1/5 each
+  and within noise.
 
 ### E2. Table rows rebuilt from position (TableRow groups)
 
@@ -90,7 +110,8 @@ Also found while replaying (not counted above):
   price, Select) and per email (sender, subject, date). Eye bench (`bench`, 34 cases): top1
   79.4% before and after, same per tier. Unit tests: 4 in `layout.rs`, 1 in
   `test_scene_text.py`.
-- Bench: **pending** (next run, E1+E2).
+- Bench: gemma-4-e4b at commit `bc55ec6` (E1+E2), run folder made in a worktree and copied
+  here when done. **Result: pending.**
 
 ### E3. Window left edge must continue down the window's side
 
