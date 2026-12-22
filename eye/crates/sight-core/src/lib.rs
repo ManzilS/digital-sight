@@ -56,6 +56,7 @@ pub mod icons;
 pub mod journal;
 pub mod layout;
 pub mod memory;
+pub mod panels;
 pub mod regions;
 pub mod text_format;
 pub mod textlines;

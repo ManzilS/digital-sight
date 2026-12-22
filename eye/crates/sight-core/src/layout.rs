@@ -31,6 +31,15 @@ const MIN_GRID_MEMBERS: usize = 4;
 /// Finds layout groups, sets each member's `group` to its group id, and returns the groups.
 /// Any `group` already set on an element is replaced.
 pub fn group_elements(elements: &mut [UiElement]) -> Vec<ElementGroup> {
+    group_elements_in_panels(elements, &[])
+}
+
+/// Like [`group_elements`], with the page's side panels known (see `panels::find_side_panels`):
+/// everything in one is a Column labelled "sidebar", and no line of the page reaches into it.
+pub fn group_elements_in_panels(
+    elements: &mut [UiElement],
+    panels: &[BoundingBox],
+) -> Vec<ElementGroup> {
     for el in elements.iter_mut() {
         el.group = None;
     }
@@ -57,6 +66,27 @@ pub fn group_elements(elements: &mut [UiElement]) -> Vec<ElementGroup> {
     }
     for members in grids(elements, &taken) {
         add_group(elements, &mut taken, &mut groups, GroupKind::Grid, members);
+    }
+    for panel in panels {
+        let members: Vec<usize> = (0..elements.len())
+            .filter(|&i| {
+                let (cx, cy) = elements[i].bounds.center();
+                !taken[i] && panel.contains(cx, cy) && elements[i].bounds.width <= panel.width + 8.0
+            })
+            .collect();
+        if members.len() < MIN_LINE_MEMBERS {
+            continue;
+        }
+        add_group(
+            elements,
+            &mut taken,
+            &mut groups,
+            GroupKind::Column,
+            members,
+        );
+        if let Some(g) = groups.last_mut() {
+            g.label = Some("sidebar".to_string());
+        }
     }
     for members in table_rows(elements, &taken) {
         add_group(
@@ -220,7 +250,7 @@ fn row_neighbor(a: &BoundingBox, b: &BoundingBox) -> Option<f32> {
     let gap = b.x - a.right();
     if similar(a.height, b.height, 1.35)
         && fabsf(a.center().1 - b.center().1) <= h * 0.35
-        && gap >= -2.0
+        && gap >= -(h * 0.2).max(2.0)
         && gap <= (h * 1.6).max(12.0)
     {
         Some(gap)
@@ -235,7 +265,9 @@ fn column_neighbor(a: &BoundingBox, b: &BoundingBox) -> Option<f32> {
     let gap = b.y - a.bottom();
     if similar(a.height, b.height, 1.35)
         && fabsf(a.x - b.x) <= (a.width.min(b.width) * 0.15).max(6.0)
-        && gap >= -2.0
+        // Touching sidebar items are boxed a few px into each other: without this a list read
+        // Postbox, Sent, Settings, with Inbox and Archive left out.
+        && gap >= -(h * 0.2).max(2.0)
         && gap <= (h * 1.2).max(12.0)
     {
         Some(gap)
@@ -857,6 +889,57 @@ mod tests {
         }
         let groups = group_elements(&mut els);
         assert!(groups.iter().all(|g| g.kind != GroupKind::TableRow));
+    }
+
+    #[test]
+    fn a_side_panel_keeps_its_items_out_of_the_rows_beside_them() {
+        let mut els = Vec::new();
+        for k in 0..4 {
+            let y = 80.0 + 34.0 * k as f32;
+            els.push(el(
+                &format!("nav{k}"),
+                ElementRole::Button,
+                "Archive",
+                0.0,
+                y,
+                190.0,
+                37.0,
+            ));
+            els.push(el(
+                &format!("from{k}"),
+                ElementRole::TextLabel,
+                "Sender",
+                322.0,
+                y + 9.0,
+                91.0,
+                18.0,
+            ));
+            els.push(el(
+                &format!("subj{k}"),
+                ElementRole::TextLabel,
+                "Subject",
+                501.0,
+                y + 9.0,
+                145.0,
+                18.0,
+            ));
+            els.push(el(
+                &format!("date{k}"),
+                ElementRole::TextLabel,
+                "May 28",
+                983.0,
+                y + 9.0,
+                53.0,
+                18.0,
+            ));
+        }
+        let panel = BoundingBox::new(0.0, 0.0, 190.0, 700.0).unwrap();
+        let groups = group_elements_in_panels(&mut els, &[panel]);
+        let side = group_of(&groups, "nav0").expect("sidebar");
+        assert_eq!(side.label.as_deref(), Some("sidebar"));
+        assert_eq!(side.members, ["nav0", "nav1", "nav2", "nav3"]);
+        let row = group_of(&groups, "subj1").expect("row");
+        assert_eq!(row.members, ["from1", "subj1", "date1"]);
     }
 
     #[test]

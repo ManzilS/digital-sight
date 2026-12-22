@@ -889,3 +889,72 @@ seeds, so there is no earlier score to compare it with.
 - The unseen score is the one to quote for "how good is it". Which checks failed there was seen
   in the summary; the transcripts and frames were not opened. To close the gap, tune on other
   seeds (6 and up) and keep 101+ for scoring.
+
+### Development seeds 6-15 (runs of 2026-12-22 14:35-15:40, gemma-4-e4b at `51b40b0`)
+
+The six tasks with failures on the unseen seeds, 10 trials each, on seeds that are now for tuning.
+**33/60**: archive 8/10, appointment 8, store 4, calendar 4, flights 6, returns 3. What failed:
+
+- **Archive**: the email's Archive button and the sidebar's Archive folder could not be told apart.
+  The eye put the sidebar's "Archive" in the table row of one email.
+- **Returns**: a ticked checkbox came back as a plain Button, so the next click unticked it.
+- **Calendar, returns**: up to 20 scrolls of a page that does not scroll, each reported "Done".
+  "Back" was in the list and never tried.
+- **Store**: "Cart (1)" becoming "Cart (2)" went unnoticed; a form message was listed as a Dropdown.
+- **Flights**: each of the 4 picked the cheapest flight on screen; a cheaper one was below.
+
+### E34 - Snap controls to the boxes drawn on screen (eye, `rects.rs`)
+
+- Why: detector boxes are loose, sometimes cover half a button ("rt time" for "Choose start
+  time"), and miss plain fields. Date "25" also took the "Start time" label under it.
+- Change: controls drawn as a border or a fill are found from pixels, exactly. Detector boxes snap
+  to them, fragments of one go, and a drawn field or button nobody detected is added. A chosen
+  tab or chip is told by its exact fill, also in rows of three.
+- Tried on the way: HN's header bar counted as one control and lost 6 links (limit: one short
+  text, 420 px); wikipedia.org's search group was merged into one and the eye bench fell to
+  76.5% (side-by-side controls are kept); glyph stems were taken for box sides.
+
+### E35 - Strict checkbox and radio reading (eye, `tickbox.rs`)
+
+- Why: Firefox's ticked checkbox was lost on 4 of 5 returns variants and read as a radio on the
+  fifth; and icons beside text read as ticked boxes on real sites.
+- Change: one pixel test for both: clear page round it, four straight sides or a circle, inside
+  empty, one mark on a fill, a centred dot or a thick ring. A box at the head of its text line
+  is looked for too.
+- Evidence: 5 variants x 4 tick states in the installed Firefox: 37/60 before, 60/60 after. False
+  checkboxes, radios and switches on the 20 tuning sites: 19 before, 9 after.
+
+### E36 - A re-read line that moved away from the change is kept (eye, `incremental.rs`)
+
+- Why: found because the same picture read differently alone and after the previous one. After a
+  change, old lines touching it were dropped, and new ones kept only if they touched it. "O Aria
+  headphones" became "Aria headphones", starting just right of the change, so both were gone.
+- Change: a new line or box standing where a dropped one stood is kept. Only live runs were
+  affected, so `dom_eval.py --live` now sends a page's states through one session.
+
+### E37 - Sidebars are their own group (eye, `panels.rs`)
+
+- Change: a colour step running down 55% of the frame marks a side panel. Its items are one Column
+  "sidebar", and table rows stop at it. Touching items boxed up to 20% into each other still chain.
+
+### E38 - Say what an action changed (desktop harness, `sight_agent/progress.py`)
+
+- Change: a scroll that moved nothing is reported as such; labels that changed in place and new
+  sentences are told; after two actions without effect the unused controls are listed (never
+  delete, pay or sign-out ones); content running past the window's lower edge is pointed out;
+  an empty field with an example value ("NW-000000") lists values of that shape read earlier.
+- Evidence: unit tests. Headless `run.py` unchanged.
+
+### Offline result: E34 - E37
+
+`dom_eval.py --walk 8` uses each page 8 times and scores every state: 378 pictures.
+
+| | before (`51b40b0`) | after |
+|---|---:|---:|
+| Our pages after interaction, named / state | 96.4% / 97.5% | 97.9% / 99.8% |
+| Our pages, seeds 101-110, named / state | 95.2% / 92.9% | 95.6% / 99.2% |
+| Real sites, tuning, found / named / state | 88.3% / 76.8% / 24 of 28 | 88.5% / 77.0% / 26 of 28 |
+| Real sites, held out, found / named / state | 87.2% / 74.2% / 20 of 23 | 86.8% / 73.5% / 21 of 23 |
+| Eye bench top1 / wrong | 79.4% / 2.9% | 79.4% / 2.9% |
+
+Reading state got much better; naming links on real sites did not move. Bench: pending.

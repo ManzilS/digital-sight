@@ -343,7 +343,13 @@ impl SessionStore {
             sequence: next_seq,
             timestamp_ms,
         };
-        let groups = crate::layout::group_elements(&mut elements);
+        let panels = match frame {
+            Some(f) if f.width == frame_width && f.height == frame_height => {
+                crate::panels::find_side_panels(f)
+            }
+            _ => Vec::new(),
+        };
+        let groups = crate::layout::group_elements_in_panels(&mut elements, &panels);
         let regions = match frame {
             Some(f) if f.width == frame_width && f.height == frame_height => {
                 crate::regions::find_regions(f, &mut elements, &groups)

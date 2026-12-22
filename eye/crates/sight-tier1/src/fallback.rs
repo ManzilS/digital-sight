@@ -787,8 +787,9 @@ pub(crate) fn analyze_structural_and_fuse(
                     let lower = t.to_ascii_lowercase();
                     t.ends_with('▾')
                         || t.ends_with('⌄')
-                        || lower.starts_with("select ")
-                        || lower.starts_with("choose ")
+                        // "Choose a color and a size." under a form is a message, not a list
+                        || (!t.ends_with('.')
+                            && (lower.starts_with("select ") || lower.starts_with("choose ")))
                 }))
         {
             role = ElementRole::Dropdown;
@@ -1893,6 +1894,38 @@ fn snap_to_rects(
             added.push((rb, role, fragment_conf.max(0.50), analyze_hsv(frame, rb)));
         }
     }
+    // A control that begins or ends in the middle of a word ("rar" of "City Library") is the
+    // detector cutting one name in two: it stands for the whole name. At a gap between words it is
+    // left alone: links on one line ("Privacy policy", "Disclaimers") are often read as one text.
+    for c in 0..n {
+        if gone[c] || boxed[c] || !matches!(controls[c].1, ElementRole::Button | ElementRole::Icon)
+        {
+            continue;
+        }
+        let b = controls[c].0;
+        let cut = spans.iter().find(|s| {
+            let sb = s.bounds;
+            s.text.split_whitespace().count() <= 3
+                && (sb.center().1 - b.center().1).abs() <= sb.height * 0.5
+                && b.height <= sb.height * 1.8
+                && b.width < sb.width * 0.85
+                && b.x >= sb.x - 6.0
+                && b.right() <= sb.right() + 8.0
+                && [b.x, b.right()]
+                    .iter()
+                    .any(|&x| x > sb.x + 8.0 && x < sb.right() - 8.0 && !gap_near(frame, sb, x))
+        });
+        let Some(s) = cut else { continue };
+        let already = (0..n)
+            .any(|o| o != c && !gone[o] && containment_ratio(&s.bounds, &controls[o].0) >= 0.8);
+        if already {
+            gone[c] = true;
+        } else {
+            controls[c].0 = s.bounds;
+            controls[c].1 = ElementRole::Button;
+            controls[c].3 = analyze_hsv(frame, s.bounds);
+        }
+    }
     let mut keep = gone.iter().map(|g| !g);
     controls.retain(|_| keep.next().unwrap_or(true));
     let mut keep = gone.iter().map(|g| !g);
@@ -1909,6 +1942,29 @@ fn has_neutral_border(frame: RawFrameView<'_>, b: BoundingBox) -> bool {
     let [r, g, bl, _] = frame.rgba_at((b.x as u32).min(frame.width - 1), y);
     let (mx, mn) = (r.max(g).max(bl), r.min(g).min(bl));
     mx < 102 || (mx - mn) as f32 / (mx as f32) < 0.65 || bl == mx
+}
+
+/// True when the line of text has a gap as wide as one between words within 9 px of `x`.
+fn gap_near(frame: RawFrameView<'_>, line: BoundingBox, x: f32) -> bool {
+    let (y0, y1) = (line.y as i32, line.bottom() as i32);
+    let at = |x: i32, y: i32| {
+        let x = x.clamp(0, frame.width as i32 - 1) as u32;
+        let y = y.clamp(0, frame.height as i32 - 1) as u32;
+        frame.luma_at(x, y)
+    };
+    let mut run = 0;
+    for xx in x as i32 - 9..=x as i32 + 9 {
+        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+        for y in y0..=y1 {
+            let v = at(xx, y);
+            (lo, hi) = (lo.min(v), hi.max(v));
+        }
+        run = if hi - lo <= 24.0 { run + 1 } else { 0 };
+        if run >= 3 {
+            return true;
+        }
+    }
+    false
 }
 
 /// Where the text goes on after the first glyph of a line, when a gap of 4 px or more follows

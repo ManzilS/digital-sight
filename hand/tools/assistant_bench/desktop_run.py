@@ -205,11 +205,13 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     lists = wb.OpenListScroller()  # which way each open list is being scrolled
     prev_els: list[dict] | None = None
     last_click: str | None = None  # the last click that went through, for confirmation_line
+    progress = wb.Progress()  # what each action changed, and what is still untried
     dead: dict[str, int] = {}  # label -> clicks in a row that had no effect, for mark_dead_clicks
     try:
         wb.focus_window(hwnd)  # also moves it to 140,60 at 1180x860 on the primary monitor
         title = window_title(hwnd)
         r0 = wb.window_rect(hwnd)
+        window_bottom = r0.b - r0.t - 8  # less the window's invisible border
         health = rig.attach_window(title, (r0.l, r0.t), gate_mode=task.get("gate_mode"))
         active_gate_mode = str(health.get("gate_mode") or rig.gate_mode)
         for step in range(1, task["steps"] + 1):
@@ -220,6 +222,10 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
             prev_obs = obs
             confirmed = wb.confirmation_line(last_click, els, prev_els)
             formatted = wb.mark_dead_clicks(formatted, dead)
+            news, corrected = progress.look(els, window_bottom)
+            if corrected:
+                last = corrected
+                history[-1] = history[-1].rsplit(" -> ", 1)[0] + " -> nothing moved"
             prev_els, last_click = els, None
             _save_frame(wb, rig, frames_dir / f"{stem}_s{step:02d}.jpg")
             hint = tracker.hint()
@@ -227,7 +233,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 f"Task: {task['prompt']}\nStep {step} of {task['steps']}.\n"
                 f"Done so far: {'; '.join(history) or 'nothing'}\nLast result: {last}\n"
                 f"{wb.notes_line(thoughts)}"
-                f"{(hint + chr(10)) if hint else ''}{confirmed}\n"
+                f"{(hint + chr(10)) if hint else ''}{news}{confirmed}\n"
                 f"Webpage (SightBench):\n{formatted}"
             )
             (frames_dir / f"{stem}_s{step:02d}.txt").write_text(prompt, encoding="utf-8")
@@ -346,6 +352,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                              " scrolled; look for your option among the elements under it)")
                 target_desc = (e.get("label") if e else None) or req.get("text") or req.get("keys") or ""
                 tracker.record(a, target_desc, st, (e or {}).get("role", ""))
+                progress.acted(a, target_desc, st, req.get("scroll"))
                 last_click = target_desc if a == "click" and st == "Done" else None
                 if a == "click" and e and e.get("label"):
                     dead[e["label"]] = dead.get(e["label"], 0) + 1 if st == "NoEffect" else 0
