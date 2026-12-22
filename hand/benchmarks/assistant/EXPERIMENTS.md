@@ -303,3 +303,20 @@ Also found while replaying (not counted above):
   frames of the other tasks. Eye bench top1 79.4% before and after. 1 new unit test
   (plus, minus; an L and a filled square are neither).
 - Bench: **pending** (with E9, E10).
+
+### E12. A specific hint when the same Dropdown is clicked twice
+
+- Files: `hand/tools/sight_agent/sight_agent.py` (`StuckTracker.record` takes the role;
+  `hint()`), callers in `assistant_bench/desktop_run.py` and `web_bench/run.py`.
+- Why: E8's prompt line did not change the behaviour. Partial run `2026-12-22_0202` (E1-E8),
+  calendar t1 again clicked "Choose start time" at steps 4-22 (19 clicks). The existing hint
+  fired from step 6 ("You repeated click on 'Choose start time' twice in a row. Check if the
+  element already changed state...") and was ignored: it does not say what else to do.
+- Hint now, for a repeated click on a Dropdown: "Each click opens or closes its list, so
+  clicking it again will not show new options. When its list is open, its options are the
+  elements listed just below it. If the option you need is not among them, use "scroll" with
+  "element" set to one of those options and "amount" -5, then look again."
+- Tests: 2 new (dropdown repeat gives the scroll hint; button repeat keeps the generic hint);
+  Python suites 27 passed.
+- Bench: **pending**. Also from that partial run: in calendar t2 the model clicked Firefox's
+  new-tab "+" (labelled "Add") and lost the page: a planning slip, noted, not addressed.

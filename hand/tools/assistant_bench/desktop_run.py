@@ -291,7 +291,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 entry["hand_detail"] = detail_txt
                 last = f"{st}: {detail_txt}"
                 target_desc = (e.get("label") if e else None) or req.get("text") or req.get("keys") or ""
-                tracker.record(a, target_desc, st)
+                tracker.record(a, target_desc, st, (e or {}).get("role", ""))
                 if a == "type":
                     target_lbl = (e.get("label") if e else None) or "focused"
                     history.append(f"type {req.get('text')!r} into {target_lbl!r} -> {st}")

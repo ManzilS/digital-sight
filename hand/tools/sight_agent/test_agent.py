@@ -117,3 +117,24 @@ class TestSightAgent(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DropdownRepeatHintTest(unittest.TestCase):
+    def test_second_click_on_the_same_dropdown_says_to_scroll_its_list(self):
+        from sight_agent import StuckTracker
+
+        t = StuckTracker()
+        t.record("click", "Choose start time", "Done", "Dropdown")
+        t.record("click", "Choose start time", "Done", "Dropdown")
+        hint = t.hint()
+        self.assertIn('"scroll"', hint)
+        self.assertIn("Choose start time", hint)
+
+    def test_repeated_button_click_keeps_the_generic_hint(self):
+        from sight_agent import StuckTracker
+
+        t = StuckTracker()
+        t.record("click", "Save", "Done", "Button")
+        t.record("click", "Save", "Done", "Button")
+        self.assertIn("twice in a row", t.hint())
+        self.assertNotIn('"scroll"', t.hint())

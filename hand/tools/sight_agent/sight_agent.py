@@ -297,15 +297,15 @@ class StuckTracker:
         self.gate_mode = (gate_mode or "strict").lower()
         self.max_consecutive_failures = 8 if self.gate_mode == "risky" else self.MAX_CONSECUTIVE_FAILURES
         self.max_exhausted_blocks = 4 if self.gate_mode == "risky" else 2
-        self.recent: list[tuple[str, str, str]] = []
+        self.recent: list[tuple[str, str, str, str]] = []
         self.failed_attempts: dict[str, dict[str, object]] = {}
         self.attempt_counts: dict[str, int] = {}
         self.consecutive_failures: int = 0
         self.exhausted_blocks: int = 0
         self._pending_step: tuple[str, list[dict], str] | None = None
 
-    def record(self, action: str, target_desc: str, status: str) -> None:
-        self.recent.append((action, target_desc, status))
+    def record(self, action: str, target_desc: str, status: str, role: str = "") -> None:
+        self.recent.append((action, target_desc, status, role or ""))
         if len(self.recent) > 6:
             self.recent = self.recent[-6:]
 
@@ -408,8 +408,17 @@ class StuckTracker:
     def hint(self) -> str:
         if len(self.recent) < 2:
             return ""
-        a1, t1, s1 = self.recent[-1]
-        a2, t2, s2 = self.recent[-2]
+        a1, t1, s1, r1 = self.recent[-1]
+        a2, t2, s2, _r2 = self.recent[-2]
+        if a1 == a2 == "click" and t1 == t2 and r1 == "Dropdown":
+            # Seen on calendar_add_event: 18 clicks on "Choose start time" while 4:30 PM sat
+            # further down its open list (run 2026-12-21_2253 and again after the E8 prompt).
+            return (
+                f"RECOVERY HINT: You clicked the Dropdown {t1!r} twice in a row. Each click opens or "
+                "closes its list, so clicking it again will not show new options. When its list is open, "
+                "its options are the elements listed just below it. If the option you need is not among "
+                'them, use "scroll" with "element" set to one of those options and "amount" -5, then look again.'
+            )
         if s1 == "NoEffect" and s2 == "NoEffect":
             if a1 == "scroll" and a2 == "scroll":
                 return (
@@ -665,7 +674,7 @@ def run_goal(
                 st = res.get("status", "Error")
                 detail = (res.get("detail") or "")[:180]
                 target_lbl = (el.get("label") if el else None) or req.get("keys") or req.get("text") or ""
-                tracker.record(act_kind, target_lbl, st)
+                tracker.record(act_kind, target_lbl, st, (el or {}).get("role", ""))
                 step_results.append({"action": act_kind, "target": target_lbl, "status": st, "detail": detail})
                 last = f"{st}: {detail}"
                 if res.get("bypassed_gate"):
