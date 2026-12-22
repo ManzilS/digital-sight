@@ -236,7 +236,7 @@ pub(crate) fn analyze_structural_and_fuse(
     }
 
     // Small controls the text detector left blank: read their inside directly. Single glyphs
-    // ("4" on a party-size chip, "+" excluded) are often too small for the text detector, which
+    // ("4" on a party-size chip) are often too small for the text detector, which
     // left chips 3-7 of a 1-8 row unnamed. Only a short, confident alphanumeric read counts, so
     // pictures inside icons don't turn into words.
     if let Some(ocr) = onnx_ocr {
@@ -299,6 +299,21 @@ pub(crate) fn analyze_structural_and_fuse(
                 }
             }
         }
+        // What the recognizer leaves blank may be a stepper's "+" or "-" (the store quantity
+        // buttons read as two unnamed icons around "1"): recognise those two from their shape.
+        for (k, &c_idx) in idxs.iter().enumerate() {
+            let inner = boxes[k];
+            if control_spans[c_idx]
+                .iter()
+                .any(|(sb, _, _)| span_inside_control(sb, &inner))
+            {
+                continue;
+            }
+            if let Some(sign) = plus_or_minus_glyph(frame, inner) {
+                control_spans[c_idx].clear();
+                control_spans[c_idx].push((inner, sign.to_string(), 0.80));
+            }
+        }
     }
 
     let mut elements: Vec<UiElement> = Vec::with_capacity(controls.len() + roi_spans.len());
@@ -319,10 +334,11 @@ pub(crate) fn analyze_structural_and_fuse(
         let mut text_part: Option<(BoundingBox, String)> = None;
 
         // Punctuation-only spans (".", ".::.") are OCR noise, not text: treat the control as
-        // unlabeled so it still gets its own interior read below.
+        // unlabeled so it still gets its own interior read below. A lone "+" or "-" here came
+        // from `plus_or_minus_glyph` and stays.
         if !attached
             .iter()
-            .any(|(_, t, _)| t.chars().any(char::is_alphanumeric))
+            .any(|(_, t, _)| t.chars().any(char::is_alphanumeric) || t == "+" || t == "-")
         {
             attached.clear();
         }
@@ -1263,6 +1279,79 @@ fn find_switch_beside(
     try_side(-1).or_else(|| try_side(1))
 }
 
+/// "+" or "-" when the box holds only that sign: a short centred bar, or a cross with empty
+/// corners. Measured on the store stepper: a 5x2 px bar and an 8x8 px cross, luma 35 page.
+fn plus_or_minus_glyph(frame: RawFrameView<'_>, inner: BoundingBox) -> Option<&'static str> {
+    let x0 = inner.x.max(0.0) as u32;
+    let y0 = inner.y.max(0.0) as u32;
+    let x1 = (inner.right() as u32).min(frame.width);
+    let y1 = (inner.bottom() as u32).min(frame.height);
+    if x1 < x0 + 6 || y1 < y0 + 6 {
+        return None;
+    }
+    let luma = |x: u32, y: u32| -> i32 {
+        let [r, g, b, _] = frame.rgba_at(x, y);
+        (299 * r as i32 + 587 * g as i32 + 114 * b as i32) / 1000
+    };
+    let mut edge: Vec<i32> = (x0..x1)
+        .flat_map(|x| [luma(x, y0), luma(x, y1 - 1)])
+        .chain((y0..y1).flat_map(|y| [luma(x0, y), luma(x1 - 1, y)]))
+        .collect();
+    edge.sort_unstable();
+    let bg = edge[edge.len() / 2];
+    let ink: Vec<(u32, u32)> = (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .filter(|&(x, y)| (luma(x, y) - bg).abs() > 50)
+        .collect();
+    if ink.len() < 4 {
+        return None;
+    }
+    let (ix0, ix1) = (
+        ink.iter().map(|p| p.0).min()?,
+        ink.iter().map(|p| p.0).max()?,
+    );
+    let (iy0, iy1) = (
+        ink.iter().map(|p| p.1).min()?,
+        ink.iter().map(|p| p.1).max()?,
+    );
+    let (bw, bh) = (ix1 - ix0 + 1, iy1 - iy0 + 1);
+    // The sign sits near the middle and is small next to the box.
+    let (cx, cy) = inner.center();
+    let (gx, gy) = ((ix0 + ix1) as f32 / 2.0, (iy0 + iy1) as f32 / 2.0);
+    if (gx - cx).abs() > inner.width * 0.3
+        || (gy - cy).abs() > inner.height * 0.3
+        || bw as f32 > inner.width * 0.8
+        || bh as f32 > inner.height * 0.8
+    {
+        return None;
+    }
+    let fill = ink.len() as f32 / (bw * bh) as f32;
+    if bh <= 3 && bw >= 4 && bw >= bh * 2 && fill >= 0.6 {
+        return Some("-");
+    }
+    let aspect = bw as f32 / bh as f32;
+    if bw >= 5 && bh >= 5 && (0.6..=1.6).contains(&aspect) && fill <= 0.6 {
+        let has = |x: u32, y: u32| ink.contains(&(x, y));
+        let my = (iy0 + iy1) / 2;
+        let mx = (ix0 + ix1) / 2;
+        let row = (ix0..=ix1)
+            .filter(|&x| has(x, my) || has(x, my + 1) || has(x, my.saturating_sub(1)))
+            .count() as u32;
+        let col = (iy0..=iy1)
+            .filter(|&y| has(mx, y) || has(mx + 1, y) || has(mx.saturating_sub(1), y))
+            .count() as u32;
+        let (qw, qh) = ((bw / 4).max(1), (bh / 4).max(1));
+        let corner_ink = ink
+            .iter()
+            .filter(|&&(x, y)| (x < ix0 + qw || x > ix1 - qw) && (y < iy0 + qh || y > iy1 - qh))
+            .count();
+        if row * 10 >= bw * 7 && col * 10 >= bh * 7 && corner_ink == 0 {
+            return Some("+");
+        }
+    }
+    None
+}
+
 fn refine_single_class_role(
     bounds: BoundingBox,
     initial: ElementRole,
@@ -1725,5 +1814,48 @@ mod switch_tests {
             height: 16.0,
         };
         assert!(find_switch_beside(frame, caption).is_none());
+    }
+}
+
+#[cfg(test)]
+mod sign_glyph_tests {
+    use super::*;
+
+    fn box_with(ink: &[(u32, u32)]) -> Vec<u8> {
+        let mut px = vec![35u8; 40 * 40 * 4];
+        for &(x, y) in ink {
+            let i = ((y * 40 + x) * 4) as usize;
+            px[i..i + 3].copy_from_slice(&[230, 230, 230]);
+        }
+        px
+    }
+
+    #[test]
+    fn reads_a_stepper_plus_and_minus_but_not_a_letter_or_a_box() {
+        let inner = BoundingBox {
+            x: 8.0,
+            y: 8.0,
+            width: 24.0,
+            height: 24.0,
+        };
+        let minus: Vec<(u32, u32)> = (17..23).flat_map(|x| [(x, 19), (x, 20)]).collect();
+        let plus: Vec<(u32, u32)> = (16..24)
+            .flat_map(|i| [(i, 19), (i, 20), (19, i), (20, i)])
+            .collect();
+        // An "L": the corner is inked, so not a plus.
+        let ell: Vec<(u32, u32)> = (16..24).flat_map(|i| [(16, i), (i, 23)]).collect();
+        let square: Vec<(u32, u32)> = (16..24)
+            .flat_map(|x| (16..24).map(move |y| (x, y)))
+            .collect();
+        for (ink, want) in [
+            (minus, Some("-")),
+            (plus, Some("+")),
+            (ell, None),
+            (square, None),
+        ] {
+            let px = box_with(&ink);
+            let frame = RawFrameView::new(40, 40, &px).unwrap();
+            assert_eq!(plus_or_minus_glyph(frame, inner), want);
+        }
     }
 }

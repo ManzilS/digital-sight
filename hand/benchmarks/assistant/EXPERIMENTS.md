@@ -285,3 +285,21 @@ Also found while replaying (not counted above):
   (two runs). Eye bench top1 79.4% before and after. 2 new unit tests (on/off in both
   themes; a square box is not a switch).
 - Bench: **pending** (with E9).
+
+### E11. Name a stepper's "+" and "-" from their shape
+
+- File: `eye/crates/sight-tier1/src/fallback.rs` (`plus_or_minus_glyph`, run after E7's
+  recognizer pass on the same small unlabeled controls; the punctuation-noise filter now keeps
+  a lone "+" or "-").
+- Why: store_add_variant failed `two_pairs` in 5/5 trials of `2253` and 4/5 of `0026`. The
+  quantity stepper showed as `Icon at (317,377)`, `Icon "1"`, `Icon at (385,377)`. The
+  recognizer reads nothing for one stroke, and E7 only accepts letters and digits.
+- Rule: on the inset box, ink is luma > 50 from the box's median edge shade. "-" is a bar
+  <= 3 px tall, >= 4 px wide, >= 60% filled, near the centre. "+" is a 0.6-1.6 aspect cross,
+  >= 5 px, <= 60% filled, middle row and column >= 70% inked, no ink in the corner quarters.
+- First try named nothing: the noise filter dropped "+"/"-" as punctuation (found by a Python
+  copy of the rule that did fire on the same pixels).
+- Evidence before the bench: "-" and "+" on the stepper in all 5 store trials; 0 signs in 105
+  frames of the other tasks. Eye bench top1 79.4% before and after. 1 new unit test
+  (plus, minus; an L and a filled square are neither).
+- Bench: **pending** (with E9, E10).
