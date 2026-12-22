@@ -110,8 +110,29 @@ Also found while replaying (not counted above):
   price, Select) and per email (sender, subject, date). Eye bench (`bench`, 34 cases): top1
   79.4% before and after, same per tier. Unit tests: 4 in `layout.rs`, 1 in
   `test_scene_text.py`.
-- Bench: gemma-4-e4b at commit `bc55ec6` (E1+E2), run folder made in a worktree and copied
-  here when done. **Result: pending.**
+- Bench: gemma-4-e4b at commit `bc55ec6` (E1+E2), run `2026-12-21_2253` (run in a worktree at
+  that commit, copied here). **Result: helped a lot. 15/60 -> 26/60 (25% -> 43%, CI 32-56%).**
+  Easy 5 -> 9/15, medium 6 -> 12/30, hard 4 -> 5/15.
+
+  | Task | Baseline `0552` | E1 `2108` | E1+E2 `2253` |
+  |---|---:|---:|---:|
+  | mail_appointment_lookup | 0/5 | 5/5 | 4/5 |
+  | mail_archive_promo | 0/5 | 0/5 | **5/5** |
+  | mail_auto_reply | 0/5 | 0/5 | 0/5 |
+  | store_add_variant | 0/5 | 1/5 | 0/5 |
+  | bank_grocery_total | 0/5 | 0/5 | **5/5** |
+  | mail_reply | 4/5 | 4/5 | 4/5 |
+  | calendar_add_event | 0/5 | 0/5 | 0/5 |
+  | flights_cheapest_nonstop | 0/5 | 1/5 | **3/5** |
+  | contacts_update_phone | 0/5 | 0/5 | 0/5 |
+  | restaurant_constraints | 0/5 | 1/5 | 0/5 |
+  | desktop_return_from_email | 0/5 | 0/5 | 0/5 |
+  | subscription_cancel | 4/5 | 3/5 | **5/5** |
+
+  The two table tasks it targeted moved most (bank 0 -> 5/5, flights 1 -> 3/5). Archive-promo
+  (0 -> 5/5) is an inbox list: each email is now one row (sender, subject, date), so the model
+  picks the right one. The tasks that need typed controls (auto-reply, store, calendar,
+  contacts, return form) are still 0, which is what E5 is for.
 
 ### E3. Window left edge must continue down the window's side
 
@@ -122,7 +143,7 @@ Also found while replaying (not counted above):
 - Evidence before the bench: Window region on three replayed Firefox screenshots went from
   x=720 (or no window) to x=8, and each scene prints as one window. Eye bench: top1 79.4%
   before and after. Unit test `a_tab_strip_inside_the_title_bar_is_not_the_window_edge`.
-- Bench: **pending** (run after E1+E2, together with E4).
+- Bench: gemma-4-e4b at `8538f70` (E1-E4), run in progress. **Result: pending.**
 
 ### E4. Scene text shows up to 140 elements (was 90)
 
