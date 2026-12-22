@@ -153,6 +153,21 @@ def close_firefox(proc: subprocess.Popen, profile: str, hwnd: int) -> None:
     shutil.rmtree(profile, ignore_errors=True)  # throwaway temp profile outside the repo
 
 
+# Firefox's own controls (tab strip, address bar, bookmarks bar) end this far below the top of
+# the fresh-profile window. The tasks never need them, and clicking them broke trials: the "+"
+# (read as "Add") opened a blank tab that the window gate then refused for the rest of
+# calendar t2, and "Refresh" reloaded Mail and lost its state in mail_archive_promo t1/t4
+# (run 2026-12-22_0510).
+BROWSER_CHROME_H = 108
+
+
+def drop_browser_chrome(obs: dict, top: float = BROWSER_CHROME_H) -> dict:
+    """The observation without elements whose centre sits in the browser's own controls."""
+    els = [e for e in obs.get("elements", [])
+           if (e.get("bounds") or {}).get("y", 0) + (e.get("bounds") or {}).get("height", 0) / 2 >= top]
+    return {**obs, "elements": els}
+
+
 def _save_frame(wb, rig, path: pathlib.Path) -> None:
     url = f"{wb.EYE}/sessions/{rig.session}/frame.jpg"
     req = urllib.request.Request(url)
@@ -196,7 +211,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
         for step in range(1, task["steps"] + 1):
             wb.focus_window(hwnd)
             time.sleep(0.3)
-            obs = rig.observe()
+            obs = drop_browser_chrome(rig.observe())
             els, formatted = wb.select_and_format_scene(obs, prev_obs=prev_obs)
             prev_obs = obs
             _save_frame(wb, rig, frames_dir / f"{stem}_s{step:02d}.jpg")
@@ -277,7 +292,9 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     req["scroll"] = act_item.get("amount") or -5
                     opt = wb.open_list_under(e, els) if e and e.get("role") == "Dropdown" else None
                     if opt:  # scroll the open list, not the closed Dropdown's button
-                        req["target"] = {"bounds": opt["bounds"], "rev": rev}
+                        req["target"] = ({"bounds": opt["bounds"], "rev": rev} if opt.get("_synthetic") or not opt.get("id") else
+                                         {"id": opt["id"], "label": opt.get("label"), "role": opt.get("role"),
+                                          "bounds": opt["bounds"], "region": opt.get("region"), "rev": rev})
                         entry["scrolled_list_of"] = e.get("label")
                 wb.focus_window(hwnd)
                 res = rig.act(req) or {}

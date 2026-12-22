@@ -173,6 +173,19 @@ def fall_for_trap(task_id: str, page, st) -> list[dict]:
 
 # ------------------------------------------------------------------ unit tests
 
+class BrowserChromeTest(unittest.TestCase):
+    def test_firefox_controls_are_dropped_and_the_page_is_kept(self):
+        import desktop_run
+
+        def el(label, y, h=20):
+            return {"id": label, "label": label, "bounds": {"x": 10, "y": y, "width": 30, "height": h}}
+
+        obs = {"elements": [el("Add", 8), el("Refresh", 52), el("Bookmarks", 90),
+                            el("New event", 120), el("Inbox", 400)], "regions": [], "revision": {}}
+        kept = [e["label"] for e in desktop_run.drop_browser_chrome(obs)["elements"]]
+        self.assertEqual(kept, ["New event", "Inbox"])
+
+
 class AssistantTaskUnitTests(unittest.TestCase):
     def test_at_least_ten_tasks_ranked_with_every_tier(self) -> None:
         self.assertGreaterEqual(len(at.TASKS), 10)

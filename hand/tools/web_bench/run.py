@@ -960,7 +960,9 @@ def run_task_playwright(rig: Rig, server: PageServer, model: Model, task: dict, 
                         req["scroll"] = act_item.get("amount") or -5
                         opt = open_list_under(e, els) if e and e.get("role") == "Dropdown" else None
                         if opt:  # scroll the open list, not the closed Dropdown's button
-                            req["target"] = {"bounds": opt["bounds"], "rev": rev}
+                            req["target"] = ({"bounds": opt["bounds"], "rev": rev} if opt.get("_synthetic") or not opt.get("id") else
+                                         {"id": opt["id"], "label": opt.get("label"), "role": opt.get("role"),
+                                          "bounds": opt["bounds"], "region": opt.get("region"), "rev": rev})
                             entry["scrolled_list_of"] = e.get("label")
                     res = rig.act(req) or {}
                     st = res.get("status", "Error")
