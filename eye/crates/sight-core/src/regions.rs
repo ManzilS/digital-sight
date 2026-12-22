@@ -210,24 +210,51 @@ fn px(frame: RawFrameView<'_>, x: i64, y: i64) -> Option<[u8; 4]> {
     }
 }
 
+/// A window's side edge at `x`: from `y0` down, the color on either side of `x` differs on at
+/// least half of the rows sampled.
+fn is_side_seam(frame: RawFrameView<'_>, x: i64, y0: i64) -> bool {
+    let (mut hits, mut samples) = (0u32, 0u32);
+    let mut y = y0;
+    while y < (y0 + 160).min(frame.height as i64) {
+        if let (Some(inside), Some(outside)) = (px(frame, x + 1, y), px(frame, x - 3, y)) {
+            samples += 1;
+            if diff(inside, outside) > SEAM_CONTRAST {
+                hits += 1;
+            }
+        }
+        y += 4;
+    }
+    samples >= 8 && hits * 2 >= samples
+}
+
 fn window_from_controls(frame: RawFrameView<'_>, controls: BoundingBox) -> Option<BoundingBox> {
     let top = controls.y.max(0.0) as i64;
     let right = (controls.right().ceil_to_i64()).min(frame.width as i64);
     let row = top + 3;
 
-    // Left edge: follow the title bar's color leftward from just left of the controls.
+    // Left edge: follow the title bar's color leftward from just left of the controls. A tabbed
+    // or gradient title bar (Firefox, Chrome, Edge) changes color inside the window too, so a
+    // color change only counts as the edge when it carries on down the window's side as a
+    // vertical seam; otherwise the walk goes on with the new color. Without this, Firefox's
+    // window began at its tab strip's gradient, 720 px in, and split the page in two.
     let start = controls.x as i64 - 6;
-    let bg = px(frame, start, row)?;
+    let mut bg = px(frame, start, row)?;
     let mut left = 0i64;
     let mut run = 0u32;
     let mut x = start;
+    let below_title = top + controls.height as i64;
     while x >= 0 {
         let p = px(frame, x, row)?;
         if diff(p, bg) > SAME_COLOR {
             run += 1;
             if run >= EDGE_RUN {
-                left = x + EDGE_RUN as i64;
-                break;
+                let cand = x + EDGE_RUN as i64;
+                if is_side_seam(frame, cand, below_title) {
+                    left = cand;
+                    break;
+                }
+                bg = p;
+                run = 0;
             }
         } else {
             run = 0;
@@ -953,5 +980,52 @@ mod tests {
                 Some(menu.id.as_str())
             );
         }
+    }
+
+    #[test]
+    fn a_tab_strip_inside_the_title_bar_is_not_the_window_edge() {
+        // Black desktop; a window at (200,100) 800x500 whose title bar holds a lighter tab at
+        // 260..460 and darker bands further right, like a browser's tab strip.
+        let mut frame = RawFrame::solid(1200, 800, [0, 0, 0, 255], 1);
+        fill(&mut frame, 200, 100, 800, 500, [32, 32, 32, 255]);
+        fill(&mut frame, 200, 100, 800, 32, [60, 40, 70, 255]);
+        fill(&mut frame, 600, 100, 260, 32, [80, 50, 50, 255]);
+        fill(&mut frame, 260, 104, 200, 28, [120, 110, 130, 255]);
+        let mut els = vec![
+            el(
+                "min",
+                ElementRole::Icon,
+                "Minimize",
+                862.0,
+                100.0,
+                46.0,
+                32.0,
+            ),
+            el(
+                "max",
+                ElementRole::Icon,
+                "Maximize",
+                908.0,
+                100.0,
+                46.0,
+                32.0,
+            ),
+            el(
+                "close",
+                ElementRole::Icon,
+                "Close",
+                954.0,
+                100.0,
+                46.0,
+                32.0,
+            ),
+        ];
+        let groups = group_elements(&mut els);
+        let regions = find_regions(frame.as_view(), &mut els, &groups);
+        let win = regions
+            .iter()
+            .find(|r| r.kind == RegionKind::Window)
+            .expect("window");
+        assert!((win.bounds.x - 200.0).abs() <= 2.0, "{:?}", win.bounds);
     }
 }
