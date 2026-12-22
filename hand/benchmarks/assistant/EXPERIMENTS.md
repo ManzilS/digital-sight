@@ -350,3 +350,26 @@ Also found while replaying (not counted above):
 - Evidence: the button is Button in all 5 trials; real fields unchanged (returns, calendar,
   contacts, flights, mail subject). Eye bench top1 79.4%; eye tests pass.
 - Bench: **pending** (with E9-E12).
+
+### Result: E6 + E7 + E8 (run `2026-12-22_0202`, gemma-4-e4b at `8bb4de9`)
+
+**33/60 (CI 42-67%), from 24/60 at E1-E4 (`0026`).** Easy 8 -> 7, medium 13 -> 17, hard 3 -> 9.
+
+| Task | `0026` (E1-E4) | `0202` (+E6-E8) | Change targeted by |
+|---|---:|---:|---|
+| mail_appointment_lookup | 5/5 | 5/5 | |
+| mail_archive_promo | 3/5 | 2/5 | (none; planning, see E3/E4 note) |
+| mail_auto_reply | 0/5 | 0/5 | (E10, next run) |
+| store_add_variant | 1/5 | 1/5 | E7 partly; E11 next run |
+| bank_grocery_total | 5/5 | 5/5 | |
+| mail_reply | 4/5 | 4/5 | |
+| calendar_add_event | 0/5 | 0/5 | E8: **no effect** |
+| flights_cheapest_nonstop | 3/5 | 3/5 | |
+| contacts_update_phone | 0/5 | **4/5** | E6 (type replaces) |
+| restaurant_constraints | 0/5 | **4/5** | E7 (chip digits) |
+| desktop_return_from_email | 0/5 | 1/5 | (E9, next run) |
+| subscription_cancel | 3/5 | 4/5 | (E13, next run) |
+
+- E6 and E7 each moved their target task from 0/5 to 4/5: kept.
+- E8 (prompt line on scrolling open dropdowns) did not change calendar: the model still clicked
+  the dropdown up to 19 times. Kept for now (harmless); E12 is the follow-up.
