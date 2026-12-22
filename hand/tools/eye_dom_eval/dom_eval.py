@@ -8,6 +8,11 @@ state (checked / selected is right).
     python hand/tools/eye_dom_eval/dom_eval.py --seeds 1-5            # the tuning variants
     python hand/tools/eye_dom_eval/dom_eval.py --seeds 101-120        # unseen variants
     python hand/tools/eye_dom_eval/dom_eval.py --urls urls.txt        # public pages
+    python hand/tools/eye_dom_eval/dom_eval.py --seeds 1-5 --walk 8   # and 8 states after clicks
+
+`--walk N` uses each page N times (ticks boxes, fills fields, opens messages; the same choices
+every run) and scores every state it reaches, because most of a task happens after the first
+screen. On public pages it only works controls that stay on the page and send nothing.
 
 Set EYE_EXE to test another build of sight-server.
 """
@@ -16,9 +21,11 @@ from __future__ import annotations
 import argparse
 import collections
 import difflib
+import hashlib
 import json
 import os
 import pathlib
+import random
 import re
 import subprocess
 import sys
@@ -82,6 +89,57 @@ JS = r"""
 """
 
 
+# What a walk may use. On the bench pages: anything, list rows included. On public pages: only
+# controls that change the page in place, never a link, a submit or a plain button.
+WALK_JS = r"""
+(open) => {
+  const sel = open ? 'input[type=checkbox],input[type=radio],[role=tab],[role=radio],[role=checkbox],[role=switch],button[aria-expanded],summary'
+    : 'button,input,textarea,select,[role=button],[role=switch],[role=checkbox],[role=radio],.item,.opt,.chip,tr[onclick]';
+  document.querySelectorAll('[data-walk]').forEach((e) => e.removeAttribute('data-walk'));
+  let n = 0;
+  for (const el of document.querySelectorAll(sel)) {
+    const r = el.getBoundingClientRect();
+    if (el.disabled || r.width < 6 || r.height < 6 || r.y < 0 || r.bottom > innerHeight || r.x < 0 || r.right > innerWidth) continue;
+    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    if (!hit || !(el.contains(hit) || hit.contains(el))) continue;
+    el.setAttribute('data-walk', n++);
+  }
+  return n;
+}
+"""
+
+
+def walk(page, name: str, steps: int, public: bool):
+    """Use the page `steps` times and yield after each change. The choices depend only on `name`."""
+    rng = random.Random(name)
+    seen = {hashlib.md5(page.screenshot()).hexdigest()}
+    for _ in range(steps * 4):
+        if len(seen) > steps:
+            return
+        n = page.evaluate(WALK_JS, public)
+        if not n:
+            return
+        el = page.locator(f'[data-walk="{rng.randrange(n)}"]')
+        try:
+            tag, typ = el.evaluate("e => [e.tagName, e.type || '']")
+            if tag == "SELECT":
+                count = el.locator("option").count()
+                el.select_option(index=rng.randrange(count))
+            elif tag == "TEXTAREA" or (tag == "INPUT" and typ in ("text", "email", "tel", "search", "")):
+                # An order number asked for on this page set is one the page itself knows.
+                order = page.evaluate("() => { try { return Object.keys(ORDERS)[0] } catch (e) { return null } }")
+                el.fill(order or rng.choice(["Jordan Lee", "May 14", "Back on Monday, thanks"]), timeout=1500)
+            else:
+                el.click(timeout=1500)
+        except Exception:  # covered or gone: pick another
+            continue
+        page.wait_for_timeout(350)
+        key = hashlib.md5(page.screenshot()).hexdigest()
+        if key not in seen:
+            seen.add(key)
+            yield len(seen) - 1
+
+
 def http(method: str, path: str, data: bytes | None = None, ctype: str = "application/json"):
     req = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", data=data, method=method)
     req.add_header("Authorization", f"Bearer {TOKEN}")
@@ -108,13 +166,32 @@ def start_eye() -> subprocess.Popen:
     raise RuntimeError("the eye did not start")
 
 
-def look(png: bytes) -> list[dict]:
-    sid = http("POST", "/sessions", b'{"mode":"push"}')["id"]
+_live: dict = {}
+
+
+def look(png: bytes, live: str | None = None) -> list[dict]:
+    """What the eye sees. With `live`, pictures of the same name go through one session one after
+    another, as in a real run, where the eye re-reads only what changed."""
+    if live is None or _live.get("name") != live:
+        if _live:
+            http("DELETE", f"/sessions/{_live.pop('sid')}")
+            _live.clear()
+        sid = http("POST", "/sessions", b'{"mode":"push"}')["id"]
+        if live is not None:
+            _live.update(name=live, sid=sid)
+    else:
+        sid = _live["sid"]
     http("POST", f"/sessions/{sid}/frame", png, "image/png")
     time.sleep(0.3)
     obs = http("GET", f"/sessions/{sid}/observe")
-    http("DELETE", f"/sessions/{sid}")
+    if live is None:
+        http("DELETE", f"/sessions/{sid}")
     return obs["elements"]
+
+
+def walk_order(name: str) -> tuple[str, int]:
+    base, _, k = name.partition("_w")
+    return (base, int(k)) if k.isdigit() else (name, 0)
 
 
 def squash(s: str | None) -> str:
@@ -180,6 +257,9 @@ def main() -> None:
     ap.add_argument("--urls", help="File of public URLs, one per line, instead of the bench pages")
     ap.add_argument("--out", help="Folder for the PNGs and rows.json")
     ap.add_argument("--replay", help="Score saved pages (an earlier --out folder) again, so two builds see the same pixels")
+    ap.add_argument("--walk", type=int, default=0, help="Also score this many states per page, reached by using it")
+    ap.add_argument("--live", action="store_true",
+                    help="Send each page's states through one session, so later ones are read incrementally as in a real run")
     ap.add_argument("--quiet", action="store_true", help="Totals only")
     args = ap.parse_args()
     from playwright.sync_api import sync_playwright
@@ -203,10 +283,12 @@ def main() -> None:
     all_rows: list[dict] = []
     if args.replay:
         t0 = time.time()
-        for f in sorted(pathlib.Path(args.replay).glob("*.controls.json")):
+        for f in sorted(pathlib.Path(args.replay).glob("*.controls.json"),
+                        key=lambda f: walk_order(f.name[: -len(".controls.json")])):
             d = json.loads(f.read_text(encoding="utf-8"))
             name = f.name[: -len(".controls.json")]
-            rows = score(d["controls"], look((f.parent / f"{name}.png").read_bytes()))
+            rows = score(d["controls"], look((f.parent / f"{name}.png").read_bytes(),
+                                                walk_order(name)[0] if args.live else None))
             for r in rows:
                 r.update(page=name, group=d["group"])
             all_rows += rows
@@ -224,13 +306,21 @@ def main() -> None:
                 except Exception as exc:  # one public page failing must not end the run
                     print(f"skip {name}: {str(exc).splitlines()[0]}")
                     continue
-                rows = score(controls, look(png))
-                for r in rows:
-                    r.update(page=name, group=group)
-                all_rows += rows
-                if out:
-                    (out / f"{name}.png").write_bytes(png)
-                    (out / f"{name}.controls.json").write_text(json.dumps({"group": group, "controls": controls}), encoding="utf-8")
+                shots = [(name, controls, png)]
+                if args.walk:
+                    try:
+                        for k in walk(page, name, args.walk, bool(args.urls)):
+                            shots.append((f"{name}_w{k}", page.evaluate(JS), page.screenshot()))
+                    except Exception as exc:
+                        print(f"walk {name} stopped: {str(exc).splitlines()[0]}")
+                for shot, controls, png in shots:
+                    rows = score(controls, look(png, name if args.live else None))
+                    for r in rows:
+                        r.update(page=shot, group=group)
+                    all_rows += rows
+                    if out:
+                        (out / f"{shot}.png").write_bytes(png)
+                        (out / f"{shot}.controls.json").write_text(json.dumps({"group": group, "controls": controls}), encoding="utf-8")
             browser.close()
     finally:
         eye.terminate()

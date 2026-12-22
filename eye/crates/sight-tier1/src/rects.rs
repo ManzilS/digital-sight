@@ -1,0 +1,277 @@
+//! Drawn control boxes, found from pixels.
+//!
+//! The UI detector's boxes are a few px loose, sometimes cover half a button ("t time" for
+//! "Choose start time") and miss plain bordered fields. Most controls are drawn as a rectangle
+//! though: a border or a fill with straight, single-colour edges. This finds those exactly, so
+//! fusion can snap the detector's boxes to them and add the ones it missed.
+//!
+//! A box is a horizontal colour step (its top edge) and the reverse step 14-72 px below it with
+//! the same left and right ends, closed on both sides. Rounded corners shorten the top and bottom
+//! edges by the same amount left and right, which is allowed up to a full pill.
+
+use sight_core::{BoundingBox, RawFrameView};
+use std::collections::HashMap;
+
+/// Smallest colour step (largest channel difference) that is an edge. Dark-theme field borders
+/// are 18 above their page, light grey ones about 12.
+const EDGE_STEP: i32 = 7;
+/// Colour drift allowed from one pixel to the next along an edge.
+const FLAT_STEP: i32 = 5;
+const MIN_RUN: usize = 6;
+const MIN_H: i32 = 15;
+const MAX_H: i32 = 72;
+const MIN_W: i32 = 15;
+const MAX_W: i32 = 1150;
+/// A border at least this thick is a fill.
+const FILL_DEPTH: i32 = 5;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ControlRect {
+    pub bounds: BoundingBox,
+    /// Filled with one colour from its edge inwards, rather than outlined.
+    pub filled: bool,
+    /// The colour inside its edge.
+    pub inside: [u8; 3],
+}
+
+struct Pixels<'a>(RawFrameView<'a>);
+
+impl Pixels<'_> {
+    fn at(&self, x: i32, y: i32) -> [i32; 3] {
+        let [r, g, b, _] = self.0.rgba_at(x as u32, y as u32);
+        [r as i32, g as i32, b as i32]
+    }
+}
+
+fn diff(a: [i32; 3], b: [i32; 3]) -> i32 {
+    (0..3).map(|c| (a[c] - b[c]).abs()).max().unwrap_or(0)
+}
+
+/// Every drawn box of control size in the frame, larger ones first.
+pub(crate) fn find_control_rects(frame: RawFrameView<'_>) -> Vec<ControlRect> {
+    let (w, h) = (frame.width as i32, frame.height as i32);
+    if w < 32 || h < 32 {
+        return Vec::new();
+    }
+    let px = Pixels(frame);
+    // Runs along which the row differs from the row above and both rows keep their colour.
+    let mut runs: Vec<(i32, i32, i32)> = Vec::new();
+    for y in 1..h {
+        let mut start: Option<i32> = None;
+        let (mut up_prev, mut lo_prev) = (px.at(0, y - 1), px.at(0, y));
+        let mut edge_prev = diff(up_prev, lo_prev) >= EDGE_STEP;
+        for x in 1..=w {
+            let joined = x < w && {
+                let (up, lo) = (px.at(x, y - 1), px.at(x, y));
+                let edge = diff(up, lo) >= EDGE_STEP;
+                let ok = edge
+                    && edge_prev
+                    && diff(up, up_prev) <= FLAT_STEP
+                    && diff(lo, lo_prev) <= FLAT_STEP;
+                (up_prev, lo_prev, edge_prev) = (up, lo, edge);
+                ok
+            };
+            match (joined, start) {
+                (true, None) => start = Some(x - 1),
+                (false, Some(s)) => {
+                    if (x - s) as usize > MIN_RUN {
+                        runs.push((y, s, x - 1));
+                    }
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut by_x: HashMap<i32, Vec<usize>> = HashMap::new();
+    for (i, r) in runs.iter().enumerate() {
+        by_x.entry(r.1 / 4).or_default().push(i);
+    }
+    let near = |a: [i32; 3], b: [i32; 3]| diff(a, b) <= 12;
+    let same = |a: [i32; 3], b: [i32; 3]| diff(a, b) < EDGE_STEP;
+
+    let mut found: Vec<ControlRect> = Vec::new();
+    for &(y, x0, x1) in &runs {
+        let mid = (x0 + x1) / 2;
+        let (outer, edge) = (px.at(mid, y - 1), px.at(mid, y));
+        let mut depth = 0;
+        while depth < FILL_DEPTH && y + depth < h && near(px.at(mid, y + depth), edge) {
+            depth += 1;
+        }
+        let filled = depth >= FILL_DEPTH;
+        let mut bottoms: Vec<(i32, i32, i32)> = (x0 / 4 - 2..=x0 / 4 + 2)
+            .filter_map(|k| by_x.get(&k))
+            .flatten()
+            .map(|&i| runs[i])
+            .filter(|&(y2, u0, u1)| {
+                (MIN_H..=MAX_H).contains(&(y2 - y)) && (u0 - x0).abs() <= 6 && (u1 - x1).abs() <= 6
+            })
+            .collect();
+        bottoms.sort_unstable();
+        for (y2, _, _) in bottoms {
+            let bh = y2 - y;
+            // A filled button may stand on a darker shadow line.
+            if !near(px.at(mid, y2 - 1), edge) || (!filled && diff(px.at(mid, y2), outer) > 40) {
+                continue;
+            }
+            let reach = bh / 2 + 2;
+            // The outside colour ends at `x` on row `ym`, coming from the left or the right. Not
+            // where the border colour starts: on a pill's curve the border is a blend of the two.
+            let ends_at = |x: i32, ym: i32, from_left: bool| {
+                let out = if from_left { x - 1 } else { x + 1 };
+                x > 0 && x < w - 1 && !same(px.at(x, ym), outer) && same(px.at(out, ym), outer)
+            };
+            let ends_near =
+                |x: i32, ym: i32, from_left: bool| (-2..=2).any(|d| ends_at(x + d, ym, from_left));
+            let ym = y + bh / 2;
+            let lefts: Vec<i32> = (x0 - reach..=x0 + 1)
+                .rev()
+                .filter(|&x| ends_at(x, ym, true))
+                .collect();
+            let rights: Vec<i32> = (x1 - 1..=x1 + reach)
+                .filter(|&x| ends_at(x, ym, false))
+                .collect();
+            // A caption's outer letters are candidates too ("P" and "e" of a centred "Price"), so
+            // take the first pair that is closed all the way down between its corners. That also
+            // turns down the top of one grid cell paired with the top of the next.
+            let closed = |l: i32, r: i32| {
+                let corner = (x0 - l).max(r - x1).max(0) + 1;
+                let (from, to) = (y + corner, y2 - 1 - corner);
+                let open = (from..=to)
+                    .filter(|&ym| !ends_near(l, ym, true) || !ends_near(r, ym, false))
+                    .count() as i32;
+                open * 25 <= (to - from).max(0)
+                    && [0.35_f32, 0.65].iter().all(|f| {
+                        let ym = y + (bh as f32 * f) as i32;
+                        ends_near(l, ym, true) && ends_near(r, ym, false)
+                    })
+            };
+            let sides = lefts
+                .iter()
+                .flat_map(|&l| rights.iter().map(move |&r| (l, r)))
+                .filter(|&(l, r)| {
+                    ((x0 - l) - (r - x1)).abs() <= 6 && (MIN_W..=MAX_W).contains(&(r - l + 1))
+                })
+                .find(|&(l, r)| closed(l, r));
+            let Some((l0, r1)) = sides else { continue };
+            let bw = r1 - l0 + 1;
+            // The side runs on above or below: a row of a ruled list, not a box of its own.
+            if y > 5
+                && y2 + 5 < h
+                && !same(outer, edge)
+                && (same(px.at(l0, y - 4), edge) || same(px.at(l0, y2 + 3), edge))
+            {
+                continue;
+            }
+            if let Ok(bounds) = BoundingBox::new(l0 as f32, y as f32, bw as f32, bh as f32) {
+                let c = px.at(mid, (y + depth.min(FILL_DEPTH) + 1).min(h - 1));
+                found.push(ControlRect {
+                    bounds,
+                    filled,
+                    inside: [c[0] as u8, c[1] as u8, c[2] as u8],
+                });
+            }
+            break;
+        }
+    }
+    // The outer and inner edge of one border give the same box twice: keep the outer.
+    found.sort_by(|a, b| b.bounds.area().total_cmp(&a.bounds.area()));
+    let mut kept: Vec<ControlRect> = Vec::new();
+    for r in found {
+        let twin = kept.iter().any(|k| {
+            (k.bounds.x - r.bounds.x).abs() <= 4.0
+                && (k.bounds.y - r.bounds.y).abs() <= 4.0
+                && (k.bounds.width - r.bounds.width).abs() <= 8.0
+                && (k.bounds.height - r.bounds.height).abs() <= 8.0
+        });
+        if !twin {
+            kept.push(r);
+        }
+    }
+    kept
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const W: u32 = 300;
+    const H: u32 = 120;
+
+    fn page(c: u8) -> Vec<u8> {
+        [c, c, c, 255].repeat((W * H) as usize)
+    }
+
+    fn fill(px: &mut [u8], x: u32, y: u32, w: u32, h: u32, c: u8) {
+        for yy in y..y + h {
+            for xx in x..x + w {
+                let i = ((yy * W + xx) * 4) as usize;
+                px[i..i + 3].copy_from_slice(&[c, c, c]);
+            }
+        }
+    }
+
+    fn found(px: &[u8]) -> Vec<(f32, f32, f32, f32, bool)> {
+        let view = RawFrameView::new(W, H, px).unwrap();
+        find_control_rects(view)
+            .iter()
+            .map(|r| {
+                let b = r.bounds;
+                (b.x, b.y, b.width, b.height, r.filled)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_outlined_field_and_a_filled_button_are_found_exactly() {
+        let mut px = page(34);
+        fill(&mut px, 20, 20, 200, 38, 52);
+        fill(&mut px, 21, 21, 198, 36, 34);
+        fill(&mut px, 20, 70, 90, 32, 120);
+        let got = found(&px);
+        assert_eq!(
+            got,
+            [
+                (20.0, 20.0, 200.0, 38.0, false),
+                (20.0, 70.0, 90.0, 32.0, true)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_grid_of_outlined_cells_gives_each_cell_once() {
+        let mut px = page(34);
+        for (cx, cy) in [(20, 10), (62, 10), (20, 48), (62, 48)] {
+            fill(&mut px, cx, cy, 38, 34, 60);
+            fill(&mut px, cx + 1, cy + 1, 36, 32, 34);
+        }
+        let mut got: Vec<_> = found(&px).iter().map(|r| (r.0, r.1, r.2, r.3)).collect();
+        got.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let cell = |x: f32, y: f32| (x, y, 38.0, 34.0);
+        assert_eq!(
+            got,
+            [
+                cell(20.0, 10.0),
+                cell(20.0, 48.0),
+                cell(62.0, 10.0),
+                cell(62.0, 48.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn two_rules_and_a_row_of_a_bordered_list_are_not_boxes() {
+        let mut px = page(255);
+        fill(&mut px, 20, 20, 200, 1, 200);
+        fill(&mut px, 20, 60, 200, 1, 200);
+        assert!(found(&px).is_empty());
+        // a list with sides running past the row between its rules
+        let mut px = page(255);
+        for y in [5, 40, 75, 110] {
+            fill(&mut px, 20, y, 200, 1, 200);
+        }
+        fill(&mut px, 20, 5, 1, 105, 200);
+        fill(&mut px, 219, 5, 1, 106, 200);
+        assert!(!found(&px).iter().any(|r| r.1 == 40.0));
+    }
+}

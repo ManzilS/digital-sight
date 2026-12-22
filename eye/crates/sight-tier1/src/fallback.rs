@@ -1,8 +1,7 @@
 use sight_core::{
-    apply_spatial_icon_priors, classify_icon_crop, detect_checkbox, detect_dropdown_chevron,
-    detect_radio, fuzzy_match_score, BoundingBox, ClassicalProposer, CommonIcon, ElementPart,
-    ElementRole, ElementState, PartKind, Proposal, QueryRequest, RawFrameView, TierLevel,
-    UiElement,
+    apply_spatial_icon_priors, classify_icon_crop, detect_dropdown_chevron, fuzzy_match_score,
+    BoundingBox, ClassicalProposer, CommonIcon, ElementPart, ElementRole, ElementState, PartKind,
+    Proposal, QueryRequest, RawFrameView, TierLevel, UiElement,
 };
 
 use crate::detector::RawDetection;
@@ -10,6 +9,8 @@ use crate::ocr::{
     compact_alnum, deduplicate_text_spans, sort_reading_order, split_merged_horizontal_spans,
     GlyphOcr, OnnxOcrEngine, TextSpan,
 };
+use crate::rects::{find_control_rects, ControlRect};
+use crate::tickbox::read_tick_box;
 
 const MAX_OUTPUT_ELEMENTS: usize = 512;
 
@@ -102,6 +103,19 @@ pub(crate) fn analyze_structural_and_fuse(
         Some(spans) => spans,
         None => collect_text_spans(frame, &search_rois, onnx_ocr),
     };
+    // Which controls are drawn as a box of their own (bounds taken from its pixels).
+    let mut boxed = vec![false; controls.len()];
+    let mut rects: Vec<ControlRect> = Vec::new();
+    if has_onnx_dets {
+        rects = find_control_rects(frame)
+            .into_iter()
+            .filter(|r| {
+                let (cx, cy) = r.bounds.center();
+                search_rois.iter().any(|roi| roi.contains(cx, cy))
+            })
+            .collect();
+        boxed = snap_to_rects(frame, &mut controls, &rects, &roi_spans);
+    }
     let icon_boxes: Vec<BoundingBox> = controls
         .iter()
         .filter(|(_, role, _, _)| *role == ElementRole::Icon)
@@ -126,6 +140,7 @@ pub(crate) fn analyze_structural_and_fuse(
                 .enumerate()
                 .any(|(c_idx, (c_bounds, c_role, _, _))| {
                     *c_role == ElementRole::Icon
+                        && !(boxed[c_idx] && holds_text(&control_spans[c_idx], c_bounds))
                         && (caption_below_icon_distance(&span.bounds, &span.text, c_bounds)
                             .is_some()
                             || stacked_caption_line_distance(
@@ -174,7 +189,11 @@ pub(crate) fn analyze_structural_and_fuse(
         // 2. Caption directly beneath an Icon (single-line or 2-line stacked continuation).
         let mut best_icon_above: Option<(usize, f32)> = None;
         for (c_idx, (c_bounds, c_role, _, _)) in controls.iter().enumerate() {
-            if suppressed_controls[c_idx] || *c_role != ElementRole::Icon {
+            if suppressed_controls[c_idx]
+                || *c_role != ElementRole::Icon
+                // a date chip "25" with "Start time" under it is not a picture and its caption
+                || (boxed[c_idx] && holds_text(&control_spans[c_idx], c_bounds))
+            {
                 continue;
             }
             let direct = caption_below_icon_distance(&span.bounds, &span.text, c_bounds);
@@ -599,27 +618,13 @@ pub(crate) fn analyze_structural_and_fuse(
             && bounds.width <= 32.0
             && bounds.height <= 32.0
         {
-            if let Some(is_checked) = detect_checkbox(frame, bounds) {
-                role = ElementRole::Checkbox;
+            if let Some((w_role, on)) = tick_box_state(frame, bounds) {
+                role = w_role;
                 // its caption, else none: a caption beside it is paired further down
                 label = caption_right.clone();
                 elem_state = Some(ElementState {
                     enabled: true,
-                    checked: Some(is_checked),
-                });
-            } else if let Some(is_checked) = detect_filled_checkbox(frame, bounds) {
-                role = ElementRole::Checkbox;
-                label = caption_right.clone();
-                elem_state = Some(ElementState {
-                    enabled: true,
-                    checked: Some(is_checked),
-                });
-            } else if let Some(is_selected) = detect_radio(frame, bounds) {
-                role = ElementRole::Radio;
-                label = caption_right.clone();
-                elem_state = Some(ElementState {
-                    enabled: true,
-                    checked: Some(is_selected),
+                    checked: Some(on),
                 });
             }
         } else if !attached.is_empty()
@@ -628,9 +633,7 @@ pub(crate) fn analyze_structural_and_fuse(
             && !matches!(role, ElementRole::Container)
         {
             if let Ok(cb_box) = BoundingBox::new(bounds.x, bounds.y, bounds.height, bounds.height) {
-                let detected_widget = detect_checkbox(frame, cb_box)
-                    .map(|c| (ElementRole::Checkbox, c))
-                    .or_else(|| detect_radio(frame, cb_box).map(|c| (ElementRole::Radio, c)));
+                let detected_widget = tick_box_state(frame, cb_box);
                 if let Some((w_role, is_checked)) = detected_widget {
                     role = w_role;
                     elem_state = Some(ElementState {
@@ -875,22 +878,33 @@ pub(crate) fn analyze_structural_and_fuse(
     // Switches (pill + round knob) next to a short caption. The single-class detector folds them
     // into the surrounding row ("Automatically reply ... Automatic reply ..."), so an agent
     // could not find or click them. Found from pixels beside each caption instead.
-    let small_boxes: Vec<(BoundingBox, ElementRole, bool, String, BoundingBox)> = roi_spans
+    let small_boxes: Vec<(usize, BoundingBox, ElementRole, bool, String)> = roi_spans
         .iter()
-        .filter(|sp| {
+        .enumerate()
+        .filter(|(_, sp)| {
             let words = sp.text.split_whitespace().count();
             (1..=14).contains(&words) && (8.0..=32.0).contains(&sp.bounds.height)
         })
-        .filter_map(|sp| {
+        .filter_map(|(s_idx, sp)| {
             let name = strip_leading_widget_glyph_noise(&sp.text);
-            // "O Medium": the line starts at the radio itself, so begin after that glyph.
-            let from = if name.len() < sp.text.trim().len() {
-                sp.bounds.x + sp.bounds.height
-            } else {
-                sp.bounds.x
-            };
-            find_box_beside(frame, from, sp.bounds)
-                .map(|(b, role, on)| (b, role, on, name, sp.bounds))
+            // "O Medium": the line often starts at the box itself, whether or not its glyph was
+            // read as a letter, so also look inside the head of the line.
+            let mut starts = vec![sp.bounds.x];
+            starts.extend(first_gap_in_line(frame, sp.bounds));
+            starts
+                .into_iter()
+                .find_map(|from| find_box_beside(frame, from, sp.bounds))
+                // "O L" read off the box alone is not its caption
+                .filter(|(b, _, _)| sp.bounds.right() >= b.right() + 12.0)
+                .map(|(b, role, on)| {
+                    // "OUSB-C cable": the box read as a letter, joined to the first word.
+                    let mut cs = name.chars();
+                    let glued = b.right() > sp.bounds.x + 6.0
+                        && matches!(cs.next(), Some('O' | '0' | 'o'))
+                        && cs.next().is_some_and(char::is_uppercase);
+                    let name = if glued { name[1..].to_string() } else { name };
+                    (s_idx, b, role, on, name)
+                })
         })
         .collect();
     let switches: Vec<(BoundingBox, bool, String, BoundingBox)> = roi_spans
@@ -903,16 +917,46 @@ pub(crate) fn analyze_structural_and_fuse(
             find_switch_beside(frame, sp.bounds).map(|(b, on)| (b, on, sp.text.clone(), sp.bounds))
         })
         .collect();
-    for (k, (b, role, on, name, text_bounds)) in small_boxes.into_iter().enumerate() {
-        // The detector's own box for it stays when it already reads as one.
+    for (k, (s_idx, b, role, on, name)) in small_boxes.into_iter().enumerate() {
+        let text_bounds = roi_spans[s_idx].bounds;
+        let (bx, by) = b.center();
+        // The detector's own box for it stays when it already reads as the same control.
         if elements.iter().any(|e| {
-            matches!(
-                e.role,
-                ElementRole::Checkbox | ElementRole::Radio | ElementRole::Toggle
-            ) && e.bounds.contains(b.center().0, b.center().1)
+            e.bounds.contains(bx, by)
+                && (e.role == ElementRole::Toggle
+                    || (e.role == role
+                        // one drawn round box and caption reads the tick as letters ("J- Aria")
+                        && e.bounds.width <= e.bounds.height * 2.0
+                        && e.label.as_deref().is_some_and(|l| {
+                            compact_alnum(l).len() >= compact_alnum(&name).len().min(3)
+                        })
+                        && e.state.and_then(|s| s.checked) == Some(on)))
         }) {
             continue;
         }
+        // Anything else drawn from this box or its line is the same control read less well: a
+        // Button "Aria wireless headphones" over a ticked box hid that it was ticked, and the
+        // next click unticked it (returns, every run up to 2026-12-22_1249).
+        elements.retain(|e| {
+            let over_box = e.bounds.contains(bx, by);
+            let line = e
+                .bounds
+                .contains(text_bounds.center().0, text_bounds.center().1)
+                && (e.bounds.x - b.x).abs() <= 30.0;
+            !((over_box || line)
+                && e.bounds.height <= text_bounds.height.max(b.height) * 2.2
+                && e.bounds.x >= b.x - 16.0
+                && e.bounds.right() <= text_bounds.right().max(b.right()) + 90.0
+                && matches!(
+                    e.role,
+                    ElementRole::Button
+                        | ElementRole::TextBox
+                        | ElementRole::Icon
+                        | ElementRole::Checkbox
+                        | ElementRole::Radio
+                ))
+        });
+        attached_span_indices[s_idx] = true;
         let elem = UiElement {
             id: format!("t1:box{k}"),
             role,
@@ -1230,6 +1274,21 @@ pub(crate) fn analyze_structural_and_fuse(
             }
         }
     }
+    // A nameless checkbox or radio inside a named one is that one, boxed twice.
+    for i in 0..elements.len() {
+        let inner = &elements[i];
+        if inner.label.is_none()
+            && matches!(inner.role, ElementRole::Checkbox | ElementRole::Radio)
+            && elements.iter().enumerate().any(|(j, o)| {
+                j != i
+                    && o.role == inner.role
+                    && o.label.is_some()
+                    && containment_ratio(&inner.bounds, &o.bounds) >= 0.70
+            })
+        {
+            suppressed[i] = true;
+        }
+    }
     let mut keep_iter = suppressed.into_iter();
     elements.retain(|_| !keep_iter.next().unwrap_or(false));
 
@@ -1385,7 +1444,8 @@ pub(crate) fn analyze_structural_and_fuse(
     // Apply spatial context priors (window-chrome trio, nav cluster, search-in-textbox, Home+Menu)
     // after deduplication without clobbering existing OCR text labels.
     apply_spatial_icon_priors(&mut deduped, frame);
-    mark_selected_in_group(&mut deduped, frame);
+    mark_selected_in_group(&mut deduped, frame, &rects);
+    mark_selected_box_in_row(&mut deduped, &rects);
 
     deduped.sort_by(|a, b| {
         b.confidence
@@ -1439,7 +1499,11 @@ fn chip_fill(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<(i32, i32)>
 /// tabs or a segmented control), the one filled in a clearly different colour is the
 /// selected one: mark it `checked`. The model kept clicking an already chosen date
 /// (calendar run 2026-12-22_0648, t3) because nothing said it was chosen.
-fn mark_selected_in_group(elements: &mut [UiElement], frame: RawFrameView<'_>) {
+fn mark_selected_in_group(
+    elements: &mut [UiElement],
+    frame: RawFrameView<'_>,
+    rects: &[ControlRect],
+) {
     let chip = |e: &UiElement| {
         matches!(
             e.role,
@@ -1460,7 +1524,16 @@ fn mark_selected_in_group(elements: &mut [UiElement], frame: RawFrameView<'_>) {
         .enumerate()
         .map(|(i, e)| {
             if idx.contains(&i) {
-                chip_fill(frame, e.bounds)
+                // A drawn box knows its inside; on a pill's exact box the sampled points fall
+                // outside its round ends.
+                match rects.iter().find(|r| r.bounds.iou(&e.bounds) >= 0.85) {
+                    Some(r) => {
+                        let [a, b, c] = r.inside.map(i32::from);
+                        let sat = a.max(b).max(c) - a.min(b).min(c);
+                        Some(((299 * a + 587 * b + 114 * c) / 1000, sat))
+                    }
+                    None => chip_fill(frame, e.bounds),
+                }
             } else {
                 None
             }
@@ -1498,9 +1571,9 @@ fn mark_selected_in_group(elements: &mut [UiElement], frame: RawFrameView<'_>) {
             .filter(|&&j| j != i && short(&elements[i]) && short(&elements[j]))
             .filter(|&&j| {
                 let bj = elements[j].bounds;
-                (bj.width - bi.width).abs() <= 4.0
-                    && (bj.height - bi.height).abs() <= 4.0
-                    && ((bj.y - bi.y).abs() <= 3.0 || (bj.x - bi.x).abs() <= 3.0)
+                (bj.width - bi.width).abs() <= 6.0
+                    && (bj.height - bi.height).abs() <= 6.0
+                    && ((bj.y - bi.y).abs() <= 4.0 || (bj.x - bi.x).abs() <= 4.0)
             })
             .filter_map(|&j| fills[j])
             .collect();
@@ -1550,6 +1623,96 @@ fn mark_selected_in_group(elements: &mut [UiElement], frame: RawFrameView<'_>) {
     }
 }
 
+/// In a row of three or more drawn boxes of one height (tabs, sort chips, a taskbar), the one
+/// whose inside has another colour is the chosen one. Exact boxes make a small difference safe to
+/// read: a dark taskbar's active app is only 23 brighter than the others. Rows with an action
+/// ("Back", "Cancel", "Save") are left alone: there the odd one out is the main button.
+fn mark_selected_box_in_row(elements: &mut [UiElement], rects: &[ControlRect]) {
+    const ACTIONS: [&str; 24] = [
+        "save", "send", "submit", "cancel", "back", "delete", "ok", "next", "continue", "confirm",
+        "add", "edit", "reply", "archive", "remove", "close", "apply", "search", "sign", "log",
+        "accept", "reject", "download", "create",
+    ];
+    let boxes: Vec<(usize, &ControlRect)> = elements
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| {
+            matches!(
+                e.role,
+                ElementRole::Button | ElementRole::Icon | ElementRole::Toggle
+            ) && e
+                .label
+                .as_deref()
+                .is_some_and(|l| (1..=32).contains(&l.chars().count()))
+                && (18.0..=64.0).contains(&e.bounds.height)
+                && e.bounds.width <= 320.0
+        })
+        .filter_map(|(i, e)| {
+            let r = rects.iter().find(|r| r.bounds.iou(&e.bounds) >= 0.85)?;
+            Some((i, r))
+        })
+        .collect();
+    let far = |a: [u8; 3], b: [u8; 3]| (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap_or(0);
+    let mut done = vec![false; elements.len()];
+    let mut picked = Vec::new();
+    for &(i, _) in &boxes {
+        if done[i] {
+            continue;
+        }
+        let mut row: Vec<(usize, &ControlRect)> = Vec::new();
+        let mut queue = vec![i];
+        done[i] = true;
+        while let Some(k) = queue.pop() {
+            let Some(&(_, rk)) = boxes.iter().find(|(j, _)| *j == k) else {
+                continue;
+            };
+            row.push((k, rk));
+            for &(j, rj) in &boxes {
+                let (a, b) = (rk.bounds, rj.bounds);
+                if !done[j]
+                    && (a.y - b.y).abs() <= 2.0
+                    && (a.height - b.height).abs() <= 2.0
+                    && (b.x - a.right()).max(a.x - b.right()) <= 24.0
+                {
+                    done[j] = true;
+                    queue.push(j);
+                }
+            }
+        }
+        let action = row.iter().any(|(k, _)| {
+            elements[*k].label.as_deref().is_some_and(|l| {
+                let first = l.split_whitespace().next().unwrap_or("").to_lowercase();
+                ACTIONS.contains(&first.as_str())
+            })
+        });
+        let known = row
+            .iter()
+            .any(|(k, _)| elements[*k].state.and_then(|s| s.checked).is_some());
+        if row.len() < 3 || action || known {
+            continue;
+        }
+        let odd: Vec<usize> = row
+            .iter()
+            .filter(|(k, r)| {
+                let others: Vec<_> = row.iter().filter(|(j, _)| j != k).collect();
+                others.iter().all(|(_, o)| {
+                    far(o.inside, others[0].1.inside) <= 6 && far(o.inside, r.inside) >= 14
+                })
+            })
+            .map(|(k, _)| *k)
+            .collect();
+        if let [one] = odd[..] {
+            picked.push(one);
+        }
+    }
+    for i in picked {
+        elements[i].state = Some(ElementState {
+            enabled: true,
+            checked: Some(true),
+        });
+    }
+}
+
 /// The search regions `analyze_structural_and_fuse` reads text from.
 pub(crate) fn search_regions(frame: RawFrameView<'_>, rois: &[BoundingBox]) -> Vec<BoundingBox> {
     if rois.is_empty() {
@@ -1579,6 +1742,204 @@ pub(crate) fn collect_text_spans(
         roi_spans.extend(spans);
     }
     deduplicate_text_spans(roi_spans, frame.width, frame.height)
+}
+
+/// True when some of the control's text was read inside its box.
+fn holds_text(spans: &[(BoundingBox, String, f32)], bounds: &BoundingBox) -> bool {
+    spans.iter().any(|(b, t, _)| {
+        span_inside_control(b, bounds) && t.chars().any(|c| c.is_ascii_alphanumeric())
+    })
+}
+
+/// Fits the detector's controls to the boxes drawn on screen (see `rects.rs`):
+/// - a control over a drawn box takes that box's exact bounds, and others on it go;
+/// - a control that covers part of the box and cuts through its text is a fragment, and goes;
+/// - a box nothing was detected on becomes a field or a button when its text says which.
+///
+/// Returns, for each control, whether it is a drawn box.
+fn snap_to_rects(
+    frame: RawFrameView<'_>,
+    controls: &mut Vec<(BoundingBox, ElementRole, f32, HsvSignature)>,
+    rects: &[ControlRect],
+    spans: &[TextSpan],
+) -> Vec<bool> {
+    let n = controls.len();
+    let mut boxed = vec![false; n];
+    let mut gone = vec![false; n];
+    // The drawn box each control matches best.
+    let owner_of: Vec<Option<usize>> = controls
+        .iter()
+        .map(|(b, role, _, _)| {
+            if *role == ElementRole::Container {
+                return None;
+            }
+            rects
+                .iter()
+                .enumerate()
+                .map(|(i, r)| (i, r.bounds.iou(b)))
+                .filter(|(_, iou)| *iou >= 0.5)
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(i, _)| i)
+        })
+        .collect();
+    let mut added = Vec::new();
+    for (ri, r) in rects.iter().enumerate() {
+        let rb = r.bounds;
+        let texts: Vec<&TextSpan> = spans
+            .iter()
+            .filter(|s| span_inside_control(&s.bounds, &rb))
+            .collect();
+        // Only a button-sized box is one control. A site's header bar is a filled box too, and
+        // its links all cut its one line of text (Hacker News lost six of them).
+        let one_control =
+            rb.width <= 420.0 && texts.len() == 1 && texts[0].text.split_whitespace().count() <= 6;
+        let cuts_text = |b: &BoundingBox| {
+            one_control
+                && texts.iter().any(|s| {
+                    [b.x, b.right()]
+                        .iter()
+                        .any(|&x| s.bounds.x < x - 4.0 && s.bounds.right() > x + 4.0)
+                })
+        };
+        // A search bar can hold a field, a list and a button side by side in one outline
+        // (wikipedia.org): those are controls of their own, and the outline is none.
+        let members: Vec<&BoundingBox> = (0..n)
+            .filter(|&c| {
+                !gone[c]
+                    && controls[c].1 != ElementRole::Container
+                    && containment_ratio(&controls[c].0, &rb) >= 0.75
+                    && controls[c].0.height >= rb.height * 0.55
+                    && controls[c].0.width >= 18.0
+                    && !cuts_text(&controls[c].0)
+            })
+            .map(|c| &controls[c].0)
+            .collect();
+        let side_by_side = members.iter().any(|a| {
+            a.width >= rb.width * 0.25
+                && a.width <= rb.width * 0.92
+                && members
+                    .iter()
+                    .any(|b| b.x >= a.right() - 6.0 || a.x >= b.right() - 6.0)
+        });
+        if side_by_side {
+            continue;
+        }
+        let mut owner: Option<usize> = None;
+        let mut fragment_conf = 0.0_f32;
+        for c in 0..n {
+            if gone[c] || controls[c].1 == ElementRole::Container {
+                continue;
+            }
+            let b = controls[c].0;
+            if owner_of[c] == Some(ri) {
+                match owner {
+                    Some(o) if controls[o].2 >= controls[c].2 => gone[c] = true,
+                    prev => {
+                        if let Some(o) = prev {
+                            gone[o] = true;
+                        }
+                        owner = Some(c);
+                    }
+                }
+            } else if owner_of[c].is_none()
+                && containment_ratio(&b, &rb) >= 0.75
+                && b.height >= rb.height * 0.55
+                && cuts_text(&b)
+            {
+                gone[c] = true;
+                fragment_conf = fragment_conf.max(controls[c].2);
+            }
+        }
+        if let Some(o) = owner {
+            controls[o].0 = rb;
+            controls[o].3 = analyze_hsv(frame, rb);
+            boxed[o] = true;
+            continue;
+        }
+        let inside = (0..n)
+            .filter(|&c| !gone[c] && containment_ratio(&controls[c].0, &rb) >= 0.75)
+            .count();
+        if !(20.0..=58.0).contains(&rb.height) || texts.len() > 1 || inside > 1 {
+            continue;
+        }
+        let role = match texts.first() {
+            Some(s) => {
+                let words = s.text.split_whitespace().count();
+                let left = s.bounds.x - rb.x;
+                let right = rb.right() - s.bounds.right();
+                if words <= 6 && (left - right).abs() <= (rb.width * 0.1).max(10.0) && left >= 3.0 {
+                    Some(ElementRole::Button)
+                } else if words <= 6
+                    && !r.filled
+                    && rb.width >= 100.0
+                    && (2.0..=44.0).contains(&left)
+                    && has_neutral_border(frame, rb)
+                {
+                    Some(ElementRole::TextBox)
+                } else {
+                    None
+                }
+            }
+            None if !r.filled
+                && inside == 0
+                && rb.width >= 100.0
+                && has_neutral_border(frame, rb) =>
+            {
+                Some(ElementRole::TextBox)
+            }
+            None => None,
+        };
+        if let Some(role) = role {
+            added.push((rb, role, fragment_conf.max(0.50), analyze_hsv(frame, rb)));
+        }
+    }
+    let mut keep = gone.iter().map(|g| !g);
+    controls.retain(|_| keep.next().unwrap_or(true));
+    let mut keep = gone.iter().map(|g| !g);
+    boxed.retain(|_| keep.next().unwrap_or(true));
+    boxed.extend(added.iter().map(|_| true));
+    controls.extend(added);
+    boxed
+}
+
+/// False for the strong green, amber or red outline of a status banner ("Contact saved."); a
+/// field's border is grey, slate or, with focus, blue.
+fn has_neutral_border(frame: RawFrameView<'_>, b: BoundingBox) -> bool {
+    let y = (b.center().1 as u32).min(frame.height - 1);
+    let [r, g, bl, _] = frame.rgba_at((b.x as u32).min(frame.width - 1), y);
+    let (mx, mn) = (r.max(g).max(bl), r.min(g).min(bl));
+    mx < 102 || (mx - mn) as f32 / (mx as f32) < 0.65 || bl == mx
+}
+
+/// Where the text goes on after the first glyph of a line, when a gap of 4 px or more follows
+/// it: the caption's start in a line that begins at its own checkbox or radio.
+fn first_gap_in_line(frame: RawFrameView<'_>, sp: BoundingBox) -> Option<f32> {
+    let luma = |x: i32, y: i32| -> i32 {
+        let x = x.clamp(0, frame.width as i32 - 1) as u32;
+        let y = y.clamp(0, frame.height as i32 - 1) as u32;
+        let [r, g, b, _] = frame.rgba_at(x, y);
+        (299 * r as i32 + 587 * g as i32 + 114 * b as i32) / 1000
+    };
+    let (y0, y1) = (sp.y as i32, sp.bottom() as i32);
+    let x0 = sp.x as i32;
+    let mut above: Vec<i32> = (x0..sp.right() as i32).map(|x| luma(x, y0 - 1)).collect();
+    if above.is_empty() {
+        return None;
+    }
+    above.sort_unstable();
+    let bg = above[above.len() / 2];
+    let blank = |x: i32| (y0..=y1).all(|y| (luma(x, y) - bg).abs() <= 24);
+    let mut run = 0;
+    for x in x0 + 9..=x0 + (sp.height * 2.2) as i32 {
+        if blank(x) {
+            run += 1;
+        } else if run >= 4 {
+            return Some(x as f32);
+        } else {
+            run = 0;
+        }
+    }
+    None
 }
 
 /// Strips leading OCR noise when a radio circle (`○`) or checkbox square (`□`) at the left
@@ -1753,88 +2114,13 @@ fn find_field_around(frame: RawFrameView<'_>, span: BoundingBox) -> Option<Bound
 /// Returns its box and whether it is on (knob at the right). Measured on the test mail page:
 /// dark theme page 38, track 63, knob 255; light theme page 255, track 218, knob 255 (the
 /// same as the page, so the knob is only its ring); 42x24 px, 10 px from "Automatic reply".
-/// A checkbox drawn as a solid rounded square (Firefox's native checkbox on a dark page: a
-/// light 14 px square, no outline to speak of), which `detect_checkbox` rejects as all ink.
-/// Plain fill is unchecked; a contrasting mark inside is checked. Page colour must surround
-/// it, and an unchecked one must be grey, so a colour swatch is not a checkbox.
-fn detect_filled_checkbox(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<bool> {
-    let px = |x: i32, y: i32| -> [i32; 3] {
-        let x = x.clamp(0, frame.width as i32 - 1) as u32;
-        let y = y.clamp(0, frame.height as i32 - 1) as u32;
-        let [r, g, b, _] = frame.rgba_at(x, y);
-        [r as i32, g as i32, b as i32]
-    };
-    let luma = |c: [i32; 3]| (299 * c[0] + 587 * c[1] + 114 * c[2]) / 1000;
-    let (x0, y0) = (bounds.x.round() as i32, bounds.y.round() as i32);
-    let (x1, y1) = (
-        x0 + bounds.width.round() as i32 - 1,
-        y0 + bounds.height.round() as i32 - 1,
-    );
-    let bg = (luma(px(x0, y0)) + luma(px(x1, y0)) + luma(px(x0, y1)) + luma(px(x1, y1))) / 4;
-    let ink = |x: i32, y: i32| (luma(px(x, y)) - bg).abs() > 40;
-    let (mut l, mut t, mut r, mut b, mut n) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN, 0);
-    for y in y0..=y1 {
-        for x in x0..=x1 {
-            if ink(x, y) {
-                (l, t, r, b, n) = (l.min(x), t.min(y), r.max(x), b.max(y), n + 1);
-            }
-        }
-    }
-    if n == 0 {
-        return None;
-    }
-    let (w, h) = (r - l + 1, b - t + 1);
-    if !(11..=22).contains(&w) || !(11..=22).contains(&h) {
-        return None;
-    }
-    let aspect = w as f32 / h as f32;
-    if !(0.8..=1.25).contains(&aspect) || (n as f32) < 0.8 * (w * h) as f32 {
-        return None;
-    }
-    // Page colour 2 px outside the square all round.
-    let mut ring = 0;
-    let mut ring_bg = 0;
-    for x in (l - 2)..=(r + 2) {
-        for y in [t - 2, b + 2] {
-            ring += 1;
-            ring_bg += i32::from(!ink(x, y));
-        }
-    }
-    for y in (t - 2)..=(b + 2) {
-        for x in [l - 2, r + 2] {
-            ring += 1;
-            ring_bg += i32::from(!ink(x, y));
-        }
-    }
-    if (ring_bg as f32) < 0.9 * ring as f32 {
-        return None;
-    }
-    // Inside, inset 3 px: the fill colour and how much of it a mark covers.
-    let mut lumas = Vec::new();
-    let mut sat_sum = 0;
-    for y in (t + 3)..=(b - 3) {
-        for x in (l + 3)..=(r - 3) {
-            let c = px(x, y);
-            lumas.push(luma(c));
-            sat_sum += c.iter().max().unwrap() - c.iter().min().unwrap();
-        }
-    }
-    if lumas.len() < 16 {
-        return None;
-    }
-    let mut sorted = lumas.clone();
-    sorted.sort_unstable();
-    let fill = sorted[sorted.len() / 2];
-    let marked =
-        lumas.iter().filter(|&&v| (v - fill).abs() > 60).count() as f32 / lumas.len() as f32;
-    let grey = sat_sum / lumas.len() as i32 <= 40;
-    if marked < 0.04 && grey {
-        Some(false)
-    } else if (0.08..=0.5).contains(&marked) {
-        Some(true)
-    } else {
-        None
-    }
+/// Checkbox or radio in a detector box, which is a few px loose or tight around it.
+fn tick_box_state(frame: RawFrameView<'_>, b: BoundingBox) -> Option<(ElementRole, bool)> {
+    [0.0_f32, 2.0, 4.0, -2.0].into_iter().find_map(|m| {
+        let view =
+            BoundingBox::new(b.x - m, b.y - m, b.width + 2.0 * m, b.height + 2.0 * m).ok()?;
+        read_tick_box(frame, view.clamp_to_frame(frame.width, frame.height)?)
+    })
 }
 
 /// A checkbox or radio button just left of a caption, found from its pixels: a lone near-square
@@ -1897,18 +2183,10 @@ fn find_box_beside(
         .ok()
     };
     let b = grown(3)?;
-    for view in [grown(2)?, b] {
-        if let Some(on) = detect_checkbox(frame, view) {
-            return Some((b, ElementRole::Checkbox, on));
-        }
-        if let Some(on) = detect_filled_checkbox(frame, view) {
-            return Some((b, ElementRole::Checkbox, on));
-        }
-        if let Some(on) = detect_radio(frame, view) {
-            return Some((b, ElementRole::Radio, on));
-        }
-    }
-    None
+    [grown(2)?, b]
+        .into_iter()
+        .find_map(|view| read_tick_box(frame, view))
+        .map(|(role, on)| (b, role, on))
 }
 
 fn find_switch_beside(
@@ -2662,17 +2940,20 @@ mod switch_tests {
     fn a_solid_light_square_is_an_unchecked_checkbox_and_a_ticked_one_is_checked() {
         let (px, b) = page_with_filled_box([235, 235, 235], false);
         let frame = RawFrameView::new(60, 40, &px).unwrap();
-        assert_eq!(detect_filled_checkbox(frame, b), Some(false));
+        assert_eq!(
+            read_tick_box(frame, b),
+            Some((ElementRole::Checkbox, false))
+        );
         let (px, b) = page_with_filled_box([120, 170, 250], true);
         let frame = RawFrameView::new(60, 40, &px).unwrap();
-        assert_eq!(detect_filled_checkbox(frame, b), Some(true));
+        assert_eq!(read_tick_box(frame, b), Some((ElementRole::Checkbox, true)));
     }
 
     #[test]
     fn a_plain_colour_swatch_is_not_a_checkbox() {
         let (px, b) = page_with_filled_box([200, 40, 40], false);
         let frame = RawFrameView::new(60, 40, &px).unwrap();
-        assert_eq!(detect_filled_checkbox(frame, b), None);
+        assert_eq!(read_tick_box(frame, b), None);
     }
 }
 
@@ -2777,7 +3058,7 @@ mod selected_chip_tests {
     fn the_one_filled_chip_in_a_row_is_marked_selected() {
         let (px, mut els) = row_of_chips(Some(3), [21, 128, 61]);
         let frame = RawFrameView::new(340, 60, &px).unwrap();
-        mark_selected_in_group(&mut els, frame);
+        mark_selected_in_group(&mut els, frame, &[]);
         assert_eq!(checked(&els), vec![3]);
     }
 
@@ -2785,12 +3066,12 @@ mod selected_chip_tests {
     fn a_row_of_plain_chips_has_nothing_selected() {
         let (px, mut els) = row_of_chips(None, [0, 0, 0]);
         let frame = RawFrameView::new(340, 60, &px).unwrap();
-        mark_selected_in_group(&mut els, frame);
+        mark_selected_in_group(&mut els, frame, &[]);
         assert!(checked(&els).is_empty());
         let (px, mut els) = row_of_chips(Some(2), [21, 128, 61]);
         let frame = RawFrameView::new(340, 60, &px).unwrap();
         els.truncate(3); // too few to tell a selection from a coloured button
-        mark_selected_in_group(&mut els, frame);
+        mark_selected_in_group(&mut els, frame, &[]);
         assert!(checked(&els).is_empty());
     }
 
@@ -2804,7 +3085,7 @@ mod selected_chip_tests {
             e.label = Some(format!("Reason number {}", e.id));
         }
         let frame = RawFrameView::new(340, 60, &px).unwrap();
-        mark_selected_in_group(&mut els, frame);
+        mark_selected_in_group(&mut els, frame, &[]);
         assert_eq!(checked(&els), vec![3]);
     }
 
@@ -2814,7 +3095,7 @@ mod selected_chip_tests {
         els.truncate(4);
         els[3].role = ElementRole::TextLabel; // the fourth pill, read as plain text
         let frame = RawFrameView::new(340, 60, &px).unwrap();
-        mark_selected_in_group(&mut els, frame);
+        mark_selected_in_group(&mut els, frame, &[]);
         assert_eq!(checked(&els), vec![1]);
     }
 

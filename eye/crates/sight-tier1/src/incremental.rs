@@ -555,6 +555,17 @@ pub(crate) fn total_area(boxes: &[BoundingBox]) -> f32 {
     boxes.iter().map(BoundingBox::area).sum()
 }
 
+/// True when a new output stands where a cached one was dropped, though it no longer reaches the
+/// change itself. "O Aria wireless headphones" began at its checkbox; once ticked, the line reads
+/// "Aria wireless headphones" and starts just right of the changed tiles. Without this both the
+/// old line and the new one were gone, and the checkbox lost its caption.
+fn replaces(fresh: &BoundingBox, dropped: &[BoundingBox]) -> bool {
+    dropped.iter().any(|d| {
+        d.intersection(fresh)
+            .is_some_and(|i| i.area() >= 0.5 * fresh.area())
+    })
+}
+
 /// Cached detections outside the change plus new detections inside it.
 pub(crate) fn merge_detections(
     cached: &[RawDetection],
@@ -575,8 +586,13 @@ pub(crate) fn merge_detections(
         .cloned()
         .collect();
     let kept = out.len();
+    let dropped: Vec<BoundingBox> = cached
+        .iter()
+        .map(|c| c.bounds)
+        .filter(|b| touches_dirty(b) && inside_region(b))
+        .collect();
     for det in fresh {
-        if !touches_dirty(&det.bounds) {
+        if !touches_dirty(&det.bounds) && !replaces(&det.bounds, &dropped) {
             continue;
         }
         // A large cached box kept above (one that didn't fit a region) is not detected twice.
@@ -602,7 +618,16 @@ pub(crate) fn merge_spans(
         .filter(|s| !touches_dirty(&s.bounds))
         .cloned()
         .collect();
-    out.extend(fresh.into_iter().filter(|s| touches_dirty(&s.bounds)));
+    let dropped: Vec<BoundingBox> = cached
+        .iter()
+        .map(|s| s.bounds)
+        .filter(|b| touches_dirty(b))
+        .collect();
+    let kept: Vec<BoundingBox> = out.iter().map(|s| s.bounds).collect();
+    out.extend(fresh.into_iter().filter(|s| {
+        touches_dirty(&s.bounds)
+            || (replaces(&s.bounds, &dropped) && !kept.iter().any(|k| k.iou(&s.bounds) > 0.3))
+    }));
     crate::ocr::deduplicate_text_spans(out, frame_w, frame_h)
 }
 
@@ -630,6 +655,30 @@ mod tests {
         c.rgba[idx] = 236;
         assert!(changed_regions(&a, &c).unwrap().0.is_empty());
         assert!(changed_regions(&a, &RawFrame::solid(10, 10, [0; 4], 0)).is_none());
+    }
+
+    #[test]
+    fn a_line_that_shrank_away_from_the_change_is_not_lost() {
+        let span = |text: &str, b: BoundingBox| TextSpan {
+            text: text.to_string(),
+            bounds: b,
+            confidence: 0.9,
+        };
+        let dirty = [bb(192.0, 304.0, 32.0, 16.0)];
+        let cached = [
+            span("O Aria headphones", bb(200.0, 304.0, 211.0, 19.0)),
+            span("Phone case", bb(200.0, 370.0, 150.0, 19.0)),
+        ];
+        let fresh = vec![
+            span("Aria headphones", bb(226.0, 304.0, 185.0, 19.0)),
+            span("Phone case", bb(200.0, 370.0, 150.0, 19.0)),
+        ];
+        let got: Vec<String> = merge_spans(&cached, fresh, &dirty, 1000, 800)
+            .into_iter()
+            .map(|s| s.text)
+            .collect();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got.contains(&"Aria headphones".to_string()), "{got:?}");
     }
 
     #[test]

@@ -4,6 +4,8 @@ mod fallback;
 mod incremental;
 mod ocr;
 mod ort_backend;
+mod rects;
+mod tickbox;
 
 use std::fmt;
 use std::path::PathBuf;
