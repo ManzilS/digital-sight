@@ -506,7 +506,7 @@ per-task moves cancel out; the causes below say which are the changes and which 
 - Change: `desktop_run.py` and `web_bench/run.py` send the option's id/label/role/bounds (as a
   normal click does), so the hand can find it again on a newer frame; bounds-only stays for
   synthetic elements.
-- Bench: **pending**.
+- Bench: `2026-12-22_0648` (below): 0 Stale scrolls (was all of them).
 
 ### E19 - Desktop runs hide Firefox's own controls from the element list (harness)
 
@@ -517,7 +517,8 @@ per-task moves cancel out; the causes below say which are the changes and which 
 - Change: `drop_browser_chrome()` in `desktop_run.py` removes elements whose centre is less than
   108 px below the window top (Firefox's tab strip + address bar + bookmarks/notification bar)
   before the scene is formatted. The page starts at 112-126 px. The frames still show it.
-- Evidence: unit test `BrowserChromeTest`. Bench: **pending**.
+- Evidence: unit test `BrowserChromeTest`. Bench: `2026-12-22_0648`: 0 clicks on browser chrome
+  (25 in `0510`).
 
 ### E20 - Firefox's solid checkboxes, and checkbox captions from Buttons (eye)
 
@@ -536,4 +537,62 @@ per-task moves cancel out; the causes below say which are the changes and which 
   a labeled box now also needs OCR text within 28 px to its right. Final diff: 33 changed
   elements, all real checkboxes (returns items in t1-t5 incl. "Aria wireless headphones",
   restaurant "Send me news and offers"), nothing else. Eye bench top1 79.4% (unchanged).
-  Bench: **pending**.
+  Bench: `2026-12-22_0648`, below.
+
+### Result: E18 - E20 (run `2026-12-22_0648`, gemma-4-e4b at `37e9588`)
+
+**44/60 (73%, CI 61-83%)**, up from 40/60 in `0510`. Weighted 76.0.
+
+| Task | `0510` | `0648` | Notes |
+|---|---:|---:|---|
+| mail_appointment_lookup | 5 | 5 | |
+| mail_archive_promo | 3 | 3 | no Refresh clicks now (E19); the 2 failures are planning |
+| mail_auto_reply | 2 | 2 | message/signature boxes read Button (see E23) |
+| store_add_variant | 4 | 4 | |
+| bank_grocery_total | 5 | 5 | |
+| mail_reply | 3 | 2 | t2: message box read `Button [disabled]`, never typed (E23); t3: typed then looped Reply/Send; t4: no Send seen, pressed Enter |
+| calendar_add_event | 0 | **1** | t1 passes. t3: re-clicked the already chosen "18" 17 times (E21); t2: re-clicked the open time Dropdown, closing it, 9 times (E22) |
+| flights_cheapest_nonstop | 3 | 3 | |
+| contacts_update_phone | 5 | 5 | |
+| restaurant_constraints | 3 | **5** | newsletter box now a named Checkbox (E20) |
+| desktop_return_from_email | 2 | **4** | items now ticked (E20); t4 clicked Submit 10x, NoEffect |
+| subscription_cancel | 5 | 5 | |
+
+- Chrome clicks (E19): 0 (25 in `0510`). Stale scrolls (E18): 0.
+
+### E21 - The one chip filled differently from its row is `[selected]` (eye + scene text)
+
+- Why: calendar `0648` t3: "18" was chosen (solid green) but listed as plain `Icon "18"`; the
+  model clicked it 17 more times (NoEffect) until it ran out of steps.
+- Change: `mark_selected_in_group` (`fallback.rs`): for each short-labelled 14-64 px chip, its
+  look-alikes (same size within 4 px) in the same row or column; with 3+ look-alikes of one flat
+  fill, a chip whose fill (median of points just inside its edge) differs by >60 luma (or >30 if
+  saturated) gets `checked: true`. `scene_text.py` prints that as `[selected]` for roles other
+  than Checkbox/Radio/Toggle.
+- Evidence: unit tests (one filled in a row of 7; none in a plain row; none with only 3 chips).
+  Replay of all 508 `0648` frames: first version grouped any same-size icons on the page and
+  marked mail's sidebar "4"/"+" and a stray "Hi," icon; requiring row/column alignment left only
+  the chosen date (calendar, all seeds), the chosen party size and the picked time slot
+  (restaurant). Eye bench top1 79.4%. Bench: pending.
+
+### E22 - Clicking a Dropdown whose list is open scrolls the list (desktop harness)
+
+- Why: calendar `0648` t2: "Choose start time" clicked 9 times; each click toggles the list,
+  and 4:30 PM is below the visible 7:00-10:30 AM options. E12's hint did not stop it.
+- Change: `desktop_run.py`: a click on a Dropdown with an open list under it
+  (`open_list_under`) becomes a scroll of that list (-5; +5 for that Dropdown once a re-click
+  scroll came back NoEffect), and the step result says the list was scrolled instead of closed.
+  Headless `run.py` unchanged.
+- Evidence: tests pass. Bench: pending.
+
+### E23 - A tall box with its text in the top-left corner is a TextBox (eye)
+
+- Why: mail_reply `0648` t2: the message box (480x98, focused, placeholder "Write your reply" at
+  its top-left) came from the detector as a Button; the button-state read added `[disabled]`;
+  the model clicked it 10 times and never typed. Same for auto_reply's message and signature.
+- Change (`fallback.rs`): a Button at least 200 px wide and 60-360 px tall, not colour-filled,
+  white or with a field border, whose attached text all starts 2-28 px from its left, within
+  28 px of its top and in its upper half, becomes a TextBox.
+- Evidence: replay of 508 `0648` frames, old eye vs new: the only role changes are mail_reply's
+  message box (16 frames) and auto_reply's message and signature boxes (108), all Button to
+  TextBox. Eye bench top1 79.4%. Bench: pending.
