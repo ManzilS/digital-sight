@@ -374,6 +374,12 @@ impl Hand {
             busy,
             target: element.as_ref().map(|e| e.bounds),
         };
+        if std::env::var_os("SIGHT_HAND_DEBUG").is_some() {
+            eprintln!(
+                "[hand-debug] act target={:?} area={:?} busy={:?}",
+                watch.target, watch.area, watch.busy
+            );
+        }
 
         // 5. Act.
         let actions = build_actions(req, point, to_point)?;
@@ -664,6 +670,13 @@ impl Hand {
                 Ok(ObserveOutcome::Unchanged) => {}
                 Ok(ObserveOutcome::Changed(env)) => {
                     last = rev_of(&env);
+                    if std::env::var_os("SIGHT_HAND_DEBUG").is_some() {
+                        eprintln!(
+                            "[hand-debug] verify dirty={:?} clear={}",
+                            env.dirty_regions,
+                            env.health.is_clear()
+                        );
+                    }
                     if env.health.is_clear() {
                         for b in &env.dirty_regions {
                             if watch.counts_area(b) && !changed_areas.contains(b) {
