@@ -691,6 +691,10 @@ fn map_class_to_role(class_idx: usize) -> ElementRole {
         5 => ElementRole::Slider,
         6 => ElementRole::TextLabel,
         7 => ElementRole::Container,
+        // Added for the typed RT-DETR detector (eye/tools/distill/colab_rtdetr.ipynb), which
+        // exports these after the original eight so older multi-class models keep their meaning.
+        8 => ElementRole::Checkbox,
+        9 => ElementRole::Radio,
         _ => ElementRole::Unknown,
     }
 }
@@ -789,6 +793,31 @@ mod tests {
         assert!((dets[0].confidence - 0.91).abs() < 1e-5);
         assert_eq!(dets[1].role, ElementRole::Icon);
         assert!((dets[1].confidence - 0.80).abs() < 1e-5);
+    }
+
+    #[test]
+    fn detr_export_channels_last_reads_checkbox_and_radio() {
+        // The typed RT-DETR export: [1, 300, 4 + 10], channels last; 298 empty queries.
+        let (n, ch) = (300usize, 14usize);
+        let mut data = vec![0.0_f32; n * ch];
+        let row = |i: usize, b: [f32; 4], cls: usize, s: f32, d: &mut Vec<f32>| {
+            d[i * ch..i * ch + 4].copy_from_slice(&b);
+            d[i * ch + 4 + cls] = s;
+        };
+        row(0, [100.0, 100.0, 20.0, 20.0], 8, 0.9, &mut data);
+        row(1, [300.0, 100.0, 20.0, 20.0], 9, 0.8, &mut data);
+        let lb = LetterboxTransform {
+            roi_x: 0.0,
+            roi_y: 0.0,
+            scale: 1.0,
+            pad_x: 0.0,
+            pad_y: 0.0,
+        };
+        let mut dets = decode_yolov8_output(&data, &[1, n, ch], &lb, 640, 640, 0.25, 0.45);
+        dets.sort_by(|a, b| a.bounds.x.total_cmp(&b.bounds.x));
+        assert_eq!(dets.len(), 2);
+        assert_eq!(dets[0].role, ElementRole::Checkbox);
+        assert_eq!(dets[1].role, ElementRole::Radio);
     }
 
     #[test]

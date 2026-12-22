@@ -8,6 +8,11 @@ capture of a few GB to a few hundred MB for uploading to a cloud trainer. The sp
     # then zip OUT and upload it
 
 COCO category ids are 1..8 in the order of typed_capture.CLASSES.
+
+--letterbox pads each screen to a square (centred, gray 114) the way the eye feeds its detector
+(`letterbox_into` in sight-tier1), so a trainer that resizes to 640x640 sees screens at the same
+aspect and scale as the eye will show them. Without it, a 16:9 screen is squashed into the
+square and controls come out narrower than they will look at inference.
 """
 
 from __future__ import annotations
@@ -37,6 +42,7 @@ def main() -> int:
     ap.add_argument("--quality", type=int, default=88)
     ap.add_argument("--val", type=float, default=0.08)
     ap.add_argument("--seed", type=int, default=5)
+    ap.add_argument("--letterbox", action="store_true")
     args = ap.parse_args()
 
     src, out = Path(args.src).expanduser(), Path(args.out).expanduser()
@@ -57,16 +63,23 @@ def main() -> int:
         if scale < 1.0:
             im = im.resize((round(im.width * scale), round(im.height * scale)), Image.LANCZOS)
         W, H = im.size
+        ox = oy = 0
+        if args.letterbox and W != H:
+            side = max(W, H)
+            ox, oy = (side - W) // 2, (side - H) // 2
+            sq = Image.new("RGB", (side, side), (114, 114, 114))
+            sq.paste(im, (ox, oy))
+            im = sq
         fname = f"{stem}.jpg"
         im.save(out / split / fname, quality=args.quality)
         img_id = n + 1
-        sets[split]["images"].append({"id": img_id, "file_name": fname, "width": W, "height": H})
+        sets[split]["images"].append({"id": img_id, "file_name": fname, "width": im.width, "height": im.height})
         for line in (src / "labels" / f"{stem}.txt").read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
             c, cx, cy, w, h = line.split()
             bw, bh = float(w) * W, float(h) * H
-            x, y = float(cx) * W - bw / 2, float(cy) * H - bh / 2
+            x, y = float(cx) * W - bw / 2 + ox, float(cy) * H - bh / 2 + oy
             if bw < 2 or bh < 2:
                 continue  # too small to see after scaling
             sets[split]["annotations"].append({
