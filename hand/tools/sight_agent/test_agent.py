@@ -4,6 +4,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sight_agent import (
+    OpenListScroller,
+    options_named,
     StuckTracker,
     batch_signature,
     build_system_prompt,
@@ -144,6 +146,26 @@ class DeadClickTests(unittest.TestCase):
         self.assertIn('  [27] Icon "17"\n', out)
         self.assertTrue(out.endswith('[3] Button "New event"'))
         self.assertEqual(mark_dead_clicks(scene, {}), scene)
+
+class OpenListScrollerTests(unittest.TestCase):
+    @staticmethod
+    def opts(*labels):
+        return [{"label": x} for x in labels]
+
+    def test_a_list_that_stopped_moving_is_scrolled_back(self):
+        s, end = OpenListScroller(), self.opts("6:00 PM", "6:30 PM", "7:00 PM")
+        self.assertEqual(s.plan("Start", self.opts("7:00 AM", "7:30 AM", "8:00 AM"), None, "")[0], -5)
+        self.assertEqual(s.plan("Start", end, -5, "")[0], -5)
+        self.assertEqual(s.plan("Start", end, -5, "")[0], 5)  # nothing moved: the bottom
+        self.assertEqual(s.plan("Start", self.opts("3:00 PM", "3:30 PM", "4:00 PM"), -5, "")[0], 5)
+
+    def test_an_option_the_model_names_is_not_scrolled_away(self):
+        s, o = OpenListScroller(), self.opts("2:30 PM", "4:00 PM", "430 PM")
+        want = "I need to select 4:30 PM from the dropdown"
+        self.assertEqual(s.plan("Start", o, None, want), (0, ["430 PM"]))
+        self.assertEqual(s.plan("Start", o, None, want), (0, ["430 PM"]))
+        self.assertEqual(s.plan("Start", o, None, want), (-5, []))  # it insists: scroll
+        self.assertEqual(options_named("at 12:30 PM", o), [])
 
 if __name__ == "__main__":
     unittest.main()

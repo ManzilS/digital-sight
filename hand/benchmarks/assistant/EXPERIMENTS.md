@@ -715,7 +715,7 @@ task fell, the easier tasks rose.
 - Change: `mark_dead_clicks` (`sight_agent.py`), used by `desktop_run.py`: a label clicked
   with NoEffect 2+ times (reset by a click that does something) gets `(clicked N times,
   nothing happened: pick something else)` appended to its line in the element list.
-- Evidence: unit test. Bench: pending.
+- Evidence: unit test. Bench: `2026-12-22_1056`, below.
 
 ### E28 - A coloured pill with two look-alikes counts when the row goes on (eye)
 
@@ -727,5 +727,52 @@ task fell, the easier tasks rose.
 - Evidence: unit test (3 pills + a TextLabel, the blue one marked). Eye bench top1 79.4%.
   Replay of the 417 `0954` frames, old eye vs new: 15 frames differ, all returns t5, each
   "Defective or damaged" gaining `checked` while it was the chosen reason (the one frame
-  where "No longer needed" was chosen instead is unchanged). Bench: pending.
+  where "No longer needed" was chosen instead is unchanged). Bench: `2026-12-22_1056`, below.
 
+### Result: E27 - E28 (run `2026-12-22_1056`, gemma-4-e4b at `73909ad`)
+
+**48/60 (80%, CI 68-88%)**, 47/60 in `0954`. Weighted 80.3 (76.4). One trial more is within
+run-to-run noise.
+
+| Task | `0954` | `1056` | Notes |
+|---|---:|---:|---|
+| mail_appointment_lookup | 5 | 4 | t5 answered from the inbox row without opening the mail |
+| mail_archive_promo | 3 | 3 | |
+| mail_auto_reply | 4 | 4 | t2 (seed 2) again: the switch is never turned on |
+| store_add_variant | 5 | 5 | |
+| bank_grocery_total | 5 | 5 | |
+| mail_reply | 5 | 5 | |
+| calendar_add_event | 1 | 2 | t1 left the dead "18" after 2 clicks (17 in `0954`, E27). t2: wrong option clicked by the hand (E29). t4: list stuck at its end (E30) |
+| flights_cheapest_nonstop | 3 | 3 | t3/t5 again |
+| contacts_update_phone | 5 | 5 | |
+| restaurant_constraints | 4 | 4 | t4 party size |
+| desktop_return_from_email | 2 | 3 | |
+| subscription_cancel | 5 | 5 | "No thanks" no longer read as a confirmation |
+
+- Chrome clicks: 0.
+
+### E29 - A different number is not a near match (eye)
+
+- Why: calendar `1056` t2: the model clicked "4:30 PM", the eye had it in the right place, and
+  2:30 PM was chosen. The hand re-resolves a target by label when its id or label changed
+  between frames, and `fuzzy_match_score` rates one wrong character in a number like a typo.
+  On that saved frame the query "4:30 PM" gave `430PM` 0.90 and `2:30 PM` 0.85; "5:30 PM" gave
+  `5:30PM` and `2:30 PM` 0.90 each. (The live lookup itself is not logged, so this is the
+  likely path, not a recorded one. `0827` t2 also saved a wrong start.)
+- Change (`tier0.rs`): when query and label both hold a number and neither number contains the
+  other from the start of a digit run, the score is capped at 0.40. Lost colons, O read for 0,
+  and labels with extra text are not conflicts.
+- Evidence: unit test (times, prices, order numbers). The three queries on that frame now each
+  return only the right option. Eye bench top1 79.4%, wrong 2.9% (both unchanged). Only
+  lookups change, not the element list. Bench: pending.
+
+### E30 - An open list turns round at its end, and keeps a named option in view (desktop harness)
+
+- Why: calendar `1056` t4, a fault in E22: the re-click scrolled past a visible 4:30 PM, then
+  the list sat at 6:00-9:00 PM for 13 steps. E22 reversed on NoEffect, but the hand reports
+  "input sent" for every scroll, so it never reversed.
+- Change: `OpenListScroller` (`sight_agent.py`): the direction reverses when 80% of the options
+  are the same as at the last scroll of that list. If the model's own thought names a visible
+  option, nothing is sent and the step result says to click that option; after 2 such answers
+  in a row the scroll goes through. Headless `run.py` unchanged.
+- Evidence: unit tests. Bench: pending.

@@ -286,16 +286,15 @@ def batch_signature(batch: list[dict], els: list[dict]) -> str:
     return " -> ".join(segs)
 
 
-def open_list_under(dropdown: dict, els: list[dict]) -> dict | None:
-    """The first option of a Dropdown's open list: three or more elements stacked right under
-    it, inside its width. A scroll the model aims at the Dropdown itself only scrolls the page
-    (or nothing); over an option it moves the list. None when no list is open."""
+def open_list_options(dropdown: dict, els: list[dict]) -> list[dict]:
+    """The visible options of a Dropdown's open list, top to bottom: three or more elements
+    stacked right under it, inside its width. Empty when no list is open."""
     b = dropdown.get("bounds") or {}
     try:
         x0, x1 = b["x"], b["x"] + b["width"]
         bottom = b["y"] + b["height"]
     except (KeyError, TypeError):
-        return None
+        return []
     opts = []
     for o in els:
         ob = o.get("bounds") or {}
@@ -306,8 +305,33 @@ def open_list_under(dropdown: dict, els: list[dict]) -> dict | None:
             opts.append(o)
     opts.sort(key=lambda o: o["bounds"]["y"])
     if len(opts) < 3 or opts[0]["bounds"]["y"] > bottom + 40:
-        return None
-    return opts[0]
+        return []
+    return opts
+
+
+def open_list_under(dropdown: dict, els: list[dict]) -> dict | None:
+    """The first option of a Dropdown's open list. A scroll the model aims at the Dropdown
+    itself only scrolls the page (or nothing); over an option it moves the list. None when no
+    list is open."""
+    opts = open_list_options(dropdown, els)
+    return opts[0] if opts else None
+
+
+def _squash(text: str | None) -> str:
+    return re.sub(r"[^a-z0-9]", "", (text or "").lower())
+
+
+def options_named(thought: str | None, options: list[dict]) -> list[str]:
+    """Labels of the visible options that the model's own thought names ("I need to select
+    4:30 PM ..."), so an open list is not scrolled away from the option it is looking for."""
+    said = _squash(thought)
+    named = []
+    for o in options:
+        key = _squash(o.get("label"))
+        # not inside a longer number: "2:30 PM" is not named by "12:30 PM"
+        if len(key) >= 3 and re.search(r"(?<!\d)" + re.escape(key), said):
+            named.append(o["label"])
+    return named
 
 
 _FINAL_CLICK = re.compile(r"\b(send|submit|confirm|save|book|reserve|apply|update|finish|complete|place)\b"
@@ -354,6 +378,36 @@ def mark_dead_clicks(formatted: str, dead: dict[str, int], at_least: int = 2) ->
             line = f"{line} (clicked {n} times, nothing happened: pick something else)"
         out.append(line)
     return "\n".join(out)
+
+
+class OpenListScroller:
+    """Which way to scroll each open list. A list at its end gives no NoEffect (the hand only
+    reports "input sent" for a scroll), so the end is seen from the options not having changed
+    since the last scroll; the direction then reverses (calendar `2026-12-22_1056` t4 sat at
+    6:00-9:00 PM for 13 steps, past the 4:30 PM it wanted)."""
+
+    MAX_REFUSALS = 2  # in a row, in case the model names an option it does not want
+
+    def __init__(self) -> None:
+        self._sign: dict[str, int] = {}
+        self._seen: dict[str, set[str]] = {}
+        self._refused: dict[str, int] = {}
+
+    def plan(self, name: str, options: list[dict], amount: int | None,
+             thought: str | None) -> tuple[int, list[str]]:
+        """(notches to scroll, []) or (0, labels) when the thought names a visible option."""
+        named = options_named(thought, options)
+        if named and self._refused.get(name, 0) < self.MAX_REFUSALS:
+            self._refused[name] = self._refused.get(name, 0) + 1
+            return 0, named
+        self._refused[name] = 0
+        now = {_squash(o.get("label")) for o in options} - {""}
+        before = self._seen.get(name)
+        sign = self._sign.get(name) or (1 if (amount or -5) > 0 else -1)
+        if before and len(now & before) >= 0.8 * max(len(now), len(before)):
+            sign = -sign
+        self._sign[name], self._seen[name] = sign, now
+        return sign * abs(amount or 5), []
 
 
 def notes_line(thoughts: list[str], keep: int = 3) -> str:

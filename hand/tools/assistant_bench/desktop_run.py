@@ -202,7 +202,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
 
     proc, profile, hwnd = open_firefox(url)
     tracker = wb.StuckTracker()
-    reclick_up: set[str] = set()  # open lists a re-click scroll found at their bottom
+    lists = wb.OpenListScroller()  # which way each open list is being scrolled
     prev_els: list[dict] | None = None
     last_click: str | None = None  # the last click that went through, for confirmation_line
     dead: dict[str, int] = {}  # label -> clicks in a row that had no effect, for mark_dead_clicks
@@ -298,15 +298,26 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 if a == "click" and e and e.get("role") == "Dropdown" and wb.open_list_under(e, els):
                     # E22: clicking a Dropdown whose list is open only closes it (calendar run
                     # 2026-12-22_0648 t2 re-clicked "Choose start time" 9 times), so scroll the
-                    # list instead: down, or up once a scroll there changed nothing.
+                    # list instead.
                     a = req["do"] = "scroll"
-                    lbl = e.get("label") or ""
-                    act_item = {**act_item, "amount": 5 if lbl in reclick_up else -5}
+                    act_item = {**act_item, "amount": None}
                     entry["reclick_scrolled"] = True
                 if a == "scroll":
                     req["scroll"] = act_item.get("amount") or -5
                     opt = wb.open_list_under(e, els) if e and e.get("role") == "Dropdown" else None
                     if opt:  # scroll the open list, not the closed Dropdown's button
+                        req["scroll"], here = lists.plan(e.get("label") or "", wb.open_list_options(e, els),
+                                                         act_item.get("amount"), thought)
+                        if here:  # what it is looking for is on screen: don't scroll it away
+                            names = " or ".join(repr(n) for n in here)
+                            last = (f"not scrolled: the list is already open and shows {names}. "
+                                    f"Click that element in the list, not the Dropdown.")
+                            entry["option_visible"] = here
+                            entry["hand_status"] = "NotSent"
+                            history.append(f"{act_item.get('action')} {e.get('label')!r} -> not sent, {names} is in the open list")
+                            run["actions"].append(entry)
+                            log(entry)
+                            break
                         req["target"] = ({"bounds": opt["bounds"], "rev": rev} if opt.get("_synthetic") or not opt.get("id") else
                                          {"id": opt["id"], "label": opt.get("label"), "role": opt.get("role"),
                                           "bounds": opt["bounds"], "region": opt.get("region"), "rev": rev})
@@ -331,8 +342,6 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 last = f"{st}: {detail_txt}"
                 if entry.get("reclick_scrolled"):
                     bail_batch = True
-                    if st == "NoEffect":
-                        reclick_up.add(e.get("label") or "")
                     last += (" (its list was already open, so instead of closing it the list was"
                              " scrolled; look for your option among the elements under it)")
                 target_desc = (e.get("label") if e else None) or req.get("text") or req.get("keys") or ""

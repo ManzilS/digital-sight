@@ -919,10 +919,66 @@ pub fn query_names_labeled_control(query: &str) -> bool {
         .any(|t| LABELED_CONTROLS.contains(&t))
 }
 
+/// The most a label can score when its number contradicts the one asked for: below any
+/// threshold that acts on a match.
+const NUMBER_CONFLICT_CAP: f32 = 0.40;
+
+/// The digits of `s` in order, each with whether it starts a run. An "o" touching a digit or a
+/// colon is a zero the OCR misread ("5:OO PM").
+fn digit_runs(s: &str) -> Vec<(char, bool)> {
+    let cs: Vec<char> = s.chars().collect();
+    let mut out: Vec<(char, bool)> = Vec::new();
+    let mut in_run = false;
+    for (i, &c) in cs.iter().enumerate() {
+        let near = |j: Option<usize>| {
+            j.and_then(|j| cs.get(j))
+                .is_some_and(|n| n.is_ascii_digit() || *n == ':')
+        };
+        let zero = matches!(c, 'o' | 'O')
+            && (near(i.checked_sub(1))
+                || near(Some(i + 1))
+                || (in_run && out.last().is_some_and(|d| d.0 == '0')));
+        let d = if zero { '0' } else { c };
+        if d.is_ascii_digit() {
+            out.push((d, !in_run));
+            in_run = true;
+        } else {
+            in_run = false;
+        }
+    }
+    out
+}
+
+/// True when both texts hold a number and the numbers differ: "4:30 PM" and "2:30 PM", but not
+/// "4:30 PM" and "430PM" (a lost colon) or "Fri 21" and "Fri 21, 7:00 PM" (more text).
+fn numbers_conflict(query: &str, label: &str) -> bool {
+    let (q, l) = (digit_runs(query), digit_runs(label));
+    if q.is_empty() || l.is_empty() {
+        return false;
+    }
+    // One holds the other, starting where a number starts ("2:30" is not inside "12:30").
+    let holds = |big: &[(char, bool)], small: &[(char, bool)]| {
+        big.windows(small.len())
+            .any(|w| w[0].1 && w.iter().zip(small).all(|(a, b)| a.0 == b.0))
+    };
+    !(holds(&l, &q) || holds(&q, &l))
+}
+
 /// How well `label` matches `query`, from 0 to 1. A query that names the action or the kind
 /// of control ("Open menu", "Home tab") is also scored without those words; that score is
 /// lowered a little, so an exact match still wins.
 pub fn fuzzy_match_score(query: &str, label: &str) -> f32 {
+    let score = fuzzy_match_score_text(query, label);
+    // One character apart is a typo in a word and a different answer in a number: "4:30 PM"
+    // scored 0.85 on "2:30 PM", and the hand clicked it (calendar `2026-12-22_1056` t2).
+    if numbers_conflict(query, label) {
+        score.min(NUMBER_CONFLICT_CAP)
+    } else {
+        score
+    }
+}
+
+fn fuzzy_match_score_text(query: &str, label: &str) -> f32 {
     let full = fuzzy_match_score_raw(query, label);
     let q_norm = normalize_tokens(query);
     let kept: Vec<&str> = q_norm
@@ -1255,5 +1311,28 @@ mod tests {
         assert!(fuzzy_match_score("Home tab", "Home tab") > fuzzy_match_score("Home tab", "Home"));
         assert!(fuzzy_match_score("Search Wikipedia", "WIKIPEDIA") < 0.62);
         assert!(fuzzy_match_score("Open settings", "Open") < 0.62);
+    }
+
+    #[test]
+    fn a_different_number_is_not_a_near_match() {
+        for (q, l) in [
+            ("4:30 PM", "2:30 PM"),
+            ("5:30 PM", "2:30PM"),
+            ("2:30 PM", "12:30 PM"),
+            ("NW-503373", "NW-503873"),
+            ("$224.00", "$241.00"),
+        ] {
+            assert!(fuzzy_match_score(q, l) <= NUMBER_CONFLICT_CAP, "{q} vs {l}");
+        }
+        for (q, l) in [
+            ("4:30 PM", "430PM"),
+            ("5:00 PM", "5:OO PM"),
+            ("Fri 21", "Fri 21, 7:00 PM"),
+            ("Inbox", "Inbox 4"),
+        ] {
+            // the same number, so the cap stays off (the text score itself is unchanged)
+            assert!(!numbers_conflict(q, l), "{q} vs {l}");
+            assert_eq!(fuzzy_match_score(q, l), fuzzy_match_score_text(q, l));
+        }
     }
 }
