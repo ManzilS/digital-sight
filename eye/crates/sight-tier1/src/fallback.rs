@@ -735,6 +735,40 @@ pub(crate) fn analyze_structural_and_fuse(
         if attached_span_indices[s_idx] || span.text.is_empty() {
             continue;
         }
+        // A text field the detector missed: its placeholder would otherwise read as plain text,
+        // and an agent would never type into it.
+        let words = span.text.split_whitespace().count();
+        let field = if (1..=4).contains(&words) && (8.0..=32.0).contains(&span.bounds.height) {
+            find_field_around(frame, span.bounds)
+        } else {
+            None
+        };
+        if let Some(fb) = field {
+            let elem = UiElement {
+                id: format!("t1:{next_id}"),
+                role: ElementRole::TextBox,
+                label: Some(span.text),
+                bounds: fb,
+                safe_point: fb
+                    .safe_interior_point(2.0)
+                    .or_else(|| fb.safe_interior_point(0.0)),
+                calibrated: None,
+                confidence: span.confidence.clamp(0.3, 0.9),
+                provenance: TierLevel::T1Onnx,
+                state: Some(ElementState {
+                    enabled: true,
+                    checked: None,
+                }),
+                parts: Vec::new(),
+                group: None,
+                region: None,
+            };
+            if elem.validate().is_ok() {
+                elements.push(elem);
+                next_id += 1;
+            }
+            continue;
+        }
         let hsv = analyze_hsv(frame, span.bounds);
         let conf = score_element(
             ElementRole::TextLabel,
@@ -1204,6 +1238,104 @@ fn has_field_border(frame: RawFrameView<'_>, bounds: BoundingBox) -> bool {
     let hi = ((bounds.x + 7.0) as u32).min(frame.width.saturating_sub(3));
     let left_side = y1 > y0 && (lo..=hi).any(col_is_rule);
     left_side && band_has_rule(bounds.y) && band_has_rule(bounds.bottom())
+}
+
+/// The closed box of a text field around a stray caption (its placeholder or typed text) that
+/// the detector missed. Measured on the Northwind Returns order field: a 1-px border 25 luma
+/// above the page, 676x38 px, placeholder 10 px in from the left. Walks out from the text to the
+/// nearest rule on each side; all four must be there, close to the text on the left, top and
+/// bottom, and the box must be field-sized with room to type beyond the text.
+fn find_field_around(frame: RawFrameView<'_>, span: BoundingBox) -> Option<BoundingBox> {
+    let (fw, fh) = (frame.width as i32, frame.height as i32);
+    if fw < 16 || fh < 16 {
+        return None;
+    }
+    let luma = |x: i32, y: i32| -> i32 {
+        let [r, g, b, _] = frame.rgba_at(x.clamp(0, fw - 1) as u32, y.clamp(0, fh - 1) as u32);
+        (299 * r as i32 + 587 * g as i32 + 114 * b as i32) / 1000
+    };
+    let col_is_rule = |x: i32, y0: i32, y1: i32| -> bool {
+        let (mut n, mut hits) = (0, 0);
+        for y in y0..=y1 {
+            let c = luma(x, y);
+            if (c - luma(x - 2, y)).abs() > 12 && (c - luma(x + 2, y)).abs() > 12 {
+                hits += 1;
+            }
+            n += 1;
+        }
+        n > 0 && hits * 100 >= n * 85
+    };
+    let row_is_rule = |y: i32, x0: i32, x1: i32| -> bool {
+        let (mut n, mut hits) = (0, 0);
+        let mut x = x0;
+        while x <= x1 {
+            let c = luma(x, y);
+            if (c - luma(x, y - 2)).abs() > 12 && (c - luma(x, y + 2)).abs() > 12 {
+                hits += 1;
+            }
+            n += 1;
+            x += 2;
+        }
+        n > 0 && hits * 100 >= n * 85
+    };
+    let (sx0, sy0) = (span.x as i32, span.y as i32);
+    let (sx1, sy1) = (span.right() as i32, span.bottom() as i32);
+    let left = (sx0 - 30..=sx0 - 2)
+        .rev()
+        .find(|&x| x >= 2 && col_is_rule(x, sy0 - 2, sy1 + 2))?;
+    let top = (sy0 - 20..=sy0 - 2)
+        .rev()
+        .find(|&y| y >= 2 && row_is_rule(y, left + 4, sx1))?;
+    let bottom = (sy1 + 2..=sy1 + 20).find(|&y| y < fh - 2 && row_is_rule(y, left + 4, sx1))?;
+    let right =
+        (sx1 + 4..=(sx1 + 1100).min(fw - 3)).find(|&x| col_is_rule(x, top + 3, bottom - 3))?;
+    let (w, h) = (right - left, bottom - top);
+    // Field-sized, room to type past the text, and closed along its whole top and bottom.
+    if !(20..=64).contains(&h) || w < (span.width as i32) + 40 || w > 1100 {
+        return None;
+    }
+    if !row_is_rule(top, left + 4, right - 4) || !row_is_rule(bottom, left + 4, right - 4) {
+        return None;
+    }
+    // Its sides stop at its corners. A row in a bordered list has the list's own sides running
+    // on above and below it (mail and contact lists read as stacks of fields without this).
+    let side_runs_on = |x: i32| {
+        (top - 14 >= 2 && col_is_rule(x, top - 14, top - 5))
+            || (bottom + 14 < fh - 2 && col_is_rule(x, bottom + 5, bottom + 14))
+    };
+    if side_runs_on(left) || side_runs_on(right) {
+        return None;
+    }
+    // A status banner ("Contact saved.", "Conversation archived.") is a closed box too, but its
+    // border is a strong green, amber or red; a field's is grey or slate (h 220, s 0.45 on the
+    // returns page), or blue when it has focus.
+    let my = ((top + bottom) / 2).clamp(0, fh - 1) as u32;
+    let status_border = (left - 1..=left + 1).any(|x| {
+        let [r, g, b, _] = frame.rgba_at(x.clamp(0, fw - 1) as u32, my);
+        let (mx, mn) = (r.max(g).max(b) as f32, r.min(g).min(b) as f32);
+        if mx < 102.0 || (mx - mn) / mx < 0.65 {
+            return false;
+        }
+        let d = mx - mn;
+        let (r, g, b) = (r as f32, g as f32, b as f32);
+        let hue = if mx == r {
+            (60.0 * ((g - b) / d)).rem_euclid(360.0)
+        } else if mx == g {
+            60.0 * ((b - r) / d) + 120.0
+        } else {
+            60.0 * ((r - g) / d) + 240.0
+        };
+        !(190.0..=260.0).contains(&hue)
+    });
+    if status_border {
+        return None;
+    }
+    Some(BoundingBox {
+        x: left as f32,
+        y: top as f32,
+        width: w as f32,
+        height: h as f32,
+    })
 }
 
 /// A switch (rounded track with a round knob at one end) just left or right of a caption.
@@ -1766,6 +1898,80 @@ mod field_border_tests {
         assert!(has_field_border(frame, bx(38.0, 18.0, 300.0, 44.0)));
         assert!(!has_field_border(frame, bx(38.0, 78.0, 300.0, 44.0)));
         assert!(!has_field_border(frame, bx(38.0, 140.0, 300.0, 40.0)));
+    }
+
+    fn vline(px: &mut [u8], w: u32, x: u32, y0: u32, y1: u32) {
+        for y in y0..y1 {
+            let i = ((y * w + x) * 4) as usize;
+            px[i..i + 3].copy_from_slice(&[55, 65, 90]);
+        }
+    }
+
+    #[test]
+    fn finds_a_missed_field_around_its_placeholder_but_not_a_row_or_a_card() {
+        let (w, h) = (600u32, 300u32);
+        let mut px = dark_page(w, h);
+        // Field 20..520 x 30..68 (like the returns order field), placeholder at 30..110 x 41..57.
+        hline(&mut px, w, 30, 20, 521);
+        hline(&mut px, w, 68, 20, 521);
+        vline(&mut px, w, 20, 30, 69);
+        vline(&mut px, w, 520, 30, 69);
+        // A table row: lines above and below, nothing down the sides.
+        hline(&mut px, w, 100, 0, w);
+        hline(&mut px, w, 138, 0, w);
+        // A card far taller than a field.
+        hline(&mut px, w, 160, 20, 521);
+        hline(&mut px, w, 290, 20, 521);
+        vline(&mut px, w, 20, 160, 291);
+        vline(&mut px, w, 520, 160, 291);
+        let frame = RawFrameView::new(w, h, &px).unwrap();
+        let fb = find_field_around(frame, bx(30.0, 41.0, 80.0, 16.0)).expect("field");
+        assert!(
+            (fb.x - 20.0).abs() <= 2.0 && (fb.right() - 520.0).abs() <= 2.0,
+            "{fb:?}"
+        );
+        assert!(
+            (fb.y - 30.0).abs() <= 2.0 && (fb.bottom() - 68.0).abs() <= 2.0,
+            "{fb:?}"
+        );
+        assert!(find_field_around(frame, bx(30.0, 111.0, 80.0, 16.0)).is_none());
+        assert!(find_field_around(frame, bx(30.0, 200.0, 80.0, 16.0)).is_none());
+    }
+
+    #[test]
+    fn a_row_of_a_bordered_list_is_not_a_field() {
+        let (w, h) = (600u32, 300u32);
+        let mut px = dark_page(w, h);
+        // A list 20..520 wide, rows 40 px tall from y=40 to y=240, sides running the full height.
+        vline(&mut px, w, 20, 40, 241);
+        vline(&mut px, w, 520, 40, 241);
+        for y in (40..=240).step_by(40) {
+            hline(&mut px, w, y, 20, 521);
+        }
+        let frame = RawFrameView::new(w, h, &px).unwrap();
+        assert!(find_field_around(frame, bx(30.0, 92.0, 90.0, 16.0)).is_none());
+        assert!(find_field_around(frame, bx(30.0, 132.0, 90.0, 16.0)).is_none());
+    }
+
+    #[test]
+    fn a_green_status_banner_is_not_a_field() {
+        let (w, h) = (600u32, 120u32);
+        let mut px = dark_page(w, h);
+        let green = [22u8, 125, 80];
+        for x in 20..521u32 {
+            for y in [30u32, 70] {
+                let i = ((y * w + x) * 4) as usize;
+                px[i..i + 3].copy_from_slice(&green);
+            }
+        }
+        for y in 30..71u32 {
+            for x in [20u32, 520] {
+                let i = ((y * w + x) * 4) as usize;
+                px[i..i + 3].copy_from_slice(&green);
+            }
+        }
+        let frame = RawFrameView::new(w, h, &px).unwrap();
+        assert!(find_field_around(frame, bx(30.0, 42.0, 110.0, 16.0)).is_none());
     }
 }
 
