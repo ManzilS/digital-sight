@@ -60,7 +60,7 @@ def field(r):
     if k < 0.9:
         return f'<div class="f">{lab}<input type="range"></div>'
     if k < 0.95:
-        return f'<div class="f row"><span>{w(r,2)}</span><span class="tog {"on" if r.random()<.5 else ""}"><i></i></span></div>'
+        return f'<div class="f row"><span>{w(r,2)}</span><span role="switch" class="tog {"on" if r.random()<.5 else ""}"><i></i></span></div>'
     return f'<div class="f">{lab}<textarea rows="3">{w(r,6)}</textarea></div>'
 
 
@@ -79,7 +79,7 @@ def section(r, depth=0):
         items = "".join(f'<li><span class="ic">{r.choice(ICONS)}</span>{w(r,2)}<small>{w(r,3)}</small></li>' for _ in range(r.randint(3, 8)))
         return f'<ul class="list">{items}</ul>'
     if k < 0.8:
-        tabs = "".join(f'<span class="tab {"act" if i==0 else ""}">{w(r)}</span>' for i in range(r.randint(2, 6)))
+        tabs = "".join(f'<span role="tab" class="tab {"act" if i==0 else ""}">{w(r)}</span>' for i in range(r.randint(2, 6)))
         return f'<div class="tabs">{tabs}</div>'
     if k < 0.88:
         return f'<p>{" ".join(w(r,1) for _ in range(r.randint(10,40)))} <a href="#">{w(r,2)}</a>.</p>'
@@ -124,15 +124,15 @@ a{{color:{ac};margin:0 6px}} input,select,textarea{{font:inherit;padding:{r.rand
 """
     body_sections = "".join(section(r) for _ in range(r.randint(3, 9)))
     if layout == "sidebar":
-        side = "".join(f'<div>{r.choice(ICONS)} {w(r)}</div>' for _ in range(r.randint(4, 12)))
+        side = "".join(f'<div role="button">{r.choice(ICONS)} {w(r)}</div>' for _ in range(r.randint(4, 12)))
         body = f'<div class="toolbar">{"".join(button(r) for _ in range(r.randint(3,8)))}</div><div style="display:flex"><div class="side">{side}</div><div style="flex:1">{body_sections}</div></div>'
     elif layout == "window":
-        body = (f'<div class="titlebar"><span>{r.choice(ICONS)} {w(r,2)}</span><span><span class="c">—</span><span class="c">☐</span><span class="c">✕</span></span></div>'
-                f'<div class="toolbar">{"".join(f"<a>{w(r,1)}</a>" for _ in range(r.randint(3,7)))}</div>{body_sections}')
+        body = (f'<div class="titlebar"><span>{r.choice(ICONS)} {w(r,2)}</span><span><span role="button" class="c">—</span><span role="button" class="c">☐</span><span role="button" class="c">✕</span></span></div>'
+                f'<div class="toolbar">{"".join(f'<a href="#">{w(r,1)}</a>' for _ in range(r.randint(3,7)))}</div>{body_sections}')
     elif layout == "dialog":
         body = body_sections + f'<div class="modal"><div class="card"><h3>{w(r,3)}</h3>{"".join(field(r) for _ in range(r.randint(1,5)))}<div class="acts">{button(r)}<button class="pri">{w(r)}</button></div></div></div>'
     elif layout == "mobile":
-        nav = "".join(f'<span style="text-align:center">{r.choice(ICONS)}<br><small>{w(r,1)}</small></span>' for _ in range(r.randint(3, 5)))
+        nav = "".join(f'<span role="button" style="text-align:center">{r.choice(ICONS)}<br><small>{w(r,1)}</small></span>' for _ in range(r.randint(3, 5)))
         body = f'<div class="toolbar"><button class="ib">☰</button><b style="flex:1;align-self:center">{w(r,2)}</b><button class="ib">{r.choice(ICONS)}</button></div>{body_sections}<div class="nav" style="position:fixed;bottom:0;left:0;right:0">{nav}</div>'
     else:
         body = f'<div class="toolbar"><b style="align-self:center;margin-right:20px">{w(r,1)}</b>{"".join(button(r) for _ in range(r.randint(3,8)))}</div>{body_sections}'
