@@ -7,6 +7,10 @@
 //!
 //! - **WindowControls**: minimize, maximize (or restore) and close side by side.
 //! - **Grid**: same-size icons in at least 2 rows and 2 columns (desktop shortcuts, app grids).
+//! - **TableRow**: one line of a table. Text on the same line is a row, and it counts as a table
+//!   when 3+ rows in a stack have 3+ cells whose left, right or centre edges line up. Without
+//!   this, wide gaps between cells kept them out of a Row and the aligned cells were stacked
+//!   into Columns instead, so an amount lost its merchant and a price its flight.
 //! - **Row**: 3+ similar-height elements in a line with small gaps (toolbars, menu bars, tabs).
 //! - **Column**: 3+ similar-height elements stacked with aligned left edges (sidebars, lists).
 //!
@@ -54,6 +58,15 @@ pub fn group_elements(elements: &mut [UiElement]) -> Vec<ElementGroup> {
     for members in grids(elements, &taken) {
         add_group(elements, &mut taken, &mut groups, GroupKind::Grid, members);
     }
+    for members in table_rows(elements, &taken) {
+        add_group(
+            elements,
+            &mut taken,
+            &mut groups,
+            GroupKind::TableRow,
+            members,
+        );
+    }
     for members in lines(elements, &taken, row_neighbor) {
         add_group(elements, &mut taken, &mut groups, GroupKind::Row, members);
     }
@@ -79,6 +92,42 @@ fn add_group(
     if members.iter().any(|&i| taken[i]) {
         return;
     }
+    if kind == GroupKind::TableRow {
+        // Cells of one table line read left to right, even when a two-line cell sits higher.
+        members.sort_by(|&a, &b| elements[a].bounds.x.total_cmp(&elements[b].bounds.x));
+    } else {
+        sort_reading_order(elements, &mut members);
+    }
+    let bounds = members
+        .iter()
+        .skip(1)
+        .fold(elements[members[0]].bounds, |acc, &i| {
+            acc.union(&elements[i].bounds)
+        });
+    let id = format!(
+        "{}@{},{}",
+        kind.slug(),
+        (bounds.x / 8.0) as i32 * 8,
+        (bounds.y / 8.0) as i32 * 8
+    );
+    let label = match kind {
+        GroupKind::WindowControls => Some("window controls".to_string()),
+        _ => None,
+    };
+    for &i in &members {
+        taken[i] = true;
+        elements[i].group = Some(id.clone());
+    }
+    groups.push(ElementGroup {
+        id,
+        kind,
+        label,
+        bounds,
+        members: members.iter().map(|&i| elements[i].id.clone()).collect(),
+    });
+}
+
+fn sort_reading_order(elements: &[UiElement], members: &mut [usize]) {
     // Reading order: transitive two-pass row-band sort (strictly by center_y, then
     // sort each horizontal row band strictly by x) so `sort_by` always obeys total order.
     members.sort_by(|&a, &b| {
@@ -110,33 +159,6 @@ fn add_group(
         }
         band_start = band_end;
     }
-    let bounds = members
-        .iter()
-        .skip(1)
-        .fold(elements[members[0]].bounds, |acc, &i| {
-            acc.union(&elements[i].bounds)
-        });
-    let id = format!(
-        "{}@{},{}",
-        kind.slug(),
-        (bounds.x / 8.0) as i32 * 8,
-        (bounds.y / 8.0) as i32 * 8
-    );
-    let label = match kind {
-        GroupKind::WindowControls => Some("window controls".to_string()),
-        _ => None,
-    };
-    for &i in &members {
-        taken[i] = true;
-        elements[i].group = Some(id.clone());
-    }
-    groups.push(ElementGroup {
-        id,
-        kind,
-        label,
-        bounds,
-        members: members.iter().map(|&i| elements[i].id.clone()).collect(),
-    });
 }
 
 fn label_lower(el: &UiElement) -> String {
@@ -323,6 +345,168 @@ fn grids(elements: &[UiElement], taken: &[bool]) -> Vec<Vec<usize>> {
         .collect()
 }
 
+const MAX_CELL_HEIGHT: f32 = 64.0;
+const MIN_TABLE_ROWS: usize = 3;
+const MIN_ALIGNED_CELLS: usize = 3;
+const ALIGN_TOL: f32 = 8.0;
+
+/// Two cells line up when their left edges, right edges or centres are within `ALIGN_TOL`
+/// (text columns align left, amounts align right, buttons and badges centre).
+fn cells_align(a: &BoundingBox, b: &BoundingBox) -> bool {
+    fabsf(a.x - b.x) <= ALIGN_TOL
+        || fabsf(a.right() - b.right()) <= ALIGN_TOL
+        || fabsf(a.center().0 - b.center().0) <= ALIGN_TOL
+}
+
+/// Cells of two lines that line up, matched one to one and left to right (both lines sorted by
+/// x), so a chance alignment can't pair one cell with several or cross the columns over.
+fn matched_cells(elements: &[UiElement], a: &[usize], b: &[usize]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        let (ba, bb) = (elements[a[i]].bounds, elements[b[j]].bounds);
+        if cells_align(&ba, &bb) {
+            out.push((a[i], b[j]));
+            i += 1;
+            j += 1;
+        } else if ba.center().0 < bb.center().0 {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    out
+}
+
+/// Lines of tables. Each element joins the line whose anchor (its tallest member, placed first)
+/// spans the element's centre, so a two-line cell such as an airline over its flight number
+/// stays on the line of the price and button beside it. Evenly spaced lines that share 3+
+/// aligned cells are one table, which needs 3+ lines and 3+ columns running down 3+ of them. A
+/// line keeps only the cells inside the table's columns, so a sidebar item at the same height
+/// stays out of it.
+fn table_rows(elements: &[UiElement], taken: &[bool]) -> Vec<Vec<usize>> {
+    let mut cands: Vec<usize> = (0..elements.len())
+        .filter(|&i| !taken[i] && elements[i].bounds.height <= MAX_CELL_HEIGHT)
+        .collect();
+    cands.sort_by(|&a, &b| {
+        elements[b]
+            .bounds
+            .height
+            .total_cmp(&elements[a].bounds.height)
+            .then_with(|| elements[a].bounds.y.total_cmp(&elements[b].bounds.y))
+    });
+    let mut lines: Vec<(BoundingBox, Vec<usize>)> = Vec::new();
+    for i in cands {
+        let cy = elements[i].bounds.center().1;
+        let home = lines
+            .iter_mut()
+            .filter(|(anchor, _)| cy >= anchor.y && cy <= anchor.bottom())
+            .min_by(|(a, _), (b, _)| fabsf(a.center().1 - cy).total_cmp(&fabsf(b.center().1 - cy)));
+        match home {
+            Some((_, members)) => members.push(i),
+            None => lines.push((elements[i].bounds, vec![i])),
+        }
+    }
+    lines.retain(|(_, m)| m.len() >= MIN_ALIGNED_CELLS);
+    lines.sort_by(|(a, _), (b, _)| a.center().1.total_cmp(&b.center().1));
+    for (_, m) in lines.iter_mut() {
+        m.sort_by(|&a, &b| elements[a].bounds.x.total_cmp(&elements[b].bounds.x));
+    }
+
+    // Link each line to the nearest line below it that shares enough aligned cells. Table lines
+    // are evenly spaced, so a link must be within 1.5x the spacing of the link that reached `a`:
+    // that keeps a browser tab strip and toolbar from starting a "table" with the page below.
+    let n = lines.len();
+    let mut dsu = Dsu::new(n);
+    let mut columns = Dsu::new(elements.len());
+    let mut spacing_in: Vec<Option<f32>> = vec![None; n];
+    for a in 0..n {
+        let (anchor_a, members_a) = (lines[a].0, &lines[a].1);
+        for b in (a + 1)..n {
+            let (anchor_b, members_b) = (lines[b].0, &lines[b].1);
+            let spacing = anchor_b.center().1 - anchor_a.center().1;
+            let reach = anchor_a.height.max(anchor_b.height) * 4.0 + 24.0;
+            if spacing > reach {
+                break;
+            }
+            if spacing_in[a].is_some_and(|prev| !similar(prev, spacing, 1.5)) {
+                continue;
+            }
+            let pairs = matched_cells(elements, members_a, members_b);
+            if pairs.len() >= MIN_ALIGNED_CELLS {
+                for &(i, j) in &pairs {
+                    columns.union(i, j);
+                }
+                spacing_in[b] = Some(spacing);
+                dsu.union(a, b);
+                break;
+            }
+        }
+    }
+
+    // A table has 3+ columns that each run down 3+ of its lines (and half of them). Chance alignments between a
+    // tab strip, a toolbar and a page header don't line up the same way three lines running.
+    let mut out = Vec::new();
+    let all: Vec<usize> = (0..n).collect();
+    for table in dsu.components(&all) {
+        if table.len() < MIN_TABLE_ROWS {
+            continue;
+        }
+        let cells: Vec<usize> = table
+            .iter()
+            .flat_map(|&li| lines[li].1.iter().copied())
+            .collect();
+        let mut col_size: Vec<(usize, usize)> = Vec::new();
+        for &i in &cells {
+            let r = columns.find(i);
+            match col_size.iter_mut().find(|(root, _)| *root == r) {
+                Some((_, k)) => *k += 1,
+                None => col_size.push((r, 1)),
+            }
+        }
+        let mut in_column = vec![false; elements.len()];
+        let mut long_columns = 0;
+        for &(root, k) in &col_size {
+            // A column runs down at least half the table: a sidebar beside a long inbox lines
+            // up with itself for a few lines but is not one of the inbox's columns.
+            if k >= MIN_TABLE_ROWS && k * 2 >= table.len() {
+                long_columns += 1;
+                for &i in &cells {
+                    if columns.find(i) == root {
+                        in_column[i] = true;
+                    }
+                }
+            }
+        }
+        if long_columns < MIN_ALIGNED_CELLS {
+            continue;
+        }
+        let (mut left, mut right) = (f32::MAX, f32::MIN);
+        for &i in cells.iter().filter(|&&i| in_column[i]) {
+            left = left.min(elements[i].bounds.x);
+            right = right.max(elements[i].bounds.right());
+        }
+        for &li in &table {
+            let line = &lines[li].1;
+            if line.iter().filter(|&&i| in_column[i]).count() < 2 {
+                continue;
+            }
+            let row: Vec<usize> = line
+                .iter()
+                .copied()
+                .filter(|&i| {
+                    let cx = elements[i].bounds.center().0;
+                    cx >= left - ALIGN_TOL && cx <= right + ALIGN_TOL
+                })
+                .collect();
+            if row.len() >= 2 {
+                out.push(row);
+            }
+        }
+    }
+    out
+}
+
 /// Chains each element to its nearest neighbor (per `neighbor`) and keeps chains of 3+.
 fn lines(
     elements: &[UiElement],
@@ -496,5 +680,241 @@ mod tests {
         row[1].bounds.x += 1.0; // a pixel of jitter doesn't change the id
         let second = group_elements(&mut row);
         assert_eq!(first[0].id, second[0].id);
+    }
+
+    #[test]
+    fn table_lines_keep_their_cells_together() {
+        // A bank table: date, merchant, category, amount (right-aligned), with a header line.
+        // A sidebar item sits at the height of the second line.
+        let mut els = vec![el(
+            "side",
+            ElementRole::Button,
+            "Transfers",
+            20.0,
+            316.0,
+            80.0,
+            18.0,
+        )];
+        let rows = [
+            ("h", "DATE", "MERCHANT", "CATEGORY", "AMOUNT"),
+            ("r1", "Dec 29", "Green Basket Market", "Groceries", "$37.88"),
+            ("r2", "Dec 4", "Riverside Fitness", "Health", "$45.00"),
+            ("r3", "Nov 26", "FreshMart", "Groceries", "$115.79"),
+        ];
+        for (k, (id, d, m, c, a)) in rows.iter().enumerate() {
+            let y = 270.0 + 37.0 * k as f32;
+            let aw = 8.0 * a.len() as f32;
+            els.push(el(
+                &format!("{id}d"),
+                ElementRole::TextLabel,
+                d,
+                326.0,
+                y,
+                50.0,
+                18.0,
+            ));
+            els.push(el(
+                &format!("{id}m"),
+                ElementRole::TextLabel,
+                m,
+                437.0,
+                y,
+                9.0 * m.len() as f32,
+                18.0,
+            ));
+            els.push(el(
+                &format!("{id}c"),
+                ElementRole::Button,
+                c,
+                732.0,
+                y,
+                9.0 * c.len() as f32,
+                18.0,
+            ));
+            els.push(el(
+                &format!("{id}a"),
+                ElementRole::TextLabel,
+                a,
+                1044.0 - aw,
+                y,
+                aw,
+                18.0,
+            ));
+        }
+        let groups = group_elements(&mut els);
+        for (id, ..) in rows {
+            let g = group_of(&groups, &format!("{id}a")).expect("table row");
+            assert_eq!(g.kind, GroupKind::TableRow);
+            let want: Vec<String> = ["d", "m", "c", "a"]
+                .iter()
+                .map(|s| format!("{id}{s}"))
+                .collect();
+            assert_eq!(g.members, want);
+        }
+        assert!(group_of(&groups, "side").is_none());
+    }
+
+    #[test]
+    fn two_line_cell_joins_the_line_of_its_button() {
+        // Flight results: airline over flight number on the left, then time, stops, price and
+        // a tall Select button, all centred on the card.
+        let mut els = Vec::new();
+        for k in 0..3 {
+            let cy = 334.0 + 87.0 * k as f32;
+            let f = |s: &str| format!("{s}{k}");
+            els.push(el(
+                &f("air"),
+                ElementRole::TextLabel,
+                "Coastline",
+                290.0,
+                cy - 22.0,
+                70.0,
+                18.0,
+            ));
+            els.push(el(
+                &f("num"),
+                ElementRole::TextLabel,
+                "BB707",
+                290.0,
+                cy - 2.0,
+                45.0,
+                16.0,
+            ));
+            els.push(el(
+                &f("time"),
+                ElementRole::TextLabel,
+                "7:00 AM - 11:17 AM",
+                483.0,
+                cy - 9.0,
+                190.0,
+                18.0,
+            ));
+            els.push(el(
+                &f("stops"),
+                ElementRole::TextLabel,
+                "Nonstop",
+                719.0,
+                cy - 9.0,
+                60.0,
+                18.0,
+            ));
+            els.push(el(
+                &f("price"),
+                ElementRole::TextLabel,
+                "$210.00",
+                936.0,
+                cy - 9.0,
+                62.0,
+                18.0,
+            ));
+            els.push(el(
+                &f("sel"),
+                ElementRole::Button,
+                "Select",
+                1006.0,
+                cy - 20.0,
+                75.0,
+                40.0,
+            ));
+        }
+        let groups = group_elements(&mut els);
+        for k in 0..3 {
+            let g = group_of(&groups, &format!("price{k}")).expect("table row");
+            assert_eq!(g.kind, GroupKind::TableRow);
+            for s in ["air", "num", "time", "stops", "sel"] {
+                assert!(
+                    g.members.contains(&format!("{s}{k}")),
+                    "{s}{k} not in row {k}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_form_is_not_a_table() {
+        // Label above input, three times: never 3 aligned cells on a line.
+        let mut els = Vec::new();
+        for (k, name) in ["Name", "Phone", "Email"].iter().enumerate() {
+            let y = 200.0 + 60.0 * k as f32;
+            els.push(el(
+                &format!("l{k}"),
+                ElementRole::TextLabel,
+                name,
+                300.0,
+                y,
+                60.0,
+                18.0,
+            ));
+            els.push(el(
+                &format!("i{k}"),
+                ElementRole::TextBox,
+                "",
+                300.0,
+                y + 22.0,
+                300.0,
+                30.0,
+            ));
+        }
+        let groups = group_elements(&mut els);
+        assert!(groups.iter().all(|g| g.kind != GroupKind::TableRow));
+    }
+
+    #[test]
+    fn a_sidebar_beside_a_long_list_is_not_a_column_of_it() {
+        let mut els = Vec::new();
+        for (k, name) in ["Inbox", "Sent", "Archive", "Settings"].iter().enumerate() {
+            els.push(el(
+                &format!("nav{k}"),
+                ElementRole::Button,
+                name,
+                20.0,
+                150.0 + 34.0 * k as f32,
+                70.0,
+                18.0,
+            ));
+        }
+        for k in 0..10 {
+            let y = 150.0 + 34.0 * k as f32;
+            els.push(el(
+                &format!("from{k}"),
+                ElementRole::TextLabel,
+                "Sender",
+                220.0,
+                y,
+                110.0,
+                18.0,
+            ));
+            els.push(el(
+                &format!("subj{k}"),
+                ElementRole::TextLabel,
+                "Subject line",
+                420.0,
+                y,
+                260.0,
+                18.0,
+            ));
+            els.push(el(
+                &format!("date{k}"),
+                ElementRole::TextLabel,
+                "May 28",
+                1000.0,
+                y,
+                50.0,
+                18.0,
+            ));
+        }
+        let groups = group_elements(&mut els);
+        for k in 0..10 {
+            let g = group_of(&groups, &format!("subj{k}")).expect("table row");
+            assert_eq!(g.kind, GroupKind::TableRow);
+            assert_eq!(
+                g.members,
+                [format!("from{k}"), format!("subj{k}"), format!("date{k}")]
+            );
+        }
+        for k in 0..4 {
+            let g = group_of(&groups, &format!("nav{k}"));
+            assert!(g.is_none_or(|g| g.kind != GroupKind::TableRow));
+        }
     }
 }

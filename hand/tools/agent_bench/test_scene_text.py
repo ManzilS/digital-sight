@@ -275,5 +275,29 @@ class SceneTextTests(unittest.TestCase):
         _, text = select_and_format_scene(obs)
         self.assertIn("4:00 PM with Dr. Okafor.", text)
 
+    def test_table_row_stays_whole_across_a_region_edge(self) -> None:
+        # The eye's window region covers only the right of the page; a table line straddles it.
+        cells = [
+            _el("d", "TextLabel", "Dec 29", 326, 305, w=50, h=18, group="tr"),
+            _el("m", "TextLabel", "Green Basket Market", 437, 305, w=150, h=18, group="tr"),
+            _el("a", "TextLabel", "$37.88", 1000, 305, w=44, h=18, region="win", group="tr"),
+            _el("c", "Button", "Groceries", 732, 303, w=80, h=22, region="win", group="tr"),
+        ]
+        obs = {
+            "elements": cells,
+            "regions": [{"id": "win", "kind": "Window", "bounds": {"x": 700, "y": 0, "width": 480, "height": 860}}],
+            "groups": [{"id": "tr", "kind": "TableRow", "members": ["d", "m", "c", "a"],
+                        "bounds": {"x": 326, "y": 303, "width": 718, "height": 22}}],
+            "frame_width": 1180, "frame_height": 860,
+        }
+        _, text = select_and_format_scene(obs)
+        lines = [ln.strip() for ln in text.splitlines()]
+        i = lines.index("[TableRow]")
+        row = [ln.split("] ", 1)[1] for ln in lines[i + 1 : i + 5]]
+        self.assertEqual(
+            row,
+            ['TextLabel "Dec 29"', 'TextLabel "Green Basket Market"', 'Button "Groceries"', 'TextLabel "$37.88"'],
+        )
+
 if __name__ == "__main__":
     unittest.main()

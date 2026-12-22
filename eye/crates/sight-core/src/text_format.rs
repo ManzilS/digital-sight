@@ -83,6 +83,7 @@ fn group_rank(kind: GroupKind) -> u8 {
         GroupKind::Row => 1,
         GroupKind::Column => 2,
         GroupKind::Grid => 3,
+        GroupKind::TableRow => 4,
     }
 }
 
@@ -109,6 +110,7 @@ fn format_group_header(kind: GroupKind) -> &'static str {
         GroupKind::Row => "[Row]",
         GroupKind::Column => "[Column]",
         GroupKind::Grid => "[Grid]",
+        GroupKind::TableRow => "[TableRow]",
     }
 }
 

@@ -355,6 +355,9 @@ pub enum GroupKind {
     Row,
     /// Elements stacked with aligned left edges: sidebars, lists.
     Column,
+    /// One line of a table: cells on the same line whose columns line up with the lines above
+    /// and below, so a price stays with its flight and an amount with its merchant.
+    TableRow,
 }
 
 impl GroupKind {
@@ -364,6 +367,7 @@ impl GroupKind {
             Self::Grid => "grid",
             Self::Row => "row",
             Self::Column => "column",
+            Self::TableRow => "table-row",
         }
     }
 }

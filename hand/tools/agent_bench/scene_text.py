@@ -230,7 +230,9 @@ def _emit_grouped_elements(
             g_label = (g.get("label") or "").strip()
             g_hdr = f'[{g_kind} "{g_label}"]' if g_label else f"[{g_kind}]"
             lines_out.append(f"{indent}{g_hdr}")
-            for el in sorted(members, key=_reading_key):
+            # Table cells read left to right even when a two-line cell starts higher.
+            order = (lambda e: float(e["bounds"]["x"])) if g_kind == "TableRow" else _reading_key
+            for el in sorted(members, key=order):
                 if len(ordered_out) >= MAX_ELEMENTS:
                     break
                 ordered_out.append(el)
@@ -503,6 +505,29 @@ def select_and_format_scene(
     regions = list(obs.get("regions", []))
     group_map: dict[str, dict[str, Any]] = {g["id"]: g for g in obs.get("groups", []) if "id" in g}
 
+    # A group (a table line, a toolbar) is one unit: its members go in the region and band of
+    # its first member, so a region or band edge can't cut a table line in two and print the
+    # date and merchant in one place and the amount in another.
+    # The eye lists members in reading order (a table line left to right), so its first member
+    # is the anchor; failing that, the first in our reading order.
+    by_id = {e.get("id"): e for e in kept if e.get("id") is not None}
+    anchor_of: dict[str, dict[str, Any]] = {}
+    for gid, g in group_map.items():
+        first = next((by_id[m] for m in g.get("members") or [] if m in by_id), None)
+        if first is not None:
+            anchor_of[gid] = first
+    for e in sorted(kept, key=_reading_key):
+        gid = e.get("group")
+        if gid and gid in group_map and gid not in anchor_of:
+            anchor_of[gid] = e
+    kept = [
+        {**e, "region": anchor_of[e["group"]].get("region")} if e.get("group") in anchor_of else e
+        for e in kept
+    ]
+
+    def band_of(el: dict[str, Any], bounds: dict[str, float]) -> str:
+        return _window_band(anchor_of.get(el.get("group") or "", el), bounds)
+
     fg_window = next((r for r in regions if r.get("kind") == "Window"), None)
     if clip_rect is not None:
         l, t, r, b = clip_rect
@@ -588,7 +613,7 @@ def select_and_format_scene(
             wb = reg["bounds"]
             by_band: dict[str, list[dict[str, Any]]] = {band: [] for band in WINDOW_BANDS}
             for m in members:
-                by_band[_window_band(m, wb)].append(m)
+                by_band[band_of(m, wb)].append(m)
             for band in WINDOW_BANDS:
                 if by_band[band] and len(ordered) < MAX_ELEMENTS:
                     lines.append(f"  {band}")
@@ -605,7 +630,7 @@ def select_and_format_scene(
         if win_bounds is not None:
             by_band = {band: [] for band in WINDOW_BANDS}
             for m in remaining:
-                by_band[_window_band(m, win_bounds)].append(m)
+                by_band[band_of(m, win_bounds)].append(m)
             for band in WINDOW_BANDS:
                 if by_band[band] and len(ordered) < MAX_ELEMENTS:
                     lines.append(band)
