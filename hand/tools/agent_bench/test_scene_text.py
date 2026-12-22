@@ -269,5 +269,11 @@ class SceneTextTests(unittest.TestCase):
         self.assertIn("Error Popup", infer_visual_context(err_obs)["dialog"] or "")
 
 
+    def test_sentence_label_is_not_cut(self) -> None:
+        body = "This is a reminder of your cleaning appointment on Friday, June 8 at 4:00 PM with Dr. Okafor."
+        obs = {"elements": [_el("t", "TextLabel", body, 300, 300, w=700)], "regions": [], "groups": []}
+        _, text = select_and_format_scene(obs)
+        self.assertIn("4:00 PM with Dr. Okafor.", text)
+
 if __name__ == "__main__":
     unittest.main()

@@ -23,6 +23,7 @@ WINDOW_BANDS = (
 )
 
 MAX_ELEMENTS = 90
+MAX_LABEL_CHARS = 240
 
 
 def _include_element(el: dict[str, Any]) -> bool:
@@ -93,8 +94,10 @@ def _format_element_line(idx: int, el: dict[str, Any], include_coords: bool = Fa
     role = el.get("role") or "Unknown"
     raw_label = (el.get("label") or "").replace("\n", " ").strip()
     if raw_label:
-        if len(raw_label) > 70:
-            raw_label = raw_label[:67] + "..."
+        # Long enough for a sentence of body text: a 70-character cap cut
+        # "June 8 at 4:00 PM" to "June 8 a..." and hid the answer from the model.
+        if len(raw_label) > MAX_LABEL_CHARS:
+            raw_label = raw_label[: MAX_LABEL_CHARS - 3] + "..."
         label_part = f' "{raw_label}"'
     else:
         label_part = ""
