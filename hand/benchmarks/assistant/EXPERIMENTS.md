@@ -143,13 +143,36 @@ Also found while replaying (not counted above):
 - Evidence before the bench: Window region on three replayed Firefox screenshots went from
   x=720 (or no window) to x=8, and each scene prints as one window. Eye bench: top1 79.4%
   before and after. Unit test `a_tab_strip_inside_the_title_bar_is_not_the_window_edge`.
-- Bench: gemma-4-e4b at `8538f70` (E1-E4), run in progress. **Result: pending.**
+- Bench (E3 and E4 together): gemma-4-e4b at `8538f70`, run `2026-12-22_0026`.
+  **Result: no measurable change. 26/60 -> 24/60 (CI 29-53%), within noise.** Easy 9 -> 8,
+  medium 12 -> 13, hard 5 -> 3.
+
+  | Task | E1+E2 `2253` | E1-E4 `0026` |
+  |---|---:|---:|
+  | mail_appointment_lookup | 4/5 | 5/5 |
+  | mail_archive_promo | 5/5 | 3/5 |
+  | mail_auto_reply | 0/5 | 0/5 |
+  | store_add_variant | 0/5 | 1/5 |
+  | bank_grocery_total | 5/5 | 5/5 |
+  | mail_reply | 4/5 | 4/5 |
+  | calendar_add_event | 0/5 | 0/5 |
+  | flights_cheapest_nonstop | 3/5 | 3/5 |
+  | contacts_update_phone | 0/5 | 0/5 |
+  | restaurant_constraints | 0/5 | 0/5 |
+  | desktop_return_from_email | 0/5 | 0/5 |
+  | subscription_cancel | 5/5 | 3/5 |
+
+  The two drops are planning, read from the transcripts: archive t4 archived the right email
+  and then a second one ("Spotlight Cinemas"); t5 clicked an Archive button 8 times after
+  NoEffect. Neither involves the window outline or the element limit. Kept: both fix real
+  defects in the scene (the window was split in two; long tables were cut) at no cost on this
+  suite.
 
 ### E4. Scene text shows up to 140 elements (was 90)
 
 - Commit `8538f70`. File: `hand/tools/agent_bench/scene_text.py`.
 - Why: see "Also found" above. About 10 tokens a line; 140 lines fit an 8k context.
-- Bench: **pending** (with E3).
+- Bench: with E3, see above (run `2026-12-22_0026`).
 
 ### E5. Typed control detector (in progress)
 
