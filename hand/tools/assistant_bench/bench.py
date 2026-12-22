@@ -10,6 +10,10 @@ the eye's element list, the hand (dry run, guarded gates) resolves each target t
 Playwright performs the click or keystroke there. The page reports its state to a local
 endpoint, and the task's check grades that state plus the model's final answer.
 
+With ``--mode desktop`` the trial runs on the real Windows desktop instead: a visible Firefox
+with a fresh empty profile, real mouse and keyboard input through the hand, and a saved picture
+and element list for every step (see ``desktop_run.py``). Don't touch the mouse during such a run.
+
 Results go to hand/benchmarks/assistant/<timestamp>/: results.json (everything, incl. per-check
 detail and token use), summary.md, and transcripts/. Nothing here records API keys.
 """
@@ -96,7 +100,8 @@ def _pct(p: int, n: int) -> str:
     return f"{p}/{n} ({100 * p / n:.0f}%)" if n else "-"
 
 
-def render_summary(results: dict[str, list[dict]], trials: int, temperature: float) -> str:
+def render_summary(results: dict[str, list[dict]], trials: int, temperature: float,
+                   mode: str = "headless") -> str:
     lines = [
         "# Assistant benchmark\n",
         f"- Tasks: {len(at.TASKS)} everyday chores, ordered easy to hard (see `assistant_tasks.py`).",
@@ -104,7 +109,10 @@ def render_summary(results: dict[str, list[dict]], trials: int, temperature: flo
         f"- Temperature: {temperature}. Hand gate mode: guarded (Delete/Pay/Buy/Checkout need a human).",
         "- 95% CI: Wilson score interval. The overall interval treats task-trials as independent, "
         "so it is narrower than the real uncertainty; compare models on the per-task table too.",
-        "- Weighted score: pass rate per task weighted by its difficulty score, 0-100.\n",
+        "- Weighted score: pass rate per task weighted by its difficulty score, 0-100.",
+        ("- Mode: desktop (visible Firefox, fresh profile, real mouse and keyboard; a picture and the "
+         "element list for every step are in `frames/`).\n" if mode == "desktop" else
+         "- Mode: headless (invisible Edge, simulated input).\n"),
         "## Leaderboard\n",
         "| Model | Passed | 95% CI | Easy | Medium | Hard | Weighted | Tokens in/out | Cost (USD) |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
@@ -154,9 +162,11 @@ def render_leaderboard(results_dir: pathlib.Path = RESULTS_DIR) -> str:
             continue  # a different version of the task set; not comparable
         if int(data.get("meta", {}).get("trials", 0)) < MIN_PUBLISH_TRIALS:
             continue  # smoke and debugging runs are too small to rank models
+        mode = data.get("meta", {}).get("mode", "headless")
         for model, rs in data.get("results", {}).items():
-            pooled.setdefault(model, []).extend(rs)
-            runs_used.setdefault(model, set()).add(f.parent.name)
+            label = model if mode == "headless" else f"{model} [{mode}]"  # never pool across modes
+            pooled.setdefault(label, []).extend(rs)
+            runs_used.setdefault(label, set()).add(f.parent.name)
     lines = [
         "# Assistant benchmark leaderboard\n",
         f"Pooled over every saved run of the current task set with {MIN_PUBLISH_TRIALS}+ trials per task. Regenerate with "
@@ -202,6 +212,8 @@ def main() -> None:
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--max-tokens", type=int, default=1500)
     ap.add_argument("--use-lms", action="store_true", help="lms unload/load each local model first")
+    ap.add_argument("--mode", choices=["headless", "desktop"], default="headless",
+                    help="headless: invisible browser, simulated input. desktop: visible Firefox, real input")
     ap.add_argument("--leaderboard", action="store_true", help="Only rebuild LEADERBOARD.md from saved runs")
     args = ap.parse_args()
 
@@ -230,6 +242,8 @@ def main() -> None:
     (out_dir / "transcripts").mkdir(parents=True, exist_ok=True)
     server = PageServer(PAGES_DIR)
     rig = wb.Rig(out_dir, gate_mode=at.GUARDED)
+    if args.mode == "desktop":
+        import desktop_run
     results: dict[str, list[dict]] = {}
     try:
         for key, model in models.items():
@@ -250,7 +264,12 @@ def main() -> None:
                         log({"task": task["id"], "trial": trial, "seed": trial, "start": True})
                         t = {**task, "page": at.with_seed(task["page"], trial)}
                         try:
-                            res = wb.run_task_playwright(rig, server, model, t, log)
+                            if args.mode == "desktop":
+                                res = desktop_run.run_task_desktop(
+                                    wb, rig, server, model, t, log,
+                                    out_dir / "frames" / safe_filename(key), trial)
+                            else:
+                                res = wb.run_task_playwright(rig, server, model, t, log)
                         except Exception as exc:  # one broken trial must not lose the rest
                             res = {"task": task["id"], "actions": [], "pass": False, "steps": 0,
                                    "seconds": 0.0, "check": f"harness error: {exc!r}"[:300], "final_state": {}}
@@ -270,12 +289,13 @@ def main() -> None:
         "temperature": args.temperature,
         "max_tokens": args.max_tokens,
         "gate_mode": at.GUARDED,
+        "mode": args.mode,
         "task_ids": [t["id"] for t in at.TASKS] if len(tasks) == len(at.TASKS) else [t["id"] for t in tasks],
         "tasks": [{k: t[k] for k in ("id", "category", "tier", "difficulty", "features", "steps", "prompt")} for t in tasks],
         "host": {"os": platform.platform(), "python": platform.python_version()},
     }
     (out_dir / "results.json").write_text(json.dumps({"meta": meta, "results": results}, indent=2), encoding="utf-8")
-    (out_dir / "summary.md").write_text(render_summary(results, trials, args.temperature), encoding="utf-8")
+    (out_dir / "summary.md").write_text(render_summary(results, trials, args.temperature, args.mode), encoding="utf-8")
     (RESULTS_DIR / "LEADERBOARD.md").write_text(render_leaderboard(), encoding="utf-8")
     print(f"\nSaved to {out_dir}\nLeaderboard: {RESULTS_DIR / 'LEADERBOARD.md'}", flush=True)
 

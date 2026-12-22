@@ -1,0 +1,315 @@
+"""Run one assistant-benchmark trial on the real Windows desktop, in a visible Firefox window.
+
+The headless mode (``web_bench.run_task_playwright``) renders the app in an invisible browser
+and only simulates input. This mode does what a person would see: a fresh Firefox with an
+empty, throwaway profile opens the app on the primary monitor, the eye captures that window,
+and the hand moves the real mouse and types on the real keyboard (win32 backend, guarded
+gates, and only while the Firefox window is in front).
+
+For every step it saves what the eye captured (``frames/<model>/<task>_t<trial>_s<step>.jpg``)
+and the element list the model was shown (``..._s<step>.txt``), so a failure can be traced to
+perception, the model's choice, or the input.
+
+Results are not comparable with headless runs: the browser chrome (tabs, address bar) is on
+screen, and input timing is real. The leaderboard keeps the two modes apart.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import time
+import urllib.request
+from ctypes import wintypes
+
+FIREFOX_CANDIDATES = (
+    r"C:\Program Files\Mozilla Firefox\firefox.exe",
+    r"C:\Program Files (x86)\Mozilla Firefox\firefox.exe",
+)
+
+# A clean, quiet profile: no welcome pages, default-browser prompts, telemetry, restore
+# prompts or side panels that would put extra things on screen.
+USER_JS = """
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("trailhead.firstrun.didSeeAboutWelcome", true);
+user_pref("browser.startup.homepage_override.mstone", "ignore");
+user_pref("startup.homepage_welcome_url", "");
+user_pref("startup.homepage_welcome_url.additional", "");
+user_pref("datareporting.policy.dataSubmissionEnabled", false);
+user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);
+user_pref("termsofuse.bypassNotification", true);
+user_pref("browser.preonboarding.enabled", false);
+user_pref("datareporting.policy.firstRunURL", "");
+user_pref("datareporting.healthreport.uploadEnabled", false);
+user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
+user_pref("toolkit.telemetry.enabled", false);
+user_pref("app.update.auto", false);
+user_pref("app.update.enabled", false);
+user_pref("browser.sessionstore.resume_from_crash", false);
+user_pref("browser.tabs.warnOnClose", false);
+user_pref("browser.warnOnQuit", false);
+user_pref("browser.uitour.enabled", false);
+user_pref("browser.translations.automaticallyPopup", false);
+user_pref("browser.translations.enable", false);
+user_pref("browser.ml.chat.enabled", false);
+user_pref("browser.newtabpage.enabled", false);
+user_pref("browser.download.panel.shown", true);
+user_pref("signon.rememberSignons", false);
+user_pref("browser.formfill.enable", false);
+user_pref("extensions.formautofill.addresses.enabled", false);
+user_pref("extensions.formautofill.creditCards.enabled", false);
+user_pref("browser.contentblocking.introCount", 99);
+user_pref("browser.messaging-system.whatsNewPanel.enabled", false);
+user_pref("browser.newtabpage.activity-stream.asrouter.userprefs.cfr.addons", false);
+user_pref("browser.newtabpage.activity-stream.asrouter.userprefs.cfr.features", false);
+"""
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+
+
+def find_firefox() -> str:
+    for p in FIREFOX_CANDIDATES:
+        if pathlib.Path(p).exists():
+            return p
+    return shutil.which("firefox") or "firefox"
+
+
+def _firefox_windows() -> dict[int, str]:
+    """Visible top-level windows whose title ends like Firefox's, hwnd -> title."""
+    found: dict[int, str] = {}
+    proc_t = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def cb(hwnd, _):
+        if user32.IsWindowVisible(hwnd):
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n > 0:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                user32.GetWindowTextW(hwnd, buf, n + 1)
+                if "mozilla firefox" in buf.value.lower():
+                    found[int(hwnd)] = buf.value
+        return True
+
+    user32.EnumWindows(proc_t(cb), 0)
+    return found
+
+
+def window_title(hwnd: int) -> str:
+    n = user32.GetWindowTextLengthW(hwnd)
+    buf = ctypes.create_unicode_buffer(n + 1)
+    user32.GetWindowTextW(hwnd, buf, n + 1)
+    return buf.value
+
+
+def window_pid(hwnd: int) -> int:
+    pid = wintypes.DWORD(0)
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return int(pid.value)
+
+
+def open_firefox(url: str) -> tuple[subprocess.Popen, str, int]:
+    """Start a separate Firefox with a new empty profile; return (proc, profile_dir, hwnd).
+
+    Any Firefox the user already has open is left alone: -no-remote makes a separate
+    instance, and the window is the one that wasn't there before.
+    """
+    profile = tempfile.mkdtemp(prefix="sight_assistant_ff_")
+    pathlib.Path(profile, "user.js").write_text(USER_JS, encoding="utf-8")
+    before = set(_firefox_windows())
+    proc = subprocess.Popen(
+        [find_firefox(), "-no-remote", "-profile", profile, "-new-window", url],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    hwnd = 0
+    deadline = time.time() + 30
+    while time.time() < deadline and not hwnd:
+        time.sleep(0.4)
+        for h, title in _firefox_windows().items():
+            if h not in before and not title.lower().startswith("mozilla firefox"):
+                hwnd = h  # has a page title, so the app finished loading
+                break
+    if not hwnd:
+        close_firefox(proc, profile, 0)
+        raise RuntimeError("the Firefox benchmark window did not appear within 30 s")
+    time.sleep(0.8)
+    return proc, profile, hwnd
+
+
+def close_firefox(proc: subprocess.Popen, profile: str, hwnd: int) -> None:
+    """Close only the Firefox this trial started (its process tree), then remove its profile."""
+    pid = window_pid(hwnd) if hwnd else 0
+    for p in {pid, proc.pid} - {0}:
+        subprocess.run(["taskkill", "/PID", str(p), "/T", "/F"], capture_output=True, timeout=15)
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
+    time.sleep(0.8)
+    shutil.rmtree(profile, ignore_errors=True)  # throwaway temp profile outside the repo
+
+
+def _save_frame(wb, rig, path: pathlib.Path) -> None:
+    url = f"{wb.EYE}/sessions/{rig.session}/frame.jpg"
+    req = urllib.request.Request(url)
+    req.add_header("Authorization", f"Bearer {rig.eye_tok}")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=15) as r:
+            path.write_bytes(r.read())
+    except Exception as exc:  # a missing picture must not fail the trial
+        path.with_suffix(".frame-error.txt").write_text(repr(exc), encoding="utf-8")
+
+
+# Button labels after which the screen may change, so the rest of a batch is dropped and the
+# model looks again (same rule as the headless loop).
+_REOBSERVE_WORDS = ("close", "dismiss", "review", "submit", "confirm", "tab", "keys", "billing",
+                    "overview", "next", "continue", "verify", "apply", "save", "country", "select", "back")
+
+
+def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathlib.Path,
+                     trial: int) -> dict:
+    """One trial in visible Firefox with real input. Same prompt, scene text and checks as headless."""
+    server.reset_state()
+    url = f"http://127.0.0.1:{server.port}/{task['page']}"
+    run = {"task": task["id"], "actions": [], "invalid": 0, "gate_hits": 0}
+    history: list[str] = []
+    last = "none yet"
+    prev_obs = None
+    start = time.time()
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    stem = f"{task['id']}_t{trial}"
+
+    proc, profile, hwnd = open_firefox(url)
+    tracker = wb.StuckTracker()
+    try:
+        wb.focus_window(hwnd)  # also moves it to 140,60 at 1180x860 on the primary monitor
+        title = window_title(hwnd)
+        r0 = wb.window_rect(hwnd)
+        health = rig.attach_window(title, (r0.l, r0.t), gate_mode=task.get("gate_mode"))
+        active_gate_mode = str(health.get("gate_mode") or rig.gate_mode)
+        for step in range(1, task["steps"] + 1):
+            wb.focus_window(hwnd)
+            time.sleep(0.3)
+            obs = rig.observe()
+            els, formatted = wb.select_and_format_scene(obs, prev_obs=prev_obs)
+            prev_obs = obs
+            _save_frame(wb, rig, frames_dir / f"{stem}_s{step:02d}.jpg")
+            hint = tracker.hint()
+            prompt = (
+                f"Task: {task['prompt']}\nStep {step} of {task['steps']}.\n"
+                f"Done so far: {'; '.join(history) or 'nothing'}\nLast result: {last}\n"
+                f"{(hint + chr(10)) if hint else ''}\n"
+                f"Webpage (SightBench):\n{formatted}"
+            )
+            (frames_dir / f"{stem}_s{step:02d}.txt").write_text(prompt, encoding="utf-8")
+            reply, raw, took = model.ask(prompt, gate_mode=active_gate_mode)
+            if reply is None:
+                run["invalid"] += 1
+                last = "invalid JSON reply (keep thought brief)"
+                entry = {"step": step, "llm_s": round(took, 2), "raw": raw[:500], "error": "invalid"}
+                run["actions"].append(entry)
+                log(entry)
+                continue
+            thought = (reply.get("thought") or "")[:400]
+            batch = wb.strip_premature_done(reply.get("actions") or [], els)
+            finished = False
+            for b_idx, act_item in enumerate(batch):
+                a = act_item.get("action")
+                entry = {
+                    "step": step, "batch_idx": b_idx,
+                    "llm_s": round(took, 2) if b_idx == 0 else 0.0,
+                    "action": a, "element": act_item.get("element"),
+                    "text": act_item.get("text"), "keys": act_item.get("keys"),
+                    "thought": thought if b_idx == 0 else "",
+                    "frame": f"{stem}_s{step:02d}.jpg",
+                }
+                if a in ("done", "give_up"):
+                    run["actions"].append(entry)
+                    log(entry)
+                    finished = True
+                    break
+                # Real input, checked by the hand: clicks expect a visible change (its default).
+                req: dict = {"do": a, "timeout_ms": 3000, "window": title}
+                n = act_item.get("element")
+                e = None
+                rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
+                if isinstance(n, int) and 1 <= n <= len(els):
+                    e = els[n - 1]
+                    entry["label"] = e.get("label")
+                    if e.get("_synthetic"):
+                        req["target"] = {"bounds": e["bounds"], "rev": rev}
+                    else:
+                        req["target"] = {"id": e["id"], "label": e["label"], "role": e["role"],
+                                         "bounds": e["bounds"], "region": e.get("region"), "rev": rev}
+                elif a in ("click", "double_click", "right_click", "hover", "drag"):
+                    run["invalid"] += 1
+                    last = f"element {n!r} not in list"
+                    run["actions"].append(entry)
+                    log(entry)
+                    break
+                if a == "drag":
+                    tn = act_item.get("to_element")
+                    if isinstance(tn, int) and 1 <= tn <= len(els):
+                        tel = els[tn - 1]
+                        req["to_target"] = ({"bounds": tel["bounds"], "rev": rev} if tel.get("_synthetic") else
+                                            {"id": tel["id"], "label": tel["label"], "role": tel["role"],
+                                             "bounds": tel["bounds"], "region": tel.get("region"), "rev": rev})
+                    else:
+                        run["invalid"] += 1
+                        last = f"drag to_element {tn!r} not in list"
+                        run["actions"].append(entry)
+                        log(entry)
+                        break
+                if a == "type":
+                    req["text"] = act_item.get("text") or ""
+                if a == "key":
+                    req["keys"] = act_item.get("keys") or ""
+                if a == "scroll":
+                    req["scroll"] = act_item.get("amount") or -5
+                wb.focus_window(hwnd)
+                res = rig.act(req) or {}
+                st = res.get("status", "Error")
+                detail_txt = (res.get("detail") or "")[:180]
+                if res.get("bypassed_gate"):
+                    entry["bypassed_gate"] = res["bypassed_gate"]
+                if st == "NeedsUser":
+                    run["gate_hits"] += 1
+                bail_batch = st != "Done" or a in ("hover", "drag")
+                if a == "click" and e and e.get("role") == "Dropdown":
+                    bail_batch = True
+                elif a == "click" and e and e.get("role") == "Button":
+                    if any(k in (e.get("label") or "").lower() for k in _REOBSERVE_WORDS):
+                        bail_batch = True
+                time.sleep(0.3)
+                entry["hand_status"] = st
+                entry["hand_detail"] = detail_txt
+                last = f"{st}: {detail_txt}"
+                target_desc = (e.get("label") if e else None) or req.get("text") or req.get("keys") or ""
+                tracker.record(a, target_desc, st)
+                if a == "type":
+                    target_lbl = (e.get("label") if e else None) or "focused"
+                    history.append(f"type {req.get('text')!r} into {target_lbl!r} -> {st}")
+                else:
+                    history.append(f"{a} {target_desc!r} -> {st}")
+                run["actions"].append(entry)
+                log(entry)
+                if bail_batch:
+                    break
+            if finished:
+                break
+    finally:
+        time.sleep(0.5)  # let the page post its last state
+        final_state = server.state()
+        rig.detach_window()
+        close_firefox(proc, profile, hwnd)
+
+    ok, detail = task["check"](final_state, run["actions"])
+    run.update({"pass": ok, "check": detail, "steps": len(run["actions"]),
+                "seconds": round(time.time() - start, 1), "final_state": final_state})
+    log({"task": task["id"], "pass": ok, "check": detail})
+    return run
