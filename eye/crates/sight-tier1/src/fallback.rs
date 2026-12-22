@@ -35,6 +35,12 @@ impl HsvSignature {
     }
 }
 
+/// Lowest recognizer confidence for reading a small unlabeled control's inside (see above).
+// Letters need more: icons' own shapes read as "C", "F" or "n" at up to ~0.85. Digits on
+// icons were never read above ~0.6 in the replays (2026-12-22).
+const INNER_READ_MIN_CONF: f32 = 0.90;
+const INNER_READ_MIN_CONF_DIGITS: f32 = 0.70;
+
 pub(crate) fn analyze_structural_and_fuse(
     frame: RawFrameView<'_>,
     rois: &[BoundingBox],
@@ -225,6 +231,72 @@ pub(crate) fn analyze_structural_and_fuse(
             if control_spans[c_idx].is_empty() {
                 control_spans[c_idx].push((span.bounds, span.text.clone(), span.confidence));
                 attached_span_indices[s_idx] = true;
+            }
+        }
+    }
+
+    // Small controls the text detector left blank: read their inside directly. Single glyphs
+    // ("4" on a party-size chip, "+" excluded) are often too small for the text detector, which
+    // left chips 3-7 of a 1-8 row unnamed. Only a short, confident alphanumeric read counts, so
+    // pictures inside icons don't turn into words.
+    if let Some(ocr) = onnx_ocr {
+        let mut idxs = Vec::new();
+        let mut boxes = Vec::new();
+        for (c_idx, (b, role, _, _)) in controls.iter().enumerate() {
+            if suppressed_controls[c_idx]
+                || control_spans[c_idx]
+                    .iter()
+                    .any(|(sb, _, _)| span_inside_control(sb, b))
+                || !matches!(role, ElementRole::Icon | ElementRole::Button)
+                || !(14.0..=64.0).contains(&b.width)
+                || !(14.0..=64.0).contains(&b.height)
+                || b.width > b.height * 2.0
+                || b.height > b.width * 2.0
+            {
+                continue;
+            }
+            let inset_x = b.width * 0.25;
+            let inset_y = b.height * 0.2;
+            if let Ok(inner) = BoundingBox::new(
+                b.x + inset_x,
+                b.y + inset_y,
+                b.width - 2.0 * inset_x,
+                b.height - 2.0 * inset_y,
+            ) {
+                idxs.push(c_idx);
+                boxes.push(inner);
+            }
+        }
+        let res = ocr.recognize_boxes(frame, &boxes);
+        if let Ok(spans) = res {
+            for span in spans {
+                let Some(k) = boxes
+                    .iter()
+                    .position(|b| span_inside_control(&span.bounds, b))
+                else {
+                    continue;
+                };
+                // The recognizer tends to read the control's own border as a trailing "-".
+                let text = span.text.trim_matches(|c: char| !c.is_alphanumeric());
+                let n = text.chars().count();
+                let digits = n > 0 && text.chars().all(|c| c.is_ascii_digit());
+                let min_conf = if digits {
+                    INNER_READ_MIN_CONF_DIGITS
+                } else {
+                    INNER_READ_MIN_CONF
+                };
+                let spans_k = &mut control_spans[idxs[k]];
+                if (1..=4).contains(&n)
+                    && text.chars().all(char::is_alphanumeric)
+                    && span.confidence >= min_conf
+                {
+                    // A caption attached from outside (the "Date" line under a row of chips)
+                    // gives way to a number read inside the control; a word read does not.
+                    if spans_k.is_empty() || digits {
+                        spans_k.clear();
+                        spans_k.push((boxes[k], text.to_string(), span.confidence));
+                    }
+                }
             }
         }
     }

@@ -151,6 +151,18 @@ impl OnnxOcrEngine {
         Ok(deduplicate_text_spans(spans, frame.width, frame.height))
     }
 
+    /// Recognizes the given boxes as text lines, without running the text detector.
+    pub(crate) fn recognize_boxes(
+        &self,
+        frame: RawFrameView<'_>,
+        boxes: &[BoundingBox],
+    ) -> Result<Vec<TextSpan>, Tier1Error> {
+        if boxes.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.recognize_crops_batched(frame, boxes)
+    }
+
     /// DBNet text-line boxes alone (no recognition), for evaluating other detectors.
     pub fn detect_boxes_dbnet(
         &self,

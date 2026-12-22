@@ -178,3 +178,22 @@ Also found while replaying (not counted above):
 - Evidence before the bench: hand unit test `type_with_replace_selects_the_old_text_first`;
   all hand tests pass.
 - Bench: **pending** (next run after E3+E4).
+
+### E7. Read the inside of small unlabeled controls (single digits on chips)
+
+- Files: `eye/crates/sight-tier1/src/fallback.rs` (new pass before elements are built),
+  `ocr.rs` (`recognize_boxes`: the recognizer on given boxes, no text detector).
+- Why: in run `2026-12-21_2253`, restaurant_constraints failed `party_4` in 3/5 trials and never
+  touched the party size: the eye showed the 1-8 chips as "Date", "2", five unnamed icons, "8".
+  The text detector misses lone digits. Same on the store page (shoe sizes, the quantity value).
+- Rule: for an Icon or Button 14-64 px, roughly square, with no text inside it, run the
+  recognizer on its centre (inset 25% x, 20% y), strip edge noise (the border reads as a
+  trailing "-"), and accept 1-4 alphanumerics at confidence >= 0.70 for digits or >= 0.90
+  otherwise. A digit read replaces a caption attached from outside (chip "1" had taken the
+  "Date" line below it).
+- Tried on the way: inset 15% read "5-", "3-" at 0.70-0.86 (the border); a single 0.85 cut-off
+  for everything let browser icons through as "C", "F", "n", "0" (0.46-0.84).
+- Evidence before the bench: restaurant replay now reads chips 1-8 exactly; store replay gains
+  sizes 7 and 10 and the quantity "1" (size 9 still unread at 0.63; struck-out sold-out sizes
+  read "1" and "12"). Eye bench top1 79.4% before and after; all eye tests pass.
+- Bench: **pending**.
