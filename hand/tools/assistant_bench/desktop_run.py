@@ -202,6 +202,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
 
     proc, profile, hwnd = open_firefox(url)
     tracker = wb.StuckTracker()
+    reclick_up: set[str] = set()  # open lists a re-click scroll found at their bottom
     try:
         wb.focus_window(hwnd)  # also moves it to 140,60 at 1180x860 on the primary monitor
         title = window_title(hwnd)
@@ -288,6 +289,14 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     req["replace"] = "target" in req  # a named field: its old text is replaced
                 if a == "key":
                     req["keys"] = act_item.get("keys") or ""
+                if a == "click" and e and e.get("role") == "Dropdown" and wb.open_list_under(e, els):
+                    # E22: clicking a Dropdown whose list is open only closes it (calendar run
+                    # 2026-12-22_0648 t2 re-clicked "Choose start time" 9 times), so scroll the
+                    # list instead: down, or up once a scroll there changed nothing.
+                    a = req["do"] = "scroll"
+                    lbl = e.get("label") or ""
+                    act_item = {**act_item, "amount": 5 if lbl in reclick_up else -5}
+                    entry["reclick_scrolled"] = True
                 if a == "scroll":
                     req["scroll"] = act_item.get("amount") or -5
                     opt = wb.open_list_under(e, els) if e and e.get("role") == "Dropdown" else None
@@ -314,6 +323,12 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 entry["hand_status"] = st
                 entry["hand_detail"] = detail_txt
                 last = f"{st}: {detail_txt}"
+                if entry.get("reclick_scrolled"):
+                    bail_batch = True
+                    if st == "NoEffect":
+                        reclick_up.add(e.get("label") or "")
+                    last += (" (its list was already open, so instead of closing it the list was"
+                             " scrolled; look for your option among the elements under it)")
                 target_desc = (e.get("label") if e else None) or req.get("text") or req.get("keys") or ""
                 tracker.record(a, target_desc, st, (e or {}).get("role", ""))
                 if a == "type":

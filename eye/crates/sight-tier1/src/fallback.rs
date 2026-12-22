@@ -649,6 +649,24 @@ pub(crate) fn analyze_structural_and_fuse(
         {
             role = ElementRole::Button;
         }
+        // A tall white or bordered box with its text in the top-left corner is a multi-line
+        // field (a message box showing "Write your reply"); a button centres its caption. The
+        // detector called mail_reply's message box a Button, the state read made it
+        // "[disabled]", and the model never typed into it (run 2026-12-22_0648 t2).
+        if role == ElementRole::Button
+            && bounds.width >= 200.0
+            && (60.0..=360.0).contains(&bounds.height)
+            && !filled_colored
+            && (wide_white_input || has_field_border(frame, bounds))
+            && !attached.is_empty()
+            && attached.iter().all(|(b, _, _)| {
+                (2.0..=28.0).contains(&(b.x - bounds.x))
+                    && b.y - bounds.y <= 28.0
+                    && b.bottom() <= bounds.y + bounds.height * 0.5
+            })
+        {
+            role = ElementRole::TextBox;
+        }
         if role == ElementRole::Icon && label.is_some() && bounds.width >= bounds.height * 2.2 {
             role = ElementRole::Button;
         }
@@ -1182,6 +1200,7 @@ pub(crate) fn analyze_structural_and_fuse(
     // Apply spatial context priors (window-chrome trio, nav cluster, search-in-textbox, Home+Menu)
     // after deduplication without clobbering existing OCR text labels.
     apply_spatial_icon_priors(&mut deduped, frame);
+    mark_selected_in_group(&mut deduped, frame);
 
     deduped.sort_by(|a, b| {
         b.confidence
@@ -1193,6 +1212,108 @@ pub(crate) fn analyze_structural_and_fuse(
     deduped.truncate(MAX_OUTPUT_ELEMENTS);
 
     deduped
+}
+
+/// Fill colour of a chip: the median luma and saturation of points just inside its edge,
+/// where the background shows and its centred text does not.
+fn chip_fill(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<(i32, i32)> {
+    let inset = (bounds.width.min(bounds.height) * 0.15).max(3.0);
+    let (x0, y0) = (bounds.x + inset, bounds.y + inset);
+    let (x1, y1) = (bounds.right() - inset, bounds.bottom() - inset);
+    if x1 <= x0
+        || y1 <= y0
+        || x1 >= frame.width as f32
+        || y1 >= frame.height as f32
+        || x0 < 0.0
+        || y0 < 0.0
+    {
+        return None;
+    }
+    let mut lumas = Vec::new();
+    let mut sats = Vec::new();
+    for i in 0..=8 {
+        let t = i as f32 / 8.0;
+        for (x, y) in [
+            (x0 + (x1 - x0) * t, y0),
+            (x0 + (x1 - x0) * t, y1),
+            (x0, y0 + (y1 - y0) * t),
+            (x1, y0 + (y1 - y0) * t),
+        ] {
+            let [r, g, b, _] = frame.rgba_at(x as u32, y as u32);
+            let (r, g, b) = (r as i32, g as i32, b as i32);
+            lumas.push((299 * r + 587 * g + 114 * b) / 1000);
+            sats.push(r.max(g).max(b) - r.min(g).min(b));
+        }
+    }
+    lumas.sort_unstable();
+    sats.sort_unstable();
+    Some((lumas[lumas.len() / 2], sats[sats.len() / 2]))
+}
+
+/// In a set of four or more same-size chips with short labels (a date picker, a row of
+/// tabs or a segmented control), the one filled in a clearly different colour is the
+/// selected one: mark it `checked`. The model kept clicking an already chosen date
+/// (calendar run 2026-12-22_0648, t3) because nothing said it was chosen.
+fn mark_selected_in_group(elements: &mut [UiElement], frame: RawFrameView<'_>) {
+    let chip = |e: &UiElement| {
+        matches!(
+            e.role,
+            ElementRole::Icon | ElementRole::Button | ElementRole::Toggle
+        ) && e.state.and_then(|s| s.checked).is_none()
+            && e.label
+                .as_deref()
+                .is_some_and(|l| !l.is_empty() && l.chars().count() <= 14)
+            && (14.0..=64.0).contains(&e.bounds.height)
+            && (14.0..=240.0).contains(&e.bounds.width)
+    };
+    let idx: Vec<usize> = (0..elements.len())
+        .filter(|&i| chip(&elements[i]))
+        .collect();
+    let fills: Vec<Option<(i32, i32)>> = elements
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            if idx.contains(&i) {
+                chip_fill(frame, e.bounds)
+            } else {
+                None
+            }
+        })
+        .collect();
+    let mut picked = Vec::new();
+    for &i in &idx {
+        let Some(fi) = fills[i] else { continue };
+        let bi = elements[i].bounds;
+        // Look-alikes in the same row or column as this chip.
+        let peers: Vec<(i32, i32)> = idx
+            .iter()
+            .filter(|&&j| j != i)
+            .filter(|&&j| {
+                let bj = elements[j].bounds;
+                (bj.width - bi.width).abs() <= 4.0
+                    && (bj.height - bi.height).abs() <= 4.0
+                    && ((bj.y - bi.y).abs() <= 3.0 || (bj.x - bi.x).abs() <= 3.0)
+            })
+            .filter_map(|&j| fills[j])
+            .collect();
+        if peers.len() < 3 {
+            continue;
+        }
+        let mut ls: Vec<i32> = peers.iter().map(|f| f.0).collect();
+        ls.sort_unstable();
+        let med = ls[ls.len() / 2];
+        let peers_flat = peers.iter().all(|f| (f.0 - med).abs() <= 25);
+        let odd = (fi.0 - med).abs() > 60 || fi.1 > 60 && (fi.0 - med).abs() > 30;
+        if peers_flat && odd {
+            picked.push(i);
+        }
+    }
+    for i in picked {
+        elements[i].state = Some(ElementState {
+            enabled: true,
+            checked: Some(true),
+        });
+    }
 }
 
 /// The search regions `analyze_structural_and_fuse` reads text from.
@@ -2277,5 +2398,81 @@ mod sign_glyph_tests {
             let frame = RawFrameView::new(40, 40, &px).unwrap();
             assert_eq!(plus_or_minus_glyph(frame, inner), want);
         }
+    }
+}
+
+#[cfg(test)]
+mod selected_chip_tests {
+    use super::*;
+
+    /// Seven 38x34 bordered chips in a row on a white page; chip `pick` (if any) filled `fill`.
+    fn row_of_chips(pick: Option<usize>, fill: [u8; 3]) -> (Vec<u8>, Vec<UiElement>) {
+        let (w, h) = (340u32, 60u32);
+        let mut px = vec![255u8; (w * h * 4) as usize];
+        let mut els = Vec::new();
+        for c in 0..7usize {
+            let (cx, cy) = (8 + c as u32 * 46, 12u32);
+            for y in cy..cy + 34 {
+                for x in cx..cx + 38 {
+                    let edge = x == cx || x == cx + 37 || y == cy || y == cy + 33;
+                    let col = if edge {
+                        [200, 200, 200]
+                    } else if Some(c) == pick {
+                        fill
+                    } else {
+                        [255, 255, 255]
+                    };
+                    let o = ((y * w + x) * 4) as usize;
+                    px[o..o + 3].copy_from_slice(&col);
+                }
+            }
+            els.push(UiElement {
+                id: format!("e{c}"),
+                role: ElementRole::Icon,
+                label: Some(format!("{}", c + 15)),
+                bounds: BoundingBox {
+                    x: cx as f32,
+                    y: cy as f32,
+                    width: 38.0,
+                    height: 34.0,
+                },
+                safe_point: None,
+                calibrated: None,
+                confidence: 0.9,
+                provenance: TierLevel::T1Onnx,
+                state: None,
+                parts: Vec::new(),
+                group: None,
+                region: None,
+            });
+        }
+        (px, els)
+    }
+
+    fn checked(els: &[UiElement]) -> Vec<usize> {
+        (0..els.len())
+            .filter(|&i| els[i].state.and_then(|s| s.checked) == Some(true))
+            .collect()
+    }
+
+    #[test]
+    fn the_one_filled_chip_in_a_row_is_marked_selected() {
+        let (px, mut els) = row_of_chips(Some(3), [21, 128, 61]);
+        let frame = RawFrameView::new(340, 60, &px).unwrap();
+        mark_selected_in_group(&mut els, frame);
+        assert_eq!(checked(&els), vec![3]);
+    }
+
+    #[test]
+    fn a_row_of_plain_chips_has_nothing_selected() {
+        let (px, mut els) = row_of_chips(None, [0, 0, 0]);
+        let frame = RawFrameView::new(340, 60, &px).unwrap();
+        mark_selected_in_group(&mut els, frame);
+        assert!(checked(&els).is_empty());
+        let (px, mut els) = row_of_chips(Some(2), [21, 128, 61]);
+        let frame = RawFrameView::new(340, 60, &px).unwrap();
+        els.truncate(3); // too few to tell a selection from a coloured button
+        mark_selected_in_group(&mut els, frame);
+        assert!(checked(&els).is_empty());
     }
 }

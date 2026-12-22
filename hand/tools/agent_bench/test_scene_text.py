@@ -10,7 +10,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from scene_text import infer_visual_context, select_and_format_scene
+from scene_text import _format_element_line, infer_visual_context, select_and_format_scene
 
 
 def _el(
@@ -143,6 +143,12 @@ class SceneTextTests(unittest.TestCase):
         self.assertIn("tb1", ids)
         self.assertIn("[checked]", text)
         self.assertIn("[disabled] [unchecked]", text)
+
+    def test_a_chosen_chip_reads_selected_not_checked(self) -> None:
+        chip = _el("d18", "Icon", "18", 50, 200, 38, 34, state={"enabled": True, "checked": True})
+        self.assertEqual(_format_element_line(3, chip), '[3] Icon "18" [selected]')
+        box = _el("cb", "Checkbox", "Desk lamp", 50, 240, 20, 20, state={"enabled": True, "checked": True})
+        self.assertIn("[checked]", _format_element_line(4, box))
 
     def test_step_to_step_structural_diff_for_context_menu(self) -> None:
         clip = (200, 150, 1300, 800)

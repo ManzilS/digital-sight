@@ -84,7 +84,11 @@ def _format_state_tags(el: dict[str, Any]) -> str:
     if st.get("enabled") is False:
         tags.append("[disabled]")
     checked = st.get("checked")
-    if checked is True:
+    if checked is True and el.get("role") not in ("Checkbox", "Radio", "Toggle"):
+        # The eye marks the one chip filled differently from its look-alikes (a chosen date,
+        # an active tab) as checked; for those "selected" is the plain word.
+        tags.append("[selected]")
+    elif checked is True:
         tags.append("[checked]")
     elif checked is False:
         tags.append("[unchecked]")
