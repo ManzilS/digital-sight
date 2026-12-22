@@ -207,6 +207,8 @@ def main() -> None:
     ap.add_argument("--models", nargs="+",
                     help="Local model keys and/or provider:model, e.g. openrouter:google/gemini-2.5-flash")
     ap.add_argument("--trials", type=int, default=3, help="Seeded trials per task (default 3; use 5+ to publish)")
+    ap.add_argument("--seed-offset", type=int, default=0,
+                    help="Trial N uses seed N + this. Seeds 1-5 are tuned on; use 100 for unseen page variants")
     ap.add_argument("--filter", default="", help="Only tasks whose id contains this")
     ap.add_argument("--tier", nargs="+", choices=["easy", "medium", "hard"], help="Only these tiers")
     ap.add_argument("--temperature", type=float, default=0.0)
@@ -261,8 +263,8 @@ def main() -> None:
                     for task in tasks:
                         print(f"  [{task['tier']:6}] {task['id']} (trial {trial}/{trials})...", flush=True)
                         before = dict(model.usage)
-                        log({"task": task["id"], "trial": trial, "seed": trial, "start": True})
-                        t = {**task, "page": at.with_seed(task["page"], trial)}
+                        log({"task": task["id"], "trial": trial, "seed": trial + args.seed_offset, "start": True})
+                        t = {**task, "page": at.with_seed(task["page"], trial + args.seed_offset)}
                         try:
                             if args.mode == "desktop":
                                 res = desktop_run.run_task_desktop(

@@ -829,12 +829,18 @@ pub fn detect_radio(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<bool
     let mut ring_total = 0u32;
     let mut inner_hits = 0u32;
     let mut inner_total = 0u32;
+    let mut mid_hits = 0u32;
+    let mut mid_total = 0u32;
     for (r, &row) in glyph.bits.iter().enumerate().take(GLYPH_DIM) {
         let dy = r as f32 - 7.5;
         for c in 0..GLYPH_DIM {
             let dx = c as f32 - 7.5;
             let d2 = dx * dx + dy * dy;
             let on = (row >> (15 - c)) & 1 != 0;
+            if (14.0..=28.0).contains(&d2) {
+                mid_total += 1;
+                mid_hits += u32::from(on);
+            }
             if (25.0..=64.0).contains(&d2) {
                 ring_total += 1;
                 if on {
@@ -853,8 +859,11 @@ pub fn detect_radio(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<bool
     if ring_ink < 0.40 {
         return None;
     }
+    // A chosen radio drawn as a thick coloured ring round a light centre (Wikipedia's settings)
+    // is inked well inside the outline too; an empty one is only a thin outline.
+    let thick_ring = mid_hits as f32 / mid_total.max(1) as f32 >= 0.70;
     if inner_ink <= 0.12 {
-        Some(false)
+        Some(thick_ring)
     } else if inner_ink >= 0.32 {
         Some(true)
     } else {

@@ -1,0 +1,21 @@
+# Public pages used to find and fix eye problems.
+https://en.wikipedia.org/wiki/Main_Page
+https://en.wikipedia.org/wiki/Special:CreateAccount
+https://news.ycombinator.com/
+https://duckduckgo.com/
+https://www.python.org/
+https://docs.python.org/3/search.html
+https://pypi.org/
+https://github.com/python/cpython
+https://github.com/search/advanced
+https://stackoverflow.com/questions
+https://archive.org/
+https://www.openstreetmap.org/
+https://developer.mozilla.org/en-US/
+https://www.w3.org/WAI/ARIA/apg/patterns/checkbox/examples/checkbox/
+https://www.w3.org/WAI/ARIA/apg/patterns/switch/examples/switch/
+https://getbootstrap.com/docs/5.3/forms/checks-radios/
+https://getbootstrap.com/docs/5.3/examples/checkout/
+https://www.gov.uk/
+https://books.toscrape.com/
+https://httpbin.org/forms/post

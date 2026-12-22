@@ -764,7 +764,7 @@ run-to-run noise.
   and labels with extra text are not conflicts.
 - Evidence: unit test (times, prices, order numbers). The three queries on that frame now each
   return only the right option. Eye bench top1 79.4%, wrong 2.9% (both unchanged). Only
-  lookups change, not the element list. Bench: pending.
+  lookups change, not the element list. Bench: `2026-12-22_1148`, below.
 
 ### E30 - An open list turns round at its end, and keeps a named option in view (desktop harness)
 
@@ -775,4 +775,88 @@ run-to-run noise.
   are the same as at the last scroll of that list. If the model's own thought names a visible
   option, nothing is sent and the step result says to click that option; after 2 such answers
   in a row the scroll goes through. Headless `run.py` unchanged.
-- Evidence: unit tests. Bench: pending.
+- Evidence: unit tests. Bench: `2026-12-22_1148`, below.
+
+### Result: E29 - E30 (run `2026-12-22_1148`, gemma-4-e4b at `cebc6e1`)
+
+**50/60 (83%, CI 72-91%)**, 48/60 in `1056`. Weighted 81.4 (80.3). Eye evaluations ran on the
+same PC during this run, so its timings are not comparable.
+
+| Task | `1056` | `1148` | Notes |
+|---|---:|---:|---|
+| mail_appointment_lookup | 4 | 5 | |
+| mail_archive_promo | 3 | 4 | |
+| mail_auto_reply | 4 | 4 | t2 again: switch missing (cause found, E33) |
+| store_add_variant | 5 | 5 | |
+| bank_grocery_total | 5 | 5 | |
+| mail_reply | 5 | 4 | t4 never sent |
+| calendar_add_event | 2 | **3** | t2 (E29) and t4 (E30), the two trials those fixes were for, both pass |
+| flights_cheapest_nonstop | 3 | 3 | t3/t5 again |
+| contacts_update_phone | 5 | 5 | |
+| restaurant_constraints | 4 | 5 | |
+| desktop_return_from_email | 3 | 2 | |
+| subscription_cancel | 5 | 5 | |
+
+- E30's "option is visible, click it" answer never fired; the reversal and the plain re-click
+  scroll did the work.
+
+### Scoring the eye against the page's own DOM (`hand/tools/eye_dom_eval/dom_eval.py`)
+
+- Why: the goal is real web pages, and every run so far used the same 5 variants of our own
+  pages. This renders a page headless to a lossless PNG and compares the eye's elements with
+  the DOM: control **found** (the click point lands on it), **named** right, **state** right. No
+  model, no desktop, a few minutes.
+- Four sets: 20 public sites to tune on (`urls_tune.txt`), 18 held out (`urls_holdout.txt`,
+  totals only), our pages at seeds 1-5 (tuned) and 101-110 (unseen). `--replay` scores saved
+  pages again, so two builds see the same pixels.
+- Limits: only the first screen of each page; names must be visible or in the DOM, so an
+  icon-only link counts against the eye; the held-out sets are small.
+
+| Named right | before (`cebc6e1`) | +E31 | +E32, E33 |
+|---|---:|---:|---:|
+| Real sites, tuning | 303/512 59.2% | 385/512 75.2% | 393/512 76.8% |
+| Real sites, held out | 231/415 55.7% | 309/415 74.5% | 308/415 74.2% |
+| Our pages, seeds 1-5 | 270/283 95.4% | 275/283 97.2% | 275/283 97.2% |
+| Our pages, seeds 101-110 | 529/563 94.0% | 536/563 95.2% | 536/563 95.2% |
+
+| Found / state | before | +E31 | +E32, E33 |
+|---|---:|---:|---:|
+| Real, tuning | 88.0% / 22 of 28 | 88.3% / 22 | 88.3% / 24 |
+| Real, held out | 85.4% / 16 of 23 | 87.4% / 16 | 87.2% / 20 |
+
+### E31 - Read a control's own box when it got no words; no icon names for word shapes (eye)
+
+- Why: on real sites text links came out with invented icon names: openstreetmap.org's
+  "Communities", "Copyright" and "Donate" were all "More", HN's "comments" was "Minimize". The
+  text detector boxes a nav bar as one line that fits none of its links, so each link got no
+  text and the icon classifier matched the shape of its letters. Also: the restaurant "4" chip
+  had no label (`1056` t4 booked for 3).
+- Change (`fallback.rs`): (1) a control with no words inside (18-420 x 10-56 px) has its own box
+  read, kept at confidence >= 0.80; (2) no icon name when a box is over twice as wide as tall;
+  (3) a digit the first crop left unsure is read from three more crops and taken when two agree
+  (best >= 0.45).
+- Tried on the way: without a change to de-duplication, naming rose but found fell from 87% to
+  78%: a link now named "comments" was dropped as a copy of the nav line containing the word.
+  `link_on_line` keeps both.
+- Evidence: table above; tuning sites, first pass: 81 names fixed, 1 lost. About 3-4 s more over
+  20 pages. Eye bench top1 79.4%. Bench: pending.
+
+### E32 - Captions that touch their field; checkboxes and radios found beside captions (eye)
+
+- Why: detector boxes are a few px loose, so "Customer name:" overlapped its field and the
+  pairing rule (gap >= 2 px) refused it: httpbin's order form had every text field and 3 of 4
+  checkboxes unnamed. Chromium's plain checkbox on our dark pages was not detected at all.
+- Change: the gap may be -8 px; a checkbox caption may start at the box itself; new
+  `find_box_beside` finds a lone 11-26 px box or ring left of a caption from its pixels; a thick
+  ring round a light centre is a chosen radio.
+- Evidence: table above; unit test. False checkboxes, radios and switches on the 20 tuning sites:
+  19 before, 19 after (still to fix). Bench: pending.
+
+### E33 - A nameless box over a switch becomes the switch (eye)
+
+- Why: mail_auto_reply t2 failed in every run: the switch was in none of its frames. Replaying the saved
+  JPEG always found it, which hid the cause. On a lossless render of seed 2 the detector draws a
+  nameless Icon over the switch with higher confidence, and de-duplication kept the Icon.
+- Change: when an unnamed Icon or Button would win over a named Toggle, Checkbox or Radio at the
+  same place (IoU >= 0.45), the named control is kept.
+- Evidence: the switch is found on lossless renders of all 5 seeds (4 before). Bench: pending.

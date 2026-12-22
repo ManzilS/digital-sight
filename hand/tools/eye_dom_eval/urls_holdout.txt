@@ -1,0 +1,19 @@
+# Held out: read only the totals (--quiet). Do not look at misses here to tune the eye.
+https://en.wiktionary.org/wiki/Wiktionary:Main_Page
+https://commons.wikimedia.org/wiki/Special:Search
+https://lobste.rs/
+https://www.rust-lang.org/
+https://crates.io/
+https://gitlab.com/explore
+https://superuser.com/questions
+https://www.gutenberg.org/
+https://www.nasa.gov/
+https://www.usa.gov/
+https://www.weather.gov/
+https://www.w3.org/WAI/ARIA/apg/patterns/radio/examples/radio/
+https://www.w3.org/WAI/ARIA/apg/patterns/tabs/examples/tabs-automatic/
+https://getbootstrap.com/docs/5.3/examples/sign-in/
+https://getbootstrap.com/docs/5.3/forms/select/
+https://quotes.toscrape.com/login
+https://www.npmjs.com/
+https://www.debian.org/
