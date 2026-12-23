@@ -271,3 +271,65 @@ def test_a_row_cut_off_at_the_edge_does_not_hide_the_others_button():
     text, gone = p.compared_rows("[TableRow]", now)
     assert any("AB100, $490.00" in r for r in gone.values()) and "out of view" in text
     assert find_row(now, "Bluebird AB400, $460.00") is not None
+
+
+def test_done_waits_for_what_was_refused_or_changed_after_it():
+    form = [el("TextLabel", n, 300, 90 + 40 * i) for i, n in enumerate(("New event", "Title", "Date", "Start time"))]
+    form += [el("Button", "18", 300, 400), el("Button", "Save event", 300, 600)]
+    p = Progress("Add an event on the 18th.")
+    p.look(form)
+    p.acted("click", "Save event", "Done")
+    p.look(form + [el("TextLabel", "Please choose a date.", 300, 560)])
+    p.acted("click", "18", "Done")
+    p.look(form)
+    why = p.check_done("Everything is saved.")
+    assert "'Save event' was not accepted ('Please choose a date.')" in why
+    assert p.check_done("Everything is saved.") is None  # said once
+    p.acted("click", "Save event", "Done")
+    p.look([el("TextLabel", "June", 300, 90)])
+    assert p.check_done("Saved.") is None
+
+
+def test_an_answer_about_a_time_holds_a_time():
+    p = Progress('Find out when my appointment is (day and time). When you have it, reply with action "done".')
+    page = [el("Button", "Reply", 300, 90), el("TextLabel", "Appointment reminder", 300, 200)]
+    p.look(page)
+    assert "has none" in p.check_done("It is on Feb 27.")
+    q = Progress('Find out when my appointment is (day and time). When you have it, reply with action "done".')
+    q.look(page)
+    assert q.check_done("Tuesday, July 8 at 9:15 AM") is None
+    for _ in range(2):
+        q.acted("click", "Appointment reminder", "NoEffect")
+        text = q.look(page)[0]
+    assert "asks for an answer" in text and "asks for this" not in text  # not the Reply button
+
+
+def test_a_value_that_does_not_look_like_the_example_is_pointed_out():
+    p = Progress("Return the headphones.")
+    p.look([el("TextLabel", "Your order NW-552890 is on its way.", 300, 90)])
+    p.acted("click", "Returns", "Done")
+    rest = [el("TextLabel", n, 300, 90 + 40 * i) for i, n in enumerate(("Start a return", "Order number", "Help"))]
+    p.look(rest + [el("TextBox", "NW-000000", 300, 300)])
+    p.acted("type", "NW-000000", "Done")
+    text = p.look(rest + [el("TextBox", "552890", 300, 300)])[0]
+    assert "You read 'NW-552890' earlier: type that." in text
+
+
+def test_a_known_dead_end_is_held_once_and_left_even_after_back_was_used():
+    names = ("New event", "Month", "June", "Settings")
+    month = [el("Button", n, 20, 90 + 40 * i) for i, n in enumerate(names)] + [el("Button", "18", 500, 300)]
+    event = [el("TextLabel", "Team offsite", 300, 90), el("Button", "Tasks", 20, 450), el("Button", "Back", 300, 200)]
+    p = Progress("Add an event on the 18th.")
+    p.look(month)
+    for _ in range(2):
+        p.acted("click", "18", "Done")
+        p.look(event)
+        p.acted("click", "Back", "Done")
+        p.look(month)
+    assert "already led from here" in p.check_dead_end(month[-1]) and p.check_dead_end(month[-1]) is None
+    p.acted("click", "18", "Done")
+    p.look(event)
+    for _ in range(4):
+        p.acted("click", "Tasks", "NoEffect")
+        p.look(event)
+    assert p.leave_now == 3

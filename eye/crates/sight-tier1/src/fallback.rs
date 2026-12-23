@@ -1540,6 +1540,7 @@ pub(crate) fn analyze_structural_and_fuse(
     mark_selected_box_in_row(&mut deduped, &rects);
     level_roles_in_lists(&mut deduped, &text_lines, &rects);
     trim_wide_list_items(&mut deduped, &text_lines);
+    drop_plain_words(&mut deduped, frame, &rects);
 
     deduped.sort_by(|a, b| {
         b.confidence
@@ -2919,6 +2920,149 @@ fn link_on_line(link: &UiElement, line: &UiElement) -> bool {
         && (link.bounds.center().1 - line.bounds.center().1).abs() <= line.bounds.height * 0.6
 }
 
+/// The median colour of a region and the mean of the tenth of its pixels that differ most from it:
+/// background and ink of a piece of text. Columns inside `skip` are left out.
+fn paper_and_ink(
+    frame: RawFrameView<'_>,
+    b: BoundingBox,
+    skip: Option<BoundingBox>,
+) -> Option<([f32; 3], [f32; 3])> {
+    let (x0, x1) = (b.x.max(0.0) as u32, (b.right() as u32).min(frame.width));
+    let (y0, y1) = (b.y.max(0.0) as u32, (b.bottom() as u32).min(frame.height));
+    let mut px: Vec<[f32; 3]> = Vec::new();
+    for x in x0..x1 {
+        if skip.is_some_and(|s| (s.x - 3.0..=s.right() + 3.0).contains(&(x as f32))) {
+            continue;
+        }
+        for y in y0..y1 {
+            let [r, g, bl, _] = frame.rgba_at(x, y);
+            px.push([r as f32, g as f32, bl as f32]);
+        }
+    }
+    if px.len() < 40 {
+        return None;
+    }
+    let mut paper = [0.0; 3];
+    for (c, p) in paper.iter_mut().enumerate() {
+        let mut v: Vec<f32> = px.iter().map(|q| q[c]).collect();
+        v.sort_by(f32::total_cmp);
+        *p = v[v.len() / 2];
+    }
+    px.sort_by(|a, b| colour_gap(b, &paper).total_cmp(&colour_gap(a, &paper)));
+    let n = (px.len() / 10).max(4);
+    let mut ink = [0.0; 3];
+    for q in &px[..n] {
+        for c in 0..3 {
+            ink[c] += q[c] / n as f32;
+        }
+    }
+    Some((paper, ink))
+}
+
+fn colour_gap(a: &[f32; 3], b: &[f32; 3]) -> f32 {
+    (0..3).map(|c| (a[c] - b[c]).powi(2)).sum::<f32>().sqrt()
+}
+
+/// True when `word` is a word of the sentence `line` and nothing sets it apart: the same ink on
+/// the same paper, no underline, no box, no wide gap beside it. A link inside a sentence differs
+/// in one of these.
+fn is_plain_word(
+    frame: RawFrameView<'_>,
+    word: BoundingBox,
+    line: BoundingBox,
+    text: &str,
+    rects: &[ControlRect],
+) -> bool {
+    // a sentence, not a menu or a byline: those read the same, but each piece is a link
+    let small = [
+        "the", "a", "an", "is", "are", "was", "of", "to", "on", "in", "at", "with", "for", "and",
+        "this", "it", "its", "you", "your", "we", "our", "if", "be", "or",
+    ];
+    if text
+        .split_whitespace()
+        .filter(|w| small.contains(&w.to_lowercase().as_str()))
+        .count()
+        < 2
+        || text.contains(['|', '·', '•', '›', '»', '/', '>'])
+        || line.width < word.width * 1.4
+        || word.height > line.height * 1.6
+        || line.height > word.height * 1.8
+        || (word.center().1 - line.center().1).abs() > line.height * 0.4
+        || containment_ratio(&word, &line) < 0.7
+        || rects.iter().any(|r| r.bounds.iou(&word) >= 0.5)
+    {
+        return false;
+    }
+    let (Some((paper, ink)), Some((line_paper, line_ink))) = (
+        paper_and_ink(frame, word, None),
+        paper_and_ink(frame, line, Some(word)),
+    ) else {
+        return false;
+    };
+    if colour_gap(&paper, &line_paper) > 10.0 || colour_gap(&ink, &line_ink) > 60.0 {
+        return false;
+    }
+    // a line that is all links: ink with a colour of its own
+    let spread = |c: [f32; 3]| c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+    if spread(ink) > 48.0 {
+        return false;
+    }
+    let inked = |x: f32, y: f32| {
+        let x = (x.max(0.0) as u32).min(frame.width - 1);
+        let y = (y.max(0.0) as u32).min(frame.height - 1);
+        let [r, g, b, _] = frame.rgba_at(x, y);
+        colour_gap(&[r as f32, g as f32, b as f32], &line_paper) > 40.0
+    };
+    let mut y = word.center().1 + word.height * 0.15;
+    while y <= word.bottom().max(line.bottom()) + 3.0 {
+        let on = (0..word.width as u32)
+            .filter(|dx| inked(word.x + *dx as f32, y))
+            .count();
+        if on as f32 >= word.width * 0.85 {
+            return false; // underlined
+        }
+        y += 1.0;
+    }
+    // items of a menu read as one line stand further apart than words do
+    let wide = (line.height * 0.6).max(8.0) as u32;
+    for (edge, way) in [(word.x, -1.0), (word.right(), 1.0)] {
+        let mut run = 0;
+        for k in 0..(line.height * 1.6) as u32 {
+            let x = edge + way * (k as f32 - 5.0);
+            if x <= line.x || x >= line.right() {
+                break;
+            }
+            let blank = (line.y as u32..line.bottom() as u32).all(|y| !inked(x, y as f32));
+            run = if blank { run + 1 } else { 0 };
+            if run >= wide {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// The detector boxes single words of a sentence, and each became a button of its own: "552890"
+/// out of "Your order NW-552890 is on its way" was typed as the order number.
+fn drop_plain_words(elements: &mut Vec<UiElement>, frame: RawFrameView<'_>, rects: &[ControlRect]) {
+    let plain: Vec<bool> = elements
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            matches!(w.role, ElementRole::Button | ElementRole::Icon)
+                && elements.iter().enumerate().any(|(j, l)| {
+                    j != i
+                        && l.role != ElementRole::Container
+                        && l.label
+                            .as_deref()
+                            .is_some_and(|t| is_plain_word(frame, w.bounds, l.bounds, t, rects))
+                })
+        })
+        .collect();
+    let mut plain = plain.into_iter();
+    elements.retain(|_| !plain.next().unwrap_or(false));
+}
+
 fn labels_equivalent_or_contained(a: Option<&str>, b: Option<&str>) -> bool {
     let (Some(sa), Some(sb)) = (a, b) else {
         return false;
@@ -3612,6 +3756,38 @@ mod list_role_tests {
         level_roles_in_lists(&mut els, &lines, &[]);
         assert_eq!(els[0].role, ElementRole::TextLabel);
         assert_eq!(els[1].role, ElementRole::Button);
+    }
+
+    #[test]
+    fn a_plain_word_of_a_sentence_is_no_button_but_a_link_is() {
+        let text = "Your order is on its way";
+        let (line, word) = ([10.0, 10.0, 280.0, 14.0], [100.0, 10.0, 60.0, 14.0]);
+        let left = |ink: [u8; 3], underline: bool, text: &str| {
+            let mut px = [255_u8; 4].repeat(300 * 40);
+            for x in (12..288_u32).filter(|x| x % 6 < 3) {
+                for y in 12..22_u32 {
+                    let i = ((y * 300 + x) * 4) as usize;
+                    let inside = (100..160).contains(&x);
+                    px[i..i + 3].copy_from_slice(if inside { &ink } else { &[30, 30, 30] });
+                }
+            }
+            if underline {
+                for x in 100..160_usize {
+                    let i = (24 * 300 + x) * 4;
+                    px[i..i + 3].copy_from_slice(&ink);
+                }
+            }
+            let mut els = vec![
+                el(ElementRole::TextLabel, text, line),
+                el(ElementRole::Button, "order", word),
+            ];
+            drop_plain_words(&mut els, RawFrameView::new(300, 40, &px).unwrap(), &[]);
+            els.len()
+        };
+        assert_eq!(left([30, 30, 30], false, text), 1);
+        assert_eq!(left([20, 80, 220], false, text), 2);
+        assert_eq!(left([30, 30, 30], true, text), 2);
+        assert_eq!(left([30, 30, 30], false, "Home Order Prices About"), 2);
     }
 
     #[test]

@@ -309,6 +309,14 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 }
                 if progress.leave_now:
                     entry["by_harness"] = "left a dead screen"
+                wait = progress.check_done(thought) if a == "done" else None
+                if wait:
+                    last = wait
+                    entry["held"] = True
+                    history.append("done -> not yet")
+                    run["actions"].append(entry)
+                    log(entry)
+                    break
                 if a in ("done", "give_up"):
                     run["actions"].append(entry)
                     log(entry)
@@ -371,11 +379,14 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 if a == "key":
                     req["keys"] = act_item.get("keys") or ""
                 wait = progress.check_name(e) if a == "click" else None
+                why = "similar name"
+                if not wait and a == "click" and not progress.leave_now:
+                    wait, why = progress.check_dead_end(e), "a dead end"
                 if wait:
                     last = wait
                     entry["held"] = True
                     entry["hand_status"] = "NotSent"
-                    history.append(f"click {(e or {}).get('label')!r} -> not sent, similar name")
+                    history.append(f"click {(e or {}).get('label')!r} -> not sent, {why}")
                     run["actions"].append(entry)
                     log(entry)
                     break
@@ -456,6 +467,11 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     history.append(f"{a} {target_desc!r} -> {st}")
                 run["actions"].append(entry)
                 log(entry)
+                if a == "click" and not bail_batch and b_idx + 1 < len(batch):
+                    # the next number was read off this screen: "Archive" in the batch that opened the email
+                    # meant the email's button and hit the folder (archive, development seed 11)
+                    now = wb.select_and_format_scene(drop_browser_chrome(rig.observe()), prev_obs=prev_obs)[0]
+                    bail_batch = wb.same_place_share(els, now) < 0.5
                 if bail_batch:
                     break
             if finished:

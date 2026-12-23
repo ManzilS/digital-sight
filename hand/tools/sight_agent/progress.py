@@ -21,6 +21,13 @@ _LEAVE = re.compile(r"^\W*(go )?back\b|^\W*(close|return to\b.*)\W*$", re.I)
 # "Stop at the passenger details page."
 _STOP_AT = re.compile(r"\bstop (?:at|on|when you (?:reach|get to|are (?:at|on))) (?:the |its |your )?"
                       r"(.{3,40}?) (?:page|screen|step|form)\b", re.I)
+# A click that finishes something, and words of a page that did not accept it.
+_FINAL = re.compile(r"\b(send|submit|confirm|save|book|reserve|apply|update|finish|complete|place|add to)\b", re.I)
+_REFUSED = re.compile(r"\b(please|must|required|missing|invalid|incorrect|error|failed|try again|"
+                      r"couldn.?t|could not|can.?t|cannot|not found)\b", re.I)
+_ASKS_TIME = re.compile(r"\b(day and time|what time|which time|the time of|when (is|are|my|the|does|do))\b", re.I)
+_TIME = re.compile(r"\b\d{1,2}[:.]\d\d\b|\b\d{1,2} ?[ap]\.?m\b|\bnoon\b|\bmidnight\b", re.I)
+_ASKS = re.compile(r"\b(find out|tell me|look up|write the answer|what is|how (many|much))\b", re.I)
 _USABLE = ("Button", "Icon", "TextBox", "Checkbox", "Radio", "Toggle", "Dropdown", "Tab", "Link")
 _LOOKALIKE = str.maketrans({"o": "0", "l": "1", "i": "1", "|": "1", "s": "5"})
 
@@ -170,13 +177,15 @@ def label_changes(prev: list[dict], cur: list[dict]) -> list[tuple[str, str]]:
 
 
 def new_messages(prev: list[dict], cur: list[dict]) -> list[str]:
-    """Sentences that were not on screen before."""
+    """Sentences that were not on screen before. A framed error reads as a TextBox."""
     before = [_key(_name(e)) for e in _real(prev)]
     out = []
     for e in _real(cur):
         t = _name(e)
         k = _key(t)
-        if e.get("role") not in ("TextLabel", "Dropdown") or len(t.split()) < 3 or len(t) > 160:
+        if e.get("role") == "TextBox" and not (len(t.split()) >= 4 and _REFUSED.search(t)):
+            continue
+        if e.get("role") not in ("TextLabel", "Dropdown", "TextBox") or len(t.split()) < 3 or len(t) > 160:
             continue
         if not any(k in b or b and difflib.SequenceMatcher(None, k, b).ratio() >= 0.8 for b in before):
             out.append(t)
@@ -205,6 +214,8 @@ class Progress:
         self._holds = 0
         self._rows: list[str] = []  # table rows read on this page, also those scrolled away
         self._gone: list[str] = []  # of those, the ones scrolled away
+        self._final: dict | None = None  # the last finishing click on this screen, and what came of it
+        self._done_held: set[str] = set()  # reasons a "done" was already held back for
         self._came: tuple[set[str], str] | None = None  # (dead ends of the screen before, label clicked)
         self._left: set[str] = set()  # labels whose screen was left again unused
         self._useful = False  # something worked on this screen
@@ -244,9 +255,51 @@ class Progress:
         return (f"not clicked: you chose {_name(el)!r}, but the task says {hit[1]!r}, which is [{hit[0]}]. "
                 f"These are different things. Click [{hit[0]}], or repeat your click if you are sure.")
 
+    def check_dead_end(self, el: dict | None) -> str | None:
+        """Once per label: the click repeats one that led from this screen to where nothing worked."""
+        key = _key(_name(el)) if el else ""
+        if not key or key not in {_key(n) for n in self._screen(self._prev or [])[2]} or f"end {key}" in self._warned:
+            return None
+        self._warned.add(f"end {key}")
+        rest = self.untried(self._prev or [])
+        return (f"not clicked: {_name(el)!r} already led from here to a screen where nothing worked. "
+                + ("Use one of " + ", ".join(f"[{i}] {n!r}" for i, n in rest) + ", or r" if rest else "R")
+                + "epeat your click if you are sure.")
+
+    def check_done(self, answer: str) -> str | None:
+        """Why "done" is not believed yet, each reason once per task."""
+        why = None
+        f = self._final
+        if f and f["since"] and any(_key(_name(e)) == _key(f["label"]) for e in _real(self._prev or [])):
+            if f["refused"]:
+                # "Please choose a date.": the date was chosen, but not saved (calendar, development seed 8)
+                why = ("refused", f"{f['label']!r} was not accepted ({f['refused']!r}) and you have not clicked it "
+                                  "again since. Click it again if that is put right.")
+            else:
+                why = ("since", f"you used {f['since']!r} after {f['label']!r}, so it may not count. Check that the "
+                                "result is what the task asks for, then finish.")
+        elif _ASKS_TIME.search(self._task) and not _TIME.search(answer):
+            why = ("time", "the task asks for a time and your answer has none. Open the item that tells it.")
+        if not why or why[0] in self._done_held:
+            return None
+        self._done_held.add(why[0])
+        return "not done yet: " + why[1]
+
+    def _follow_final(self, acts: list, still: float, messages: list[str], worked: bool) -> None:
+        for action, label, status, _ in acts:
+            if action == "click" and _FINAL.search(label) and len(label) <= 40:
+                self._final = {"label": label, "refused": "", "since": ""} if status == "Done" else self._final
+            elif self._final and action in ("click", "type", "double_click") and worked:
+                self._final["since"] = label or action
+        if still < 0.5:
+            self._final = None
+        elif self._final and not self._final["since"]:
+            self._final["refused"] = next((m for m in messages if _REFUSED.search(m)), self._final["refused"])
+
     def _task_controls(self, els: list[dict]) -> list[tuple[int, str]]:
         """Unused controls named after a word of the task that the screen before did not have."""
-        said = f" {_words(self._task)} "
+        # 'reply with action "done"' does not ask for the Reply button
+        said = f" {_words(re.sub(r'[^.]*reply with action.*', '', self._task, flags=re.I | re.S))} "
 
         def asked(n: str) -> bool:
             if n.isdigit():  # "size 10", "the 18th", but not the 30 of "4:30" or of "$30"
@@ -285,7 +338,8 @@ class Progress:
             messages = new_messages(prev, els) if still >= 0.5 else []
             action, label, status, amount = acts[-1]
             if still < 0.5 and action != "scroll":
-                if self._came and not self._useful and action == "click" and _LEAVE.search(label):
+                if (self._came and not self._useful and action == "click" and _LEAVE.search(label)
+                        and not self._asked_by_name(self._came[1])):
                     # opened and left four times over (calendar, development seed 15)
                     ends, opened = self._came
                     if opened in self._left:
@@ -323,6 +377,8 @@ class Progress:
                 # the hand missed it, and the model clicked the chosen time again, which opened its
                 # list once more (calendar, development seeds 6 and 12)
                 last = f"Done: it worked, {real[0][0]!r} is now {real[0][1]!r}"
+            self._follow_final(acts, still, messages, self._idle == 0)
+            lines += [w for a, b in changes for w in [self._wrong_shape(a, b)] if w]
             if changes:
                 lines.append("Changed by your last action: "
                              + "; ".join(f"{a!r} is now {b!r}" for a, b in changes[:4]) + ".")
@@ -331,10 +387,15 @@ class Progress:
                              + ". Read it before you act.")
         if self._idle >= self.STUCK_AFTER:
             rest = self.untried(els)
-            leave = [(i, n) for i, n in rest if _LEAVE.search(n)]
+            # also when it was used before: the screen was opened again (calendar, development seed 6)
+            leave = [(i, _name(e)) for i, e in enumerate(els, 1)
+                     if e.get("role") in _USABLE and not e.get("_synthetic") and _LEAVE.search(_name(e))]
             asked = self._task_controls(els)
-            if self._came and not self._useful and not asked:
+            if self._came and not self._useful and not asked and not self._asked_by_name(self._came[1]):
                 self._came[0].add(self._came[1])
+            if _ASKS.search(self._task):
+                lines.append("Your task asks for an answer, not for a click: if it can be read on this screen, "
+                             "reply done and write it down.")
             if asked:
                 # the opened email's own Archive button stood unused while its text was clicked
                 lines.append("What you are doing has no effect. Your task asks for this, and you have not used it "
@@ -465,14 +526,34 @@ class Progress:
             for v in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-/]*\d[A-Za-z0-9\-/]*", _name(e)):
                 self._seen.setdefault(v.upper(), _name(e)[:90])
 
+    def _asked_by_name(self, label: str) -> bool:
+        """An app or item the task names is no dead end: "submit it in the Northwind Returns app"."""
+        key = _words(label)
+        return " " in key and f" {key} " in f" {_words(self._task)} "
+
+    @staticmethod
+    def _shape(example: str) -> re.Pattern | None:
+        """What fits a field whose example reads "NW-000000"."""
+        if not re.fullmatch(r"[A-Za-z#]*[-#]?(0{3,}|1234\d*|[X#]{4,})", example):
+            return None
+        return re.compile("".join(r"\d" if ch in "0123456789X#" else re.escape(ch) for ch in example.upper()))
+
+    def _wrong_shape(self, example: str, value: str) -> str:
+        shape = self._shape(example)
+        if not shape or shape.fullmatch(value.upper()):
+            return ""
+        fits = [v for v in self._seen if shape.fullmatch(v) and value.upper() in v]
+        return (f"The field's example was {example!r}, but it now holds {value!r}, which does not look like it."
+                + (f" You read {fits[-1]!r} earlier: type that." if fits else ""))
+
     def _recall(self, els: list[dict]) -> list[str]:
         """Values read on earlier screens that fit an empty field's example ("NW-000000")."""
         out = []
         for i, e in enumerate(els, 1):
             hint = _name(e)
-            if e.get("role") != "TextBox" or not re.fullmatch(r"[A-Za-z#]*[-#]?(0{3,}|1234\d*|[X#]{4,})", hint):
+            shape = self._shape(hint)
+            if e.get("role") != "TextBox" or not shape:
                 continue
-            shape = re.compile("".join(r"\d" if ch in "0123456789X#" else re.escape(ch) for ch in hint.upper()))
             fits = [(v, line) for v, line in self._seen.items() if shape.fullmatch(v) and v != hint.upper()]
             if fits:
                 out.append(f"Field [{i}] {hint!r} takes a value like one you read earlier: "

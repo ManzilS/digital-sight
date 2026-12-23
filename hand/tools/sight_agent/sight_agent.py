@@ -340,7 +340,9 @@ class ListOpeners:
         if clicked and prev_els is not None:
             for o in self._open:
                 o[2] = o[2] or not self._at(o[0], clicked)
+            stayed = sum(any(self._at(p, e) and p.get("label") == e.get("label") for e in els) for p in prev_els)
             if (len(self._new(clicked, prev_els, els)) >= 3 and any(self._at(clicked, e) for e in els)
+                    and stayed * 2 >= len(prev_els)  # else another page came, not a list
                     and not any(self._at(o[0], clicked) for o in self._open)):
                 self._open.append([clicked, prev_els, False])
                 if not self.knows(clicked):

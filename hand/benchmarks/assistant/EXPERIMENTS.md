@@ -1256,4 +1256,45 @@ The 7 failures:
   name (start of the window title) is never "the control your task asks for"; screens are told apart by their
   words, not by day numbers (the event form was taken for the month and "18" advised against); "stop at the X
   page" is pointed out on that page; a row cut by the edge no longer turns off one line per row (E47).
-- Evidence: unit tests. Bench: pending.
+- Evidence: unit tests, and the bench below.
+- Result (2026-12-23, e4b, code 150c8b9): **development seeds 51/60, down from 54**; flights tuned 5/5 (4).
+
+| task | E46-E48 | with E49 |
+|---|---:|---:|
+| flights | 9/10 | 10/10 |
+| calendar | 7/10 | 8/10 |
+| store | 9/10 | 9/10 |
+| return from email | 9/10 | 7/10 |
+| appointment lookup | 10/10 | 8/10 |
+| archive | 10/10 | 9/10 |
+
+  Helped where aimed (flights 15/15 with the tuned seeds). A swing of three between runs of 60 is within what
+  chance gives, but two of the nine failures had a wrong hint of ours in them:
+- Lookup seed 10: "your task asks for this: 'Reply'", from the words 'reply with action "done"'. E51.
+- Returns seed 10: "NW-552890" stood in the list also as the buttons "NW" and "552890", and 552890 was typed (E50);
+  then "Northwind Returns", the app the task names, was called a dead end. E51.
+- Calendar seed 6: never left the wrong screen, because "Back" no longer counted once it had been used. E51.
+- Calendar seed 8: "Please choose a date." came, the date was chosen, never saved again. E51.
+- Archive seed 11: "Archive" in the same batch as the click that opened the email hit the folder. E51.
+- Lookup seed 15 (took the email's date for the appointment, answered without a time): held back once. E51.
+- Store seed 8, returns seeds 8 and 12 (wrong email): the model's own.
+
+### E50 - Plain words of a sentence are no buttons (eye, `fallback.rs`)
+
+- Why: the detector boxes single words, and pieces of a line are kept on purpose so that links in a text stay
+  clickable. So "Your order NW-552890 is on its way" also gave the buttons "NW", "552890", "on", "its".
+- Change: a piece is dropped when its line is a sentence (two or more small words such as "is", "your") and
+  nothing sets it apart: same ink, same paper, neutral colour, no underline, no box, no wide gap beside it.
+- First version, for any line of four words without separators: **real links lost**, named 394 -> 382 of 512
+  (tuning pages) and 305 -> 295 of 415 (held out), e.g. "3 hours ago" on Hacker News. Narrowed as above.
+- Evidence: 60 saved bench frames of emails: pieces 50 -> 24, the rest mostly in item lists. Real pages, bench
+  pages and the 378 pages after a click: no element lost or gained.
+
+### E51 - No "done" too early, no wrong hints (harness)
+
+- Changes: "done" is held back once when the last Save was refused and not repeated, when something was changed
+  after the finishing click, or when a time is asked for and the answer has none; a batch stops when a click
+  changed the screen; a value typed into a field that shows an example must look like it; a known dead end is
+  not clicked again without a second thought; "Back" leaves a dead screen also when used before; an app named in
+  the task is never a dead end; an error in a frame counts as a message; a new page is not taken for a list.
+- Evidence: unit tests. E50 + E51 bench: pending.
