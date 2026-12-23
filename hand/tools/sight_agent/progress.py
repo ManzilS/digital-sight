@@ -273,10 +273,10 @@ class Progress:
                 + "epeat your click if you are sure.")
 
     def check_choice(self, el: dict | None) -> str | None:
-        """Once per task: a box is ticked that the task does not mention, while a word of the task is
+        """Twice per task at most: a box is ticked that the task does not mention, while a word of the task is
         nowhere on this screen. "Aria wired earbuds" was returned for "the headphones", from another
         order (returns, development seeds 8 and 12)."""
-        if not el or el.get("role") not in ("Checkbox", "Radio") or "choice" in self._warned:
+        if not el or el.get("role") not in ("Checkbox", "Radio") or "choice again" in self._warned:
             return None
 
         def stems(text: str) -> dict[str, str]:
@@ -288,10 +288,10 @@ class Progress:
         gone = [w for s, w in task.items() if s not in shown and len(w) >= 5]
         if not gone:
             return None
-        self._warned.add("choice")
+        self._warned.add("choice again" if "choice" in self._warned else "choice")
         return (f"not clicked: your task does not mention {_name(el)!r}. These words of your task are nowhere on "
-                f"this screen: {', '.join(repr(w) for w in gone[:4])}. If none of the choices is what the task "
-                "means, you opened the wrong one: go back and look for the right one. If it is, repeat your click.")
+                f"this screen: {', '.join(repr(w) for w in gone[:4])}. So this is probably the wrong one. Go back to "
+                f"where you found it and look for another one that mentions {gone[0]!r}.")
 
     def check_done(self, answer: str) -> str | None:
         """Why "done" is not believed yet, each reason once per task."""

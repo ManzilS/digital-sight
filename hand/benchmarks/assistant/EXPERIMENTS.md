@@ -1327,4 +1327,19 @@ The 7 failures:
   and is unused; ticking an item the task does not mention, while a word of the task is nowhere on screen, is
   questioned once.
 - Not touched: store seed 8 (raises the number after adding to the cart, the model's own).
+- Evidence: unit tests. **Bench (`5b063b6`): development seeds 6-15 55/60** (flights 10, calendar 8, store 9, returns 8,
+  lookup 10, archive 10), **tuned flights 4/5**. 53/60 before: within chance.
+- Lists: scrolled to the wanted time 18 of 18 times; median calendar trial 16 -> 12 actions. Lookup and archive, where
+  the stuck clicks were, 20/20.
+- **Harm: tuned flights seed 5.** The right flight ($219) was chosen, held back until the list was read, and the
+  note with it dropped as "did nothing"; it then took the $237 one. E53.
+- Did not help: returns seeds 8 and 12. Asked about the earbuds, the model repeated its click, as our own text
+  offered. E53.
+
+### E53 - Repairs to E52 (harness)
+
+- A note is dropped only after a click that did nothing, never when the click was held back. After an opened list
+  was scrolled, the last line says that the value is not chosen yet and which number chooses it (calendar seed 9
+  took it for set). The question about an unmentioned item says to look for another one, and is asked twice.
+- Not touched: calendar seed 10 (looked for a way to add an event under "Tasks", which counts as a decoy).
 - Evidence: unit tests. Bench: pending.

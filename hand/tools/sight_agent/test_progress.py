@@ -335,11 +335,12 @@ def test_a_known_dead_end_is_held_once_and_left_even_after_back_was_used():
     assert p.leave_now == 3
 
 
-def test_ticking_what_the_task_does_not_mention_is_questioned_once():
+def test_ticking_what_the_task_does_not_mention_is_questioned_twice():
     p = Progress("Return the headphones from my most recent Northwind order because they're defective.")
     lamp, buds = el("Checkbox", "Desk lamp", 200, 300), el("Checkbox", "Aria wired earbuds", 200, 340)
     p.look([el("TextLabel", "Northwind Returns", 200, 60), lamp, buds, el("Button", "Defective or damaged", 200, 400)])
     assert "'headphones'" in p.check_choice(buds)
+    assert "another one" in p.check_choice(buds)
     assert p.check_choice(buds) is None
     p = Progress("Return the headphones from my order.")
     right = el("Checkbox", "Aria wireless headphones", 200, 340)

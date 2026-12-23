@@ -284,13 +284,20 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
             obs = drop_browser_chrome(rig.observe())
             els, formatted = wb.select_and_format_scene(obs, prev_obs=prev_obs)
             openers.look(clicked, prev_els, els)
+            to_choose = ""
             want = (wb.wanted_option(clicked, els, thoughts[-1] if thoughts else "", task["prompt"])
                     if openers.knows(clicked) else None)
             if want:
                 obs, els, found = scroll_list_to(wb, rig, hwnd, title, obs, els, clicked, want)
                 els, formatted = wb.select_and_format_scene(obs, prev_obs=prev_obs)
                 if found:
-                    last = f"Done: the list is open and was scrolled to {want!r}. Click {want!r} in the list."
+                    last = f"Done: the list is open and was scrolled to {want!r}, which is not chosen yet."
+                    # "I have set the start time": it went on to the next list with this one open
+                    # (calendar, development seed 9)
+                    to_choose = next((f"{want!r} is not chosen yet. Click [{i}] {x.get('label')!r} to choose it."
+                                      for i, x in enumerate(els, 1)
+                                      if any(x is o for o in wb.open_list_options(clicked, els))
+                                      and wb.options_named(want, [x])), "")
                 log({"step": step, "list_scrolled_to": want, "found": found})
             prev_obs = obs
             clicked = None
@@ -302,9 +309,11 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     " -> Done" if corrected.startswith("Done") else " -> nothing moved")
                 if corrected.startswith("Done"):
                     dead.clear()
-            if last.startswith("NoEffect") and thoughts and acted_on_thought:
+            if last.startswith("NoEffect") and thoughts and acted_on_thought and dead:
                 # "The notes suggest clicking element 11": it followed its own dead ends instead of
                 # the hint (archive, development seed 6)
+                # Only after a click that did nothing: a choice held back until the list was read is right
+                # (flights, seed 5: the note with the cheapest flight was dropped, a dearer one taken).
                 thoughts.pop()
             acted_on_thought = False
             formatted = wb.mark_dead_clicks(formatted, dead)
@@ -319,7 +328,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 f"{(hint + chr(10)) if hint else ''}{news}{openers.left_open_line(els)}{confirmed}"
                 f"{wb.task_words(task['prompt'], els)}\n"
                 f"Webpage (SightBench):\n{formatted}"
-                f"{(chr(10) * 2 + 'Now: ' + progress.next_line) if progress.next_line else ''}"
+                f"{(chr(10) * 2 + 'Now: ' + (to_choose or progress.next_line)) if to_choose or progress.next_line else ''}"
             )
             (frames_dir / f"{stem}_s{step:02d}.txt").write_text(prompt, encoding="utf-8")
             if progress.leave_now:
@@ -339,7 +348,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
             thought = (reply.get("thought") or "")[:400]
             if thought:
                 thoughts.append(thought)
-                acted_on_thought = True
+                acted_on_thought = any(x.get("action") == "click" for x in reply.get("actions") or [])
             batch = wb.strip_premature_done(reply.get("actions") or [], els)
             finished = False
             for b_idx, act_item in enumerate(batch):
@@ -442,6 +451,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     a = req["do"] = "scroll"
                     act_item = {**act_item, "amount": -5}
                     entry["held"] = True
+                    acted_on_thought = False  # the choice stands, it only has to wait
                 if (a == "click" and openers.knows(e) and wb.open_list_under(e, els)
                         and not openers.left_open(e)):
                     # E22: clicking a Dropdown whose list is open only closes it (calendar run
