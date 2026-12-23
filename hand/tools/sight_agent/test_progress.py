@@ -96,16 +96,19 @@ def flights(first, n=6):
 def test_choosing_the_cheapest_waits_until_the_list_was_seen():
     p = Progress("Select the cheapest nonstop flight.")
     p.look(flights(1), 780)
-    assert "Scroll down first" in p.hold(flights(1)[2])
-    assert p.hold(el("Button", "Price")) is None  # only rows of the list wait
+    assert p.hold(flights(1)[2])
+    assert not p.hold(el("Button", "Price"))  # only rows of the list wait
     p.acted("scroll", "", "Done", -5)
     text, _ = p.look(flights(5), 1200)  # room below: the end
     assert "out of view" in text and "AB100, $490.00" in text and "AB500" not in text
     assert "Select" not in text.split("out of view")[1]
-    assert p.hold(flights(5)[2]) is None
+    assert not p.hold(flights(5)[2])
+    p.acted("scroll", "", "Done", 5)
+    p.look(flights(1), 780)  # back up to the row it chose: the list is known now
+    assert not p.hold(flights(1)[2])
     q = Progress("Archive the email from Dana.")
     q.look(flights(1), 780)
-    assert q.hold(flights(1)[2]) is None
+    assert not q.hold(flights(1)[2])
 
 
 def test_a_dead_end_is_left_and_remembered():
@@ -138,3 +141,40 @@ def test_a_screen_where_something_worked_is_no_dead_end():
         assert "Leave it" not in p.look(form)[0]
     p.acted("click", "Back", "Done")
     assert "led to a screen" not in p.look(home)[0]
+
+
+def test_a_dead_screen_is_left_when_the_advice_goes_unheeded():
+    p = Progress("Add an event on the 18th.")
+    p.look([el("Button", str(k), 100 + 30 * k, 300) for k in range(1, 20)])
+    p.acted("click", "18", "Done")
+    p.look(EVENT)
+    left = []
+    for _ in range(5):
+        p.acted("click", "Month", "NoEffect")
+        p.look(EVENT)
+        left.append(p.leave_now)
+    assert left == [None, None, None, 4, 4]
+
+
+def test_a_stuck_screen_with_the_tasks_own_control_is_no_dead_end():
+    inbox = [el("Button", "Archive", 20, 150)] + [el("TextLabel", f"Mail number {k}", 300, 40 * k) for k in range(1, 9)]
+    mail = [el("Button", "Archive", 20, 150), el("Button", "Back to inbox", 300, 90), el("Button", "Reply", 300, 130),
+            el("Button", "Archive", 380, 130), el("Button", "48 hours", 300, 300)]
+    p = Progress("Archive the flash-sale email.")
+    p.look(inbox)
+    p.acted("click", "Mail number 4", "Done")
+    p.look(mail)
+    for _ in range(4):
+        p.acted("click", "48 hours", "NoEffect")
+        text, _ = p.look(mail)
+    assert "[4] 'Archive'" in text and "[1]" not in text and "Leave it" not in text and p.leave_now is None
+
+
+def test_a_similar_name_is_questioned_once():
+    shop = [el("Button", "Trailrunner 2 Pro", 300, 100), el("Button", "Trailrunner", 300, 200),
+            el("TextLabel", "Trailrunner 2", 300, 300), el("Button", "Trailrunner 2 Everyday $119", 290, 290, 300, 80)]
+    p = Progress("Add two pairs of the Trailrunner 2 running shoes to my cart.")
+    p.look(shop)
+    assert "[3]" in p.check_name(shop[0]) and p.check_name(shop[0]) is None
+    assert "[3]" in p.check_name(shop[1])
+    assert p.check_name(shop[2]) is None and p.check_name(shop[3]) is None

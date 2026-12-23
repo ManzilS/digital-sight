@@ -238,7 +238,13 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 f"Webpage (SightBench):\n{formatted}"
             )
             (frames_dir / f"{stem}_s{step:02d}.txt").write_text(prompt, encoding="utf-8")
-            reply, raw, took = model.ask(prompt, gate_mode=active_gate_mode)
+            if progress.leave_now:
+                # told twice to leave a screen where nothing works, the model stayed (calendar,
+                # development seeds 12 and 15: up to 13 steps on another event's page)
+                reply, raw, took = {"thought": "", "actions": [
+                    {"action": "click", "element": progress.leave_now}]}, "", 0.0
+            else:
+                reply, raw, took = model.ask(prompt, gate_mode=active_gate_mode)
             if reply is None:
                 run["invalid"] += 1
                 last = "invalid JSON reply (keep thought brief)"
@@ -247,7 +253,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 log(entry)
                 continue
             thought = (reply.get("thought") or "")[:400]
-            thoughts.append(thought)
+            if thought:
+                thoughts.append(thought)
             batch = wb.strip_premature_done(reply.get("actions") or [], els)
             finished = False
             for b_idx, act_item in enumerate(batch):
@@ -260,6 +267,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     "thought": thought if b_idx == 0 else "",
                     "frame": f"{stem}_s{step:02d}.jpg",
                 }
+                if progress.leave_now:
+                    entry["by_harness"] = "left a dead screen"
                 if a in ("done", "give_up"):
                     run["actions"].append(entry)
                     log(entry)
@@ -302,15 +311,20 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     req["replace"] = "target" in req  # a named field: its old text is replaced
                 if a == "key":
                     req["keys"] = act_item.get("keys") or ""
-                wait = progress.hold(e) if a == "click" else None
+                wait = progress.check_name(e) if a == "click" else None
                 if wait:
                     last = wait
                     entry["held"] = True
                     entry["hand_status"] = "NotSent"
-                    history.append(f"click {(e or {}).get('label')!r} -> not sent, the list goes on below")
+                    history.append(f"click {(e or {}).get('label')!r} -> not sent, similar name")
                     run["actions"].append(entry)
                     log(entry)
                     break
+                if a == "click" and progress.hold(e):
+                    # the whole list is needed before one row is chosen: scroll it instead
+                    a = req["do"] = "scroll"
+                    act_item = {**act_item, "amount": -5}
+                    entry["held"] = True
                 if a == "click" and e and e.get("role") == "Dropdown" and wb.open_list_under(e, els):
                     # E22: clicking a Dropdown whose list is open only closes it (calendar run
                     # 2026-12-22_0648 t2 re-clicked "Choose start time" 9 times), so scroll the
@@ -360,6 +374,10 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 entry["hand_status"] = st
                 entry["hand_detail"] = detail_txt
                 last = f"{st}: {detail_txt}"
+                if entry.get("held"):
+                    bail_batch = True
+                    last += (" (not clicked: the list went on below the window and all of it must be compared"
+                             " first, so it was scrolled down; choose when its end is on screen)")
                 if entry.get("reclick_scrolled"):
                     bail_batch = True
                     last += (" (its list was already open, so instead of closing it the list was"

@@ -60,19 +60,48 @@ def same_place_share(prev: list[dict], cur: list[dict]) -> float:
     return kept / len(once)
 
 
-def task_words(task: str, els: list[dict]) -> str:
-    """Where the task's own words stand on screen, exactly. A small model asked for "Trailrunner 2"
-    picked the button "Trailrunner"; of labels inside one another only the longest is named."""
-    said = " " + re.sub(r"[^a-z0-9]+", " ", task.lower()) + " "
+def _words(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+
+def _named_in(task: str, els: list[dict]) -> list[tuple[str, int, str]]:
+    """(words, number, label) of the labels of two or more words that the task says exactly."""
+    said = f" {_words(task)} "
     hits: list[tuple[str, int, str]] = []
     for i, e in enumerate(els, 1):
         n = _name(e)
-        key = re.sub(r"[^a-z0-9]+", " ", n.lower()).strip()
+        key = _words(n)
         if len(key) >= 5 and " " in key and not e.get("_synthetic") and f" {key} " in said:
             hits.append((key, i, n))
-    if not hits or len(hits) > 6:
+    if len(hits) > 6:
+        return []
+    return [h for h in hits if not any(h[0] != o[0] and h[0] in o[0] for o in hits)]
+
+
+def near_miss(task: str, el: dict | None, els: list[dict]) -> tuple[int, str] | None:
+    """The element the task names exactly, when `el` only has a similar name: "Trailrunner 2 Pro"
+    or "Trailrunner" for "Trailrunner 2" (store, development seeds 13 and 14)."""
+    key = _words(_name(el)) if el else ""
+    if len(key) < 5:
+        return None
+    named = _named_in(task, els)
+    if any(key == h for h, _, _ in named):
+        return None
+    for h, i, n in named:
+        c, b = els[i - 1]["bounds"], el["bounds"]
+        inside = (b["x"] <= c["x"] + c["width"] / 2 <= b["x"] + b["width"]
+                  and b["y"] <= c["y"] + c["height"] / 2 <= b["y"] + b["height"])
+        if not inside and (f" {h} " in f" {key} " or f" {key} " in f" {h} "):
+            return i, n
+    return None
+
+
+def task_words(task: str, els: list[dict]) -> str:
+    """Where the task's own words stand on screen, exactly. A small model asked for "Trailrunner 2"
+    picked the button "Trailrunner"; of labels inside one another only the longest is named."""
+    best = _named_in(task, els)
+    if not best:
         return ""
-    best = [h for h in hits if not any(h[0] != o[0] and h[0] in o[0] for o in hits)]
     return "Words of your task on this screen, exactly: " + ", ".join(f"[{i}] {n!r}" for _, i, n in best) + ".\n"
 
 
@@ -130,10 +159,17 @@ class Progress:
     """Follows one task. Call `acted` after each action and `look` with each new element list."""
 
     STUCK_AFTER = 2  # actions in a row that changed nothing
-    MAX_HOLDS = 2  # per task, in case the list is not what is being compared
+    MAX_HOLDS = 6  # per task, in case the list is not what is being compared
+    LEAVE_AFTER = 2  # times the advice to leave a dead screen may go unheeded
 
     def __init__(self, task: str = "") -> None:
+        self._task = task
         self._compare = bool(_COMPARE.search(task))
+        self._surveyed = False  # the end of the list on this page was seen
+        self._warned: set[str] = set()  # near misses already pointed out
+        self._told_leave = 0
+        self.leave_now: int | None = None  # number of the control that leaves a dead screen
+        self._before: list[dict] = []  # the screen before this one
         self._more_below = False
         self._holds = 0
         self._rows: list[str] = []  # table rows read on this page, also those scrolled away
@@ -152,15 +188,32 @@ class Progress:
         if self._prev is not None and label and action in ("click", "double_click"):
             self._screen(self._prev)[1].add(_key(label))
 
-    def hold(self, el: dict | None) -> str | None:
-        """Why a click should wait: the task compares items, the list goes on below the window and
-        the click picks a row of it. The note alone was ignored (flights `2026-12-22_1803` t3, t5)."""
+    def hold(self, el: dict | None) -> bool:
+        """True when a click should wait: the task compares items, the list goes on below the window
+        and the click picks a row of it. The caller scrolls the list instead: told to scroll, the
+        model repeated its click until the hold ran out (flights, development seeds 6 and 10)."""
         if not (el and self._compare and self._more_below and self._holds < self.MAX_HOLDS
                 and str(el.get("group") or "").startswith("table-row")):
-            return None
+            return False
         self._holds += 1
-        return ("not clicked: the list goes on below the window and the task needs all of it compared. "
-                "Scroll down first, then choose.")
+        return True
+
+    def check_name(self, el: dict | None) -> str | None:
+        """Once per label: the click goes to a name that only resembles the one in the task."""
+        hit = near_miss(self._task, el, self._prev or [])
+        if not hit or _key(_name(el)) in self._warned:
+            return None
+        self._warned.add(_key(_name(el)))
+        return (f"not clicked: you chose {_name(el)!r}, but the task says {hit[1]!r}, which is [{hit[0]}]. "
+                f"These are different things. Click [{hit[0]}], or repeat your click if you are sure.")
+
+    def _task_controls(self, els: list[dict]) -> list[tuple[int, str]]:
+        """Unused controls named after a word of the task that the screen before did not have."""
+        said = f" {_words(self._task)} "
+        return [(i, n) for i, n in self.untried(els, limit=50)
+                if len(_words(n)) >= 4 and f" {_words(n)} " in said
+                and els[i - 1].get("role") != "TextBox"
+                and not any(_near(els[i - 1], p) and _key(_name(p)) == _key(n) for p in self._before)]
 
     def _screen(self, els: list[dict]) -> tuple[set[str], set[str], set[str]]:
         labels = {_key(_name(e)) for e in _real(els)}
@@ -177,6 +230,7 @@ class Progress:
         self._prev, self._acts = els, []
         lines: list[str] = []
         last = None
+        self.leave_now = None
         if prev is not None and acts:
             still = min(same_place_share(prev, els), same_place_share(els, prev))
             changes = label_changes(prev, els) if still >= 0.5 else []
@@ -186,6 +240,9 @@ class Progress:
                 self._bottom_reached = False
                 self._rows = []
                 self._useful = False
+                self._surveyed = False
+                self._told_leave = 0
+                self._before = prev
                 came_by_click = action in ("click", "double_click") and label and not _LEAVE.search(label)
                 self._came = (self._screen(prev)[2], label) if came_by_click else None
             elif still < 0.5:
@@ -210,9 +267,17 @@ class Progress:
         if self._idle >= self.STUCK_AFTER:
             rest = self.untried(els)
             leave = [(i, n) for i, n in rest if _LEAVE.search(n)]
-            if self._came and not self._useful:
+            asked = self._task_controls(els)
+            if self._came and not self._useful and not asked:
                 self._came[0].add(self._came[1])
-            if leave and not self._useful:
+            if asked:
+                # the opened email's own Archive button stood unused while its text was clicked
+                lines.append("What you are doing has no effect. Your task asks for this, and you have not used it "
+                             "yet: " + ", ".join(f"[{i}] {n!r}" for i, n in asked[:3]) + ".")
+            elif leave and not self._useful:
+                self._told_leave += 1
+                if self._told_leave > self.LEAVE_AFTER:
+                    self.leave_now = leave[0][0]
                 lines.append(f"Nothing works on this screen, so it is probably the wrong one. Leave it with "
                              f"[{leave[0][0]}] {leave[0][1]!r} and take another way.")
             elif rest:
@@ -229,11 +294,17 @@ class Progress:
             gone = [r for r in self._rows if not any(_reads_same(r, h) for h in rows)]
             if gone and rows:
                 lines.append("Rows of this list you already read, now out of view: " + " | ".join(gone[:12])
-                             + ". Compare them too.")
+                             + ". Compare them too"
+                             + (", you have now seen the whole list; scroll back up if you choose one of these."
+                                if self._surveyed else "."))
             self._rows = gone + rows
         lines += self._recall(els)
         self._remember(els)
         self._more_below = bool(window_bottom and not self._bottom_reached and self.cut_off(els, window_bottom))
+        if self._compare and table_rows(els) and not self._more_below and self._rows:
+            self._surveyed = True
+        if self._surveyed:
+            self._more_below = False
         if self._more_below:
             lines.append("The page goes on below the window. Scroll down before you compare items or "
                          "decide that something is missing.")

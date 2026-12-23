@@ -1038,7 +1038,7 @@ Reading state got much better; naming links on real sites did not move. Bench: r
   ("cheapest", "latest", ...) and the list goes on below, a click on one of its rows is held back, at
   most twice per task, and rows that scrolled away stay in the prompt.
 - Evidence: unit tests. (The first version of (3) took two flights for one row; rows now need equal
-  numbers.) Bench: pending.
+  numbers.) Bench: see the result of E41 - E43 below.
 
 ### E42 - A switch read from pixels names the detector's nameless one (eye)
 
@@ -1047,7 +1047,7 @@ Reading state got much better; naming links on real sites did not move. Bench: r
 - Change: the two are merged. A tall "Button" of three or more lines with a switch in it is a form
   section and no longer takes the captions inside.
 - Evidence: 15 variants, off and on, in one session and alone: 53/60 before, 60/60 after. DOM eval on
-  all four page sets and the eye bench: unchanged. Bench: pending.
+  all four page sets and the eye bench: unchanged. Bench: see the result of E41 - E43 below.
 
 ### E43 - The items of one list get one role (eye)
 
@@ -1056,7 +1056,7 @@ Reading state got much better; naming links on real sites did not move. Bench: r
   third were, else all plain text. A text field "found" between two row dividers goes. A first version
   that compared the detector's boxes changed nothing (they are too loose); this one uses the text lines.
 - Evidence: inboxes with one role for all emails, 15 lossless variants: 7 before, 14 after. DOM eval and
-  eye bench unchanged (neither scores this). Bench: pending.
+  eye bench unchanged (neither scores this). Bench: see the result of E41 - E43 below.
 
 ### Not the cause: how the inbox is shown to gemma-4-e4b (returns, offline)
 
@@ -1069,3 +1069,70 @@ First step of returns replayed from 15 saved prompts (tuned and development seed
 
 For the small model none of it helps clearly; the wrong email is its own choice. The larger one does
 better and seems to gain from equal roles, on 15 prompts only.
+
+### Result: E41 - E43 (2026-12-22 19:27-21:40, at `407ef60`)
+
+Runs `1927`, `1937`, `1939` (seeds 1-5), `1943`-`2035` (development seeds 6-15), `2040`-`2107` (12B). The
+"before" column is `a82baa8` for seeds 1-5 and `fe5798f` (E34 - E38) for seeds 6-15.
+
+| Task | Seeds | e4b before | e4b now | 12b-qat now |
+|---|---|---:|---:|---:|
+| calendar | 1-5 | 2/5 | 5/5 | |
+| auto-reply | 1-5 | 4/5 | 5/5 | |
+| flights | 1-5 | 3/5 | 2/5 | |
+| calendar | 6-15 | 8/10 | 5/10 | 9/10 |
+| flights | 6-15 | 7/10 | 7/10 | 6/10 |
+| returns | 6-15 | 5/10 | 8/10 | 9/10 |
+| lookup | 6-15 | 9/10 | 9/10 | |
+| store | 6-15 | 6/10 | 7/10 | |
+| archive | 6-15 | 8/10 | 9/10 | |
+| **six tasks** | 6-15 | **43/60** | **45/60** | |
+
+Within noise overall. Returns and calendar 1-5 rose, calendar 6-15 fell. Average time per task, 12B against
+e4b: calendar 289 s / 147 s, returns 77 / 52, flights 82 / 54.
+
+Causes, from the frames:
+
+- Calendar seed 8: the detector's box for "12:30 PM" was twice as wide as its list, so the scroll
+  went beside the list, 14 times. Seeds 7 and 10: "18" was named "Menu" (picked) and "Minimize" (month view).
+  Seeds 12 and 15: up to 13 steps on another event's page with "leave it with Back" in the prompt.
+- Flights seeds 6 and 10 failed for both models: the held click was repeated until the hold ran out.
+- Archive seed 15: the E41 dead-end rule sent the model away from the right email, whose own Archive
+  button was unused. **A fault of E41.**
+- Store seeds 13 and 14: "Trailrunner 2 Pro" and "Trailrunner" clicked with "Trailrunner 2" named in the
+  prompt. Seed 8: one added, then the quantity raised to 2 without adding again.
+
+### E44 - Numbers in cells, no icon names on numbers, list items as wide as their list (eye)
+
+- Change: (1) in an empty box the first line of ink is located and read in two crops, which must agree
+  on the digits; (2) an icon guess no longer replaces a two-digit number; (3) an item much wider than the
+  list it stands in is cut back to the shared edge, and words of the page behind it leave its name.
+- Evidence, 15 calendar variants, 90 lossless Firefox renders (new test):
+
+| | before | after |
+|---|---:|---:|
+| month view, days named | 375/455 | 454/455 |
+| form, days named | 453/455 | 454/455 |
+| form with a day picked, days named | 449/455 | 454/455 |
+| the picked day known as picked | 11/15 | 15/15 |
+| open time list, options named and centred on themselves | 313/319 | 316/319 |
+
+  Switch test 60/60, inboxes 14/15, eye bench, DOM eval on all four page sets and false controls: unchanged.
+  So this does nothing for the real sites in the sample; they have few numbered boxes. Bench: pending.
+
+### E45 - The harness acts where advice was ignored (harness)
+
+- Change: (1) a click held because the list goes on scrolls the list, up to 6 times, until its end was
+  seen; (2) on a stuck screen, an unused control named after a word of the task is pointed out and the
+  screen is not called a dead end; (3) after the advice to leave a dead screen went unheeded twice, the
+  harness clicks its "Back" itself (logged as `by_harness`); (4) a click on a name that only resembles the
+  exact one in the task is questioned once.
+- Note: (1) and (3) are the harness acting, not the model. They use only what the eye saw and no
+  knowledge of the task's answer.
+- Evidence: unit tests. Bench: pending.
+
+### Tried and not built: the model checks itself before "done" (offline)
+
+102 saved final prompts (60 of 198 passes, all 42 failures; seeds 1-15) with a request to compare each part
+of the task with the screen first. gemma-4-e4b kept 36 of 42 wrong finishes and reopened 1 of 60 right
+ones. It repeats its earlier claim, even with "Added 2 x Trailrunner 2 Pro" on screen.

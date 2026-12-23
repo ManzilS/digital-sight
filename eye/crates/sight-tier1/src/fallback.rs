@@ -390,6 +390,58 @@ pub(crate) fn analyze_structural_and_fuse(
             }
         }
 
+        // A number anywhere in an empty box, not only in its middle: a month view writes the day
+        // in the corner of its cell. Two crops round the ink itself must read the same digits.
+        let mut views: Vec<(usize, BoundingBox)> = Vec::new();
+        for (c_idx, (b, role, _, _)) in controls.iter().enumerate() {
+            if suppressed_controls[c_idx]
+                || !unread(&control_spans[c_idx], b)
+                || !matches!(role, ElementRole::Icon | ElementRole::Button)
+                || !(20.0..=220.0).contains(&b.width)
+                || !(20.0..=110.0).contains(&b.height)
+            {
+                continue;
+            }
+            let Some(ink) = first_ink_line(frame, *b) else {
+                continue;
+            };
+            for (px, py) in [(3.0, 2.0), (5.0, 4.0)] {
+                if let Ok(v) = BoundingBox::new(
+                    ink.x - px,
+                    ink.y - py,
+                    ink.width + 2.0 * px,
+                    ink.height + 2.0 * py,
+                ) {
+                    views.push((c_idx, v));
+                }
+            }
+        }
+        let mut reads: std::collections::BTreeMap<usize, Vec<(String, f32, BoundingBox)>> =
+            Default::default();
+        for (c_idx, view) in &views {
+            for span in ocr
+                .recognize_boxes(frame, std::slice::from_ref(view))
+                .into_iter()
+                .flatten()
+            {
+                let text = span.text.trim_matches(|c: char| !c.is_alphanumeric());
+                if (1..=3).contains(&text.len()) && text.chars().all(|c| c.is_ascii_digit()) {
+                    reads.entry(*c_idx).or_default().push((
+                        text.to_string(),
+                        span.confidence,
+                        *view,
+                    ));
+                }
+            }
+        }
+        for (c_idx, r) in reads {
+            if r.len() == 2 && r[0].0 == r[1].0 && r[0].1.max(r[1].1) >= INNER_READ_MIN_CONF_DIGITS
+            {
+                control_spans[c_idx].clear();
+                control_spans[c_idx].push((r[0].2, r[0].0.clone(), r[0].1.max(r[1].1)));
+            }
+        }
+
         // Text links and buttons that got no words: the text detector boxes a nav bar or a byline
         // as one line, which fits none of the controls on it. Read each control's own box.
         // Without this they were named after the icon their letters resembled ("Communities"
@@ -694,7 +746,10 @@ pub(crate) fn analyze_structural_and_fuse(
                 .all(|(b, _, _)| span_inside_control(b, &bounds))
             && label.as_deref().is_some_and(|l| {
                 let trimmed = l.trim();
-                trimmed.chars().count() <= 2 && compact_alnum(trimmed).chars().count() <= 2
+                trimmed.chars().count() <= 2
+                    && compact_alnum(trimmed).chars().count() <= 2
+                    // no icon looks like "18": the picked day of a calendar became "Close"
+                    && !(trimmed.len() == 2 && trimmed.chars().all(|c| c.is_ascii_digit()))
             });
         if (label.is_none() || glyph_read_as_text)
             && matches!(role, ElementRole::Icon | ElementRole::Button)
@@ -1484,6 +1539,7 @@ pub(crate) fn analyze_structural_and_fuse(
     mark_selected_in_group(&mut deduped, frame, &rects);
     mark_selected_box_in_row(&mut deduped, &rects);
     level_roles_in_lists(&mut deduped, &text_lines, &rects);
+    trim_wide_list_items(&mut deduped, &text_lines);
 
     deduped.sort_by(|a, b| {
         b.confidence
@@ -1495,6 +1551,138 @@ pub(crate) fn analyze_structural_and_fuse(
     deduped.truncate(MAX_OUTPUT_ELEMENTS);
 
     deduped
+}
+
+/// The first line of ink in a box: the bounds of its topmost small marks that do not touch the
+/// box's edge. `None` when that line is not the size of a short number.
+fn first_ink_line(frame: RawFrameView<'_>, b: BoundingBox) -> Option<BoundingBox> {
+    let b = b.clamp_to_frame(frame.width, frame.height)?;
+    let (x0, y0) = (b.x as usize + 2, b.y as usize + 2);
+    let (w, h) = (
+        (b.width as usize).checked_sub(4)?,
+        (b.height as usize).checked_sub(4)?,
+    );
+    if w < 8 || h < 8 {
+        return None;
+    }
+    let px: Vec<i32> = (0..w * h)
+        .map(|i| {
+            let [r, g, b, _] = frame.rgba_at((x0 + i % w) as u32, (y0 + i / w) as u32);
+            (299 * r as i32 + 587 * g as i32 + 114 * b as i32) / 1000
+        })
+        .collect();
+    let mut sorted = px.clone();
+    sorted.sort_unstable();
+    let bg = sorted[sorted.len() / 2];
+    let mut seen = vec![false; w * h];
+    let mut marks: Vec<[usize; 4]> = Vec::new();
+    for start in 0..w * h {
+        if seen[start] || (px[start] - bg).abs() < 45 {
+            continue;
+        }
+        let mut m = [start % w, start / w, start % w, start / w];
+        let mut todo = vec![start];
+        seen[start] = true;
+        while let Some(i) = todo.pop() {
+            let (x, y) = (i % w, i / w);
+            m = [m[0].min(x), m[1].min(y), m[2].max(x), m[3].max(y)];
+            for ny in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                for nx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                    let j = ny * w + nx;
+                    if !seen[j] && (px[j] - bg).abs() >= 45 {
+                        seen[j] = true;
+                        todo.push(j);
+                    }
+                }
+            }
+        }
+        let edge = m[0] == 0 || m[1] == 0 || m[2] == w - 1 || m[3] == h - 1;
+        if !edge && m[3] - m[1] >= 5 {
+            marks.push(m);
+        }
+    }
+    let top = *marks.iter().min_by_key(|m| m[1])?;
+    let line = marks
+        .iter()
+        .filter(|m| m[1] <= top[3] && m[3] >= top[1])
+        .fold(top, |a, m| {
+            [
+                a[0].min(m[0]),
+                a[1].min(m[1]),
+                a[2].max(m[2]),
+                a[3].max(m[3]),
+            ]
+        });
+    let (lw, lh) = (line[2] - line[0] + 1, line[3] - line[1] + 1);
+    if !(7..=26).contains(&lh) || lw > lh * 3 {
+        return None;
+    }
+    BoundingBox::new(
+        (x0 + line[0]) as f32,
+        (y0 + line[1]) as f32,
+        lw as f32,
+        lh as f32,
+    )
+    .ok()
+}
+
+/// One item of an open list whose box runs far past the others' shared right edge is cut back to
+/// it. The detector gave "12:30 PM" twice the width of its list, so its centre lay beside the list
+/// and a scroll aimed at it moved nothing (calendar seed 8, 14 scrolls).
+fn trim_wide_list_items(elements: &mut [UiElement], lines: &[(BoundingBox, String)]) {
+    let item = |e: &UiElement| {
+        matches!(e.role, ElementRole::Button | ElementRole::TextLabel) && e.bounds.height <= 60.0
+    };
+    let mut cuts = Vec::new();
+    for (i, e) in elements.iter().enumerate() {
+        if !item(e) {
+            continue;
+        }
+        let b = e.bounds;
+        let mut rights: Vec<f32> = elements
+            .iter()
+            .enumerate()
+            .filter(|(j, o)| {
+                *j != i
+                    && item(o)
+                    && (o.bounds.x - b.x).abs() <= 8.0
+                    && (o.bounds.height - b.height).abs() <= 8.0
+                    && (o.bounds.center().1 - b.center().1).abs() <= b.height * 5.0
+                    && (o.bounds.center().1 - b.center().1).abs() >= b.height * 0.7
+            })
+            .map(|(_, o)| o.bounds.right())
+            .collect();
+        rights.sort_by(f32::total_cmp);
+        if rights.len() < 3 {
+            continue;
+        }
+        let edge = rights[rights.len() / 2];
+        let agree = rights.iter().filter(|r| (*r - edge).abs() <= 8.0).count();
+        // Its own words end before the edge; words past it are of the page behind the list
+        // ("ncel" of a covered Cancel button in "7:30 AM ncel").
+        let (own, behind): (Vec<_>, Vec<_>) = lines
+            .iter()
+            .filter(|(l, _)| b.contains(l.center().0, l.center().1))
+            .partition(|(l, _)| l.right() <= edge);
+        if agree >= 3
+            && agree * 3 >= rights.len() * 2
+            && b.right() > edge + 30.0
+            && !own.is_empty()
+            && behind.iter().all(|(l, _)| l.x >= edge - 14.0)
+        {
+            let name = (own.len() == 1 && !behind.is_empty()).then(|| own[0].1.clone());
+            cuts.push((i, edge, name));
+        }
+    }
+    for (i, edge, name) in cuts {
+        if name.is_some() {
+            elements[i].label = name;
+        }
+        let b = elements[i].bounds;
+        if let Ok(nb) = BoundingBox::new(b.x, b.y, edge - b.x, b.height) {
+            elements[i].bounds = nb;
+        }
+    }
 }
 
 /// Fill colour of a chip: the median luma and saturation of points just inside its edge,
@@ -3424,5 +3612,45 @@ mod list_role_tests {
         level_roles_in_lists(&mut els, &lines, &[]);
         assert_eq!(els[0].role, ElementRole::TextLabel);
         assert_eq!(els[1].role, ElementRole::Button);
+    }
+
+    #[test]
+    fn a_list_item_wider_than_its_list_is_cut_back() {
+        let at = |y: f32, w: f32| [268.0, y, w, 35.0];
+        let mut els = vec![
+            el(ElementRole::Button, "11:00 AM", at(523.0, 148.0)),
+            el(ElementRole::Button, "11:30 AM", at(556.0, 149.0)),
+            el(ElementRole::Button, "12:30 PM", at(622.0, 276.0)),
+            el(ElementRole::Button, "1:00 PM", at(656.0, 146.0)),
+            el(ElementRole::Button, "1:30 PM", at(688.0, 143.0)),
+        ];
+        let lines = [(
+            BoundingBox::new(280.0, 632.0, 60.0, 16.0).unwrap(),
+            "12:30 PM".to_string(),
+        )];
+        trim_wide_list_items(&mut els, &lines);
+        assert!((els[2].bounds.right() - 416.0).abs() <= 2.0);
+        assert_eq!(els[1].bounds.width, 149.0);
+    }
+
+    #[test]
+    fn the_number_in_a_cells_corner_is_found_and_its_border_is_not() {
+        let (w, h) = (140_u32, 80_u32);
+        let mut px = [30_u8, 30, 30, 255].repeat((w * h) as usize);
+        let mut fill = |x: u32, y: u32, fw: u32, fh: u32| {
+            for i in (y..y + fh).flat_map(|yy| (x..x + fw).map(move |xx| (yy * w + xx) * 4)) {
+                px[i as usize..i as usize + 3].copy_from_slice(&[230, 230, 230]);
+            }
+        };
+        fill(10, 10, 120, 1);
+        fill(10, 10, 1, 60);
+        fill(18, 18, 3, 11);
+        fill(24, 18, 6, 11);
+        let view = RawFrameView::new(w, h, &px).unwrap();
+        let ink = first_ink_line(view, BoundingBox::new(8.0, 8.0, 124.0, 64.0).unwrap()).unwrap();
+        assert_eq!(
+            (ink.x, ink.y, ink.width, ink.height),
+            (18.0, 18.0, 12.0, 11.0)
+        );
     }
 }
