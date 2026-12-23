@@ -393,6 +393,25 @@ def _option_shape(text: str) -> str:
     return re.sub(r"(?<=0)[AP](?=M$)", "?", re.sub(r"\d+", "0", re.sub(r"\s+", "", text).upper()))
 
 
+def _values_like(shape: str, text: str) -> list[str]:
+    words = re.findall(r"[^\s,;()\"']+", text)
+    runs = [" ".join(words[i:i + n]).strip(".") for i in range(len(words)) for n in (1, 2, 3)]
+    return [r for r in dict.fromkeys(runs) if _option_shape(r) == shape]
+
+
+def already_chosen(control: dict, thought: str | None, task: str) -> bool:
+    """A list control that shows the value the task names, clicked to choose that same value: the
+    click only opens its list again. "5:30 PM" was set, and clicked 13 times more (calendar,
+    development seed 7)."""
+    label = control.get("label") or ""
+    shape = _option_shape(label)
+    if "0" not in shape or len(shape) < 3 or not _values_like(shape, task):
+        return False
+    here = _squash(label)
+    said = {_squash(v) for v in _values_like(shape, thought or "")}
+    return here in {_squash(v) for v in _values_like(shape, task)} and said == {here}
+
+
 def wanted_option(control: dict, els: list[dict], thought: str | None, task: str) -> str | None:
     """The value the open list of `control` has to be scrolled to: it looks like the options
     ("4:30 PM" among times), the thought or else the task names it, and it is neither among the
@@ -406,13 +425,8 @@ def wanted_option(control: dict, els: list[dict], thought: str | None, task: str
     chosen = {_squash(e.get("label")) for e in els if not any(e is o for o in options)}
     in_list = {_squash(o.get("label")) for o in options}
 
-    def values(text: str) -> list[str]:
-        words = re.findall(r"[^\s,;()\"']+", text)
-        runs = [" ".join(words[i:i + n]).strip(".") for i in range(len(words)) for n in (1, 2, 3)]
-        return [r for r in dict.fromkeys(runs) if _option_shape(r) == shape]
-
-    asked = values(task)
-    said = {_squash(v) for v in values(thought or "")}
+    asked = _values_like(shape, task)
+    said = {_squash(v) for v in _values_like(shape, thought or "")}
     left = [v for v in asked if _squash(v) not in chosen]
     pick = next((v for v in left if _squash(v) in said), left[0] if left else None)
     return pick if pick and _squash(pick) not in in_list else None

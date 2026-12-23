@@ -352,7 +352,12 @@ class Progress:
         def asked(n: str) -> bool:
             if n.isdigit():  # "size 10", "the 18th", but not the 30 of "4:30" or of "$30"
                 return bool(re.search(rf"(?<![\d$:.,]){n}(?!\d|[:.,]\d)", self._task))
-            return len(_words(n)) >= 4 and f" {_words(n)} " in said
+            if len(_words(n)) < 4 or f" {_words(n)} " not in said:
+                return False
+            # "Trailrunner" is not what "Trailrunner 2" asks for (store, development seed 14)
+            longer = rf"(?i:\b{re.escape(n.strip())})\s+(?:\d|[A-Z][a-z])"
+            uses = len(re.findall(rf"\b{re.escape(n.strip())}\b", self._task, re.I))
+            return not uses or len(re.findall(longer, self._task)) < uses
         return [(i, n) for i, n in self.untried(els, limit=50)
                 if asked(n) and not f"{_words(self._title)} ".startswith(f"{_words(n)} ")
                 and els[i - 1].get("role") != "TextBox"
@@ -477,6 +482,12 @@ class Progress:
             elif rest:
                 lines.append("What you are doing has no effect. Controls on this screen you have not used yet: "
                              + ", ".join(f"[{i}] {n!r}" for i, n in rest) + ".")
+        f = self._final
+        if f and f["refused"] and f["since"] and not self.next_line:
+            again = next((i for i, e in enumerate(els, 1) if _key(_name(e)) == _key(f["label"])), None)
+            if again:
+                self.next_line = (f"{f['label']!r} was not accepted before ({f['refused']!r}). If that is put right, "
+                                  f"click [{again}] {f['label']!r} again.")
         ends = self._screen(els)[2]
         if ends:
             rest = self.untried(els)

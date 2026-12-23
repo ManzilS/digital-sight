@@ -18,6 +18,7 @@ from sight_agent import (
     screen_fingerprint,
     strip_premature_done,
     wanted_option,
+    already_chosen,
 )
 
 
@@ -276,3 +277,11 @@ class OpenListUnderTest(unittest.TestCase):
         self.assertIn('[9] Button "Archive"', out)
         self.assertNotIn("[15]", out)
         self.assertIn("only text", out)
+
+    def test_a_list_that_shows_the_wanted_value_is_not_opened_again(self):
+        task = "Add an event from 4:30 PM to 5:30 PM."
+        end = _el("Button", 380, 470, 90, 38, "5:30 PM")
+        self.assertTrue(already_chosen(end, "I need to set the end time to 5:30 PM", task))
+        self.assertFalse(already_chosen(end, "The start time must be 4:30 PM", task))  # set wrongly: change it
+        self.assertFalse(already_chosen(_el("Button", 1, 1, 9, 9, "10:30 AM"), "I need 5:30 PM", task))
+        self.assertFalse(already_chosen(_el("Button", 1, 1, 9, 9, "Choose end time"), "I need 5:30 PM", task))

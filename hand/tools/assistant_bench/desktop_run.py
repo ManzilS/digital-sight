@@ -269,6 +269,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     clicked: dict | None = None  # the element of the last click
     last_click: str | None = None  # the last click that went through, for confirmation_line
     progress = wb.Progress(task["prompt"])  # what each action changed, and what is still untried
+    kept_values = 0  # clicks held back because the value was chosen already
+    early_choice = False  # the newest note chose a row before the whole list was read
     acted_on_thought = False  # the newest note belongs to the step just taken
     dead: dict[str, int] = {}  # label -> clicks in a row that had no effect, for mark_dead_clicks
     try:
@@ -315,6 +317,11 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 # Only after a click that did nothing: a choice held back until the list was read is right
                 # (flights, seed 5: the note with the cheapest flight was dropped, a dearer one taken).
                 thoughts.pop()
+            if early_choice and thoughts and not last.startswith("NoEffect"):
+                # new rows came into view: "SA142 for $237.00" was repeated with a $219 flight on screen
+                # (flights, seed 5). When nothing moved, the list was read and the choice stands.
+                thoughts.pop()
+            early_choice = False
             acted_on_thought = False
             formatted = wb.mark_dead_clicks(formatted, dead)
             formatted, gone_rows = progress.compared_rows(formatted, els)
@@ -438,6 +445,11 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     wait, why = progress.check_dead_end(e), "a dead end"
                 if not wait and a == "click":
                     wait, why = progress.check_choice(e), "not in the task"
+                chosen = a == "click" and openers.knows(e) and wb.already_chosen(e, thought, task["prompt"])
+                if not wait and chosen and not wb.open_list_under(e, els) and kept_values < 4:
+                    kept_values += 1
+                    wait, why = (f"not clicked: {e.get('label')!r} is already chosen here, a click would only open "
+                                 "its list again. Go on with the next part of the task."), "already chosen"
                 if wait:
                     last = wait
                     entry["held"] = True
@@ -451,8 +463,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     a = req["do"] = "scroll"
                     act_item = {**act_item, "amount": -5}
                     entry["held"] = True
-                    acted_on_thought = False  # the choice stands, it only has to wait
-                if (a == "click" and openers.knows(e) and wb.open_list_under(e, els)
+                    acted_on_thought, early_choice = False, bool(thought)
+                if (a == "click" and openers.knows(e) and wb.open_list_under(e, els) and not chosen
                         and not openers.left_open(e)):
                     # E22: clicking a Dropdown whose list is open only closes it (calendar run
                     # 2026-12-22_0648 t2 re-clicked "Choose start time" 9 times), so scroll the

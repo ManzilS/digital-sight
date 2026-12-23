@@ -395,3 +395,23 @@ def test_a_value_read_earlier_is_the_last_line_when_its_field_is_empty():
     p.acted("click", "Returns", "Done")
     p.look([el("TextBox", "NW-000000", 200, 200, 300), el("Button", "Find order", 510, 200), el("TextLabel", "Start", 9, 9)])
     assert "NW-173336" in p.next_line and p.next_line.endswith("Type it there.")
+
+
+def test_a_refused_save_is_asked_for_again_once_something_was_changed():
+    p = Progress("Add an event on the 18th.")
+    form = [el("Button", "17", 300, 200), el("Button", "18", 340, 200), el("Button", "Save event", 300, 500),
+            el("TextLabel", "Start time", 300, 400), el("TextLabel", "End time", 400, 400)]
+    said = [*form, el("TextLabel", "Please choose a date.", 300, 470)]
+    p.look(form)
+    p.acted("click", "Save event", "Done")
+    p.look(said)
+    p.acted("click", "18", "Done")
+    p.look(said)
+    assert "click [3] 'Save event' again" in p.next_line
+
+
+def test_a_shorter_name_is_not_what_the_task_asks_for():
+    p = Progress("Add the Trailrunner 2 in black to the cart.")
+    p.look([el("Button", "Shop", 20, 60)])
+    page = [el("Button", "Trailrunner", 200, 100), el("Button", "Black", 200, 200), el("Button", "Red", 300, 200)]
+    assert [n for _, n in p._task_controls(page)] == ["Black"]

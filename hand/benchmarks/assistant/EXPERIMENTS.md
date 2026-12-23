@@ -1379,4 +1379,18 @@ The 7 failures:
 - Changes: a name the task also uses on its own ("Northwind order") is not corrected; after a field was filled, the
   one button beside it is named; the value read earlier for an empty field, and the unused controls of a screen whose
   other ways led nowhere, stand last in the prompt.
-- Evidence: unit tests. E54 + E55 bench: pending.
+- Evidence: unit tests. **Bench, E54 + E55 (`f9d0427`): development seeds 6-15 56/60** (flights 10, calendar 9, store 9,
+  returns 8, lookup 10, archive 10), the best so far, within chance of 53 and 55. **Tuned flights 4/5.** The PC ran
+  nothing else.
+- Failures with a hint of ours in them: store seed 14 ("your task asks for 'Trailrunner'", for "Trailrunner 2");
+  tuned flights seed 5 (the note of a choice made before the list was read, kept since E53, held it to the $237
+  flight). Calendar seed 7: "5:30 PM" was set and clicked 13 more times; Save was not repeated after the date was
+  put right. E56. Returns seeds 8 and 12: the wrong mail, in every run so far.
+
+### E56 - A value that is set is left alone, Save is asked for again (harness)
+
+- Changes: a click on a list control that already shows the value being sought is held back (4 times at most), or
+  closes its list when open; once something was changed after a refused Save, the last line asks for Save again; a
+  name that the task only uses as part of a longer one is not suggested; a choice made before the list was read
+  loses its note when new rows came into view, and keeps it when nothing moved.
+- Evidence: unit tests. Bench: pending.

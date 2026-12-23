@@ -376,6 +376,7 @@ from sight_agent import (  # noqa: E402
     ListOpeners,  # noqa: F401  (for desktop_run.py)
     open_list_options,  # noqa: F401  (for desktop_run.py)
     options_named,  # noqa: F401  (for desktop_run.py)
+    already_chosen,  # noqa: F401  (for desktop_run.py)
     wanted_option,  # noqa: F401  (for desktop_run.py)
     open_list_under,
     parse_reply,
