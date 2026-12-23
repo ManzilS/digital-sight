@@ -2,6 +2,7 @@ pub mod cost;
 mod detector;
 mod fallback;
 mod incremental;
+mod links;
 mod ocr;
 mod ort_backend;
 mod rects;

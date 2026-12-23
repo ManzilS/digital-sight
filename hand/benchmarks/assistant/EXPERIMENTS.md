@@ -1342,4 +1342,41 @@ The 7 failures:
   was scrolled, the last line says that the value is not chosen yet and which number chooses it (calendar seed 9
   took it for set). The question about an unmentioned item says to look for another one, and is asked twice.
 - Not touched: calendar seed 10 (looked for a way to add an event under "Tasks", which counts as a decoy).
-- Evidence: unit tests. Bench: pending.
+- Evidence: unit tests. **Bench (`db1ee67`, three tasks only): tuned flights 5/5, calendar 9/10, returns 6/10** (8/10
+  before). Eye evaluations ran on the same PC at the time, so its timing was not clean.
+- **Returns did not improve.** Seed 8: asked twice, the model ticked the desk lamp and the earbuds. Seeds 7 and 13: our
+  own name check sent it from the "Northwind" mail to "Northwind Returns". Seeds 13 and 15: back and forth between the
+  mail and the empty field, with the number in a hint in the middle of the prompt. Calendar seed 6: opened the 18th
+  four times with "New event" unused. E55.
+
+### E54 - Links inside a line of text (eye, new `links.rs`; `ocr.rs`)
+
+- Why: the largest group of misses on real sites. Links in a text were not found ("mistral.ai", "gh-162540") or got a
+  piece of a word for a name ("olicy", "hours ago").
+- Change: a line that was read is cut into its words by the gaps between letters, choosing the gaps under which each
+  word is about as wide as its letters. Words in another ink or underlined, the items of "a | b | c" and "3 hours ago"
+  are links named with their exact words; one nothing was detected on is added when the sign is clear.
+  Second change: the pieces of a long line are joined over up to two letters misread at the cut ("government regu nent
+  regulations").
+- Tried on the way: taking the widest gaps as the spaces failed on most small text (the gap beside a "1" is as wide)
+  and gave 81.4%. Without the "clear sign" rule 32 of 75 added links were on nothing (code, list numbers, "in").
+
+| Saved pages | before (E50) | E54 |
+|---|---:|---:|
+| Real, tuning: named | 394/512 77.0% | 429/512 83.8% |
+| Real, tuning: found | 486/549 88.5% | 506/549 92.2% |
+| Real, held out: named | 305/415 73.5% | 311/415 74.9% |
+| Real, held out: found | 387/446 86.8% | 385/446 86.3% |
+| Our pages, seeds 1-5 / 101-110, named | 97.9% / 95.6% | 97.9% / 95.6% |
+
+- **Most of the gain is on Hacker News and GitHub, which are tuning pages; on held-out sites it is small** and found
+  fell by two.
+- Cost: added links on no control 12 of 50 (tuning), 19 of 33 (held out). Median time per page 0.10-0.14 s in all runs.
+  378 saved states after clicks: nothing lost or gained. False controls 9, ticked boxes 60/60, as before.
+
+### E55 - Two hints moved to the end, one wrong one gone (harness)
+
+- Changes: a name the task also uses on its own ("Northwind order") is not corrected; after a field was filled, the
+  one button beside it is named; the value read earlier for an empty field, and the unused controls of a screen whose
+  other ways led nowhere, stand last in the prompt.
+- Evidence: unit tests. E54 + E55 bench: pending.

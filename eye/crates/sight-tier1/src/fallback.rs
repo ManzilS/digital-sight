@@ -1541,6 +1541,7 @@ pub(crate) fn analyze_structural_and_fuse(
     level_roles_in_lists(&mut deduped, &text_lines, &rects);
     trim_wide_list_items(&mut deduped, &text_lines);
     drop_plain_words(&mut deduped, frame, &rects);
+    crate::links::add_links(&mut deduped, frame, &text_lines, &rects);
 
     deduped.sort_by(|a, b| {
         b.confidence

@@ -101,7 +101,12 @@ def near_miss(task: str, el: dict | None, els: list[dict]) -> tuple[int, str] | 
     named = _named_in(task, els)
     if any(key == h for h, _, _ in named):
         return None
+    said = f" {_words(task)} "
     for h, i, n in named:
+        # "my most recent Northwind order ... the Northwind Returns app": the task means both, and the
+        # mail from "Northwind" was the right click (returns, development seeds 7 and 13)
+        if f" {key} " in said.replace(f" {h} ", "  "):
+            continue
         c, b = els[i - 1]["bounds"], el["bounds"]
         inside = (b["x"] <= c["x"] + c["width"] / 2 <= b["x"] + b["width"]
                   and b["y"] <= c["y"] + c["height"] / 2 <= b["y"] + b["height"])
@@ -323,6 +328,22 @@ class Progress:
         elif self._final and not self._final["since"]:
             self._final["refused"] = next((m for m in messages if _REFUSED.search(m)), self._final["refused"])
 
+    @staticmethod
+    def _button_beside(field: str, prev: list[dict], els: list[dict]) -> str:
+        """The one button on the row of a field just filled (Search, Find, Go). The model clicked the
+        app's own name instead, which emptied the field (returns, development seed 7)."""
+        box = next((e["bounds"] for e in _real(prev) if e.get("role") == "TextBox" and _name(e) == field), None)
+        if not box:
+            return ""
+        right, mid = box["x"] + box["width"], box["y"] + box["height"] / 2
+        beside = [(i, _name(e)) for i, e in enumerate(els, 1)
+                  if e.get("role") in ("Button", "Icon", "Toggle") and not e.get("_synthetic") and _name(e)
+                  and -8 <= e["bounds"]["x"] - right <= 60
+                  and abs(e["bounds"]["y"] + e["bounds"]["height"] / 2 - mid) <= box["height"] / 2]
+        if len(beside) != 1 or _RISKY.search(beside[0][1]):
+            return ""
+        return f"the field is filled. The button beside it is [{beside[0][0]}] {beside[0][1]!r}."
+
     def _task_controls(self, els: list[dict]) -> list[tuple[int, str]]:
         """Unused controls named after a word of the task that the screen before did not have."""
         # 'reply with action "done"' does not ask for the Reply button
@@ -406,6 +427,8 @@ class Progress:
                 # list once more (calendar, development seeds 6 and 12)
                 last = f"Done: it worked, {real[0][0]!r} is now {real[0][1]!r}"
             self._follow_final(acts, still, messages, self._idle == 0)
+            if action == "type" and status == "Done" and still >= 0.5:
+                self.next_line = self._button_beside(label, prev, els)
             lines += [w for a, b in changes for w in [self._wrong_shape(a, b)] if w]
             if changes:
                 lines.append("Changed by your last action: "
@@ -460,6 +483,11 @@ class Progress:
             lines.append("You were on this screen before. " + ", ".join(repr(n) for n in sorted(ends))
                          + " led to a screen where nothing worked: do not click it again"
                          + (". Not used yet: " + ", ".join(f"[{i}] {n!r}" for i, n in rest) if rest else "") + ".")
+            worded = [(i, n) for i, n in rest if re.search(r"[A-Za-z]{3}", n)][:4]
+            if worded and not self.next_line:
+                # opened the 18th four times with "New event" beside it (calendar, development seed 6)
+                self.next_line = (f"{', '.join(repr(n) for n in sorted(ends)[:3])} did not help before. Try "
+                                  + " or ".join(f"[{i}] {n!r}" for i, n in worded) + ".")
         if self._stop_at and any(_words(_name(e)) == self._stop_at for e in _real(els)):
             lines.append(f"This is the {self._stop_at!r} page, where your task says to stop. If the rest of the "
                          "task is done, reply done now; do not go on to the next page.")
@@ -474,7 +502,11 @@ class Progress:
                              + (", you have now seen the whole list; scroll back up if you choose one of these."
                                 if self._surveyed else "."))
             self._rows = gone + rows
-        lines += self._recall(els)
+        recalled = self._recall(els)
+        lines += recalled
+        if len(recalled) == 1 and recalled[0].count(" (in ") == 1 and not self.next_line:
+            # went back and forth between the mail and the empty field (returns, seeds 13 and 15)
+            self.next_line = recalled[0] + " Type it there."
         self._remember(els)
         self._more_below = bool(window_bottom and not self._bottom_reached and self.cut_off(els, window_bottom))
         if self._compare and table_rows(els) and not self._more_below and self._rows:

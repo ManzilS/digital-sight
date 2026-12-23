@@ -367,3 +367,31 @@ def test_a_stuck_agent_gets_the_way_out_as_the_last_line():
         p.acted("click", "48-hour flash sale: up to 60% off", "NoEffect")
         p.look(mail)
     assert p.next_line.endswith("Click [2] 'Archive'.")
+
+
+def test_a_name_the_task_uses_on_its_own_is_not_corrected():
+    p = Progress("Return the headphones from my most recent Northwind order in the Northwind Returns app.")
+    mail, app = el("Button", "Northwind", 200, 100), el("Button", "Northwind Returns", 100, 800)
+    p.look([mail, app])
+    assert p.check_name(mail) is None
+    p = Progress("Add the Trailrunner 2 to the cart.")
+    p.look([el("Button", "Trailrunner", 200, 100), el("Button", "Trailrunner 2", 200, 300)])
+    assert "Trailrunner 2" in p.check_name(el("Button", "Trailrunner", 200, 100))
+
+
+def test_after_filling_a_field_the_button_beside_it_is_named():
+    p = Progress("Find my order.")
+    find = el("Button", "Find order", 510, 200)
+    form = [el("TextBox", "NW-000000", 200, 200, 300), find, el("Button", "Mail", 20, 800), el("Button", "Notes", 200, 800)]
+    p.look(form)
+    p.acted("type", "NW-000000", "Done")
+    p.look([el("TextBox", "NW-246644", 200, 200, 300), *form[1:]])
+    assert "[2] 'Find order'" in p.next_line
+
+
+def test_a_value_read_earlier_is_the_last_line_when_its_field_is_empty():
+    p = Progress("Return my order.")
+    p.look([el("TextLabel", "Your order NW-173336 is on its way.", 200, 100), el("Button", "Returns", 100, 800)])
+    p.acted("click", "Returns", "Done")
+    p.look([el("TextBox", "NW-000000", 200, 200, 300), el("Button", "Find order", 510, 200), el("TextLabel", "Start", 9, 9)])
+    assert "NW-173336" in p.next_line and p.next_line.endswith("Type it there.")

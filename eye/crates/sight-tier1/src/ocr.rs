@@ -617,22 +617,37 @@ pub(crate) fn stitch_overlapping_ocr_chunks(chunks: &[&str]) -> String {
             out.push_str(part);
             continue;
         }
-        // Deduplicate overlapping suffix/prefix (case-insensitive) of length 2..=24 chars.
-        let out_chars: Vec<char> = out.chars().collect();
+        // Deduplicate overlapping suffix/prefix (case-insensitive) of length 2..=24 chars. The cut
+        // runs through a letter, which is then misread on both sides ("government regu" + "nent
+        // regulations"), so up to two characters at the cut may be left out for a longer overlap.
+        let mut out_chars: Vec<char> = out.chars().collect();
         let part_chars: Vec<char> = part.chars().collect();
-        let max_k = out_chars.len().min(part_chars.len()).min(24);
-        let mut overlap = 0usize;
-        for k in (2..=max_k).rev() {
-            let tail = &out_chars[out_chars.len() - k..];
-            let head = &part_chars[..k];
-            if tail
-                .iter()
-                .zip(head.iter())
-                .all(|(a, b)| a.eq_ignore_ascii_case(b))
-            {
-                overlap = k;
-                break;
+        let mut best = (0usize, 0usize, 0usize); // (length, left out before the cut, after it)
+        for lost in 0..=2usize {
+            for extra in 0..=2usize {
+                if out_chars.len() < lost || part_chars.len() < extra {
+                    continue;
+                }
+                let end = out_chars.len() - lost;
+                let max_k = end.min(part_chars.len() - extra).min(24);
+                let least = if lost + extra == 0 { 2 } else { 4 };
+                let hit = (least..=max_k).rev().find(|&k| {
+                    out_chars[end - k..end]
+                        .iter()
+                        .zip(&part_chars[extra..extra + k])
+                        .all(|(a, b)| a.eq_ignore_ascii_case(b))
+                });
+                if let Some(k) = hit {
+                    if k > best.0 + if lost + extra > best.1 + best.2 { 1 } else { 0 } {
+                        best = (k, lost, extra);
+                    }
+                }
             }
+        }
+        let overlap = if best.0 > 0 { best.0 + best.2 } else { 0 };
+        if best.1 > 0 {
+            out_chars.truncate(out_chars.len() - best.1);
+            out = out_chars.into_iter().collect();
         }
         if overlap > 0 {
             for &ch in &part_chars[overlap..] {
@@ -2265,6 +2280,22 @@ fn dist_to_interval(x: f32, a: f32, b: f32) -> f32 {
 mod tests {
     use super::*;
     use std::collections::VecDeque;
+
+    #[test]
+    fn pieces_of_a_long_line_join_over_a_letter_cut_in_two() {
+        let join = |a: &str, b: &str| stitch_overlapping_ocr_chunks(&[a, b]);
+        assert_eq!(
+            join("influence government regu", "nent regulations (mutable.cc)"),
+            "influence government regulations (mutable.cc)"
+        );
+        assert_eq!(
+            join("local and remote access (bo)", "ccess (bosch.com)"),
+            "local and remote access (bosch.com)"
+        );
+        assert_eq!(join("Code of Co", "le of Conduct"), "Code of Conduct");
+        assert_eq!(join("one two", "three four"), "one two three four");
+        assert_eq!(join("hello wor", "world"), "hello world");
+    }
 
     #[test]
     fn ctc_greedy_decoder_handles_both_logits_and_post_softmax_probs_with_space_token() {
