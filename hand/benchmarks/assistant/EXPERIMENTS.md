@@ -958,7 +958,7 @@ The six tasks with failures on the unseen seeds, 10 trials each, on seeds that a
 | Real sites, held out, found / named / state | 87.2% / 74.2% / 20 of 23 | 86.8% / 73.5% / 21 of 23 |
 | Eye bench top1 / wrong | 79.4% / 2.9% | 79.4% / 2.9% |
 
-Reading state got much better; naming links on real sites did not move. Bench: pending.
+Reading state got much better; naming links on real sites did not move. Bench: result E34 - E40, below.
 
 ### E39 - The hand no longer trusts a reused id on a list that moved (hand, `reflex.rs`)
 
@@ -971,7 +971,7 @@ Reading state got much better; naming links on real sites did not move. Bench: p
   the agent looks again; before, the first one was taken when the eye answered "Found".
 - Evidence: two new tests (moved list: nothing is sent; same place: clicked). All hand tests pass.
   The page shift is the likely trigger, inferred from the frames; the live lookup is not logged.
-  Bench: pending (not in the runs started 2026-12-22 evening).
+  Bench: result E34 - E40, below.
 
 ### Result: E34 - E38 on development seeds 6-15 (2026-12-22 16:22-17:17, gemma-4-e4b at `fe5798f`)
 
@@ -999,4 +999,73 @@ Reading state got much better; naming links on real sites did not move. Bench: p
   below the window; (2) an open list's top option may be read as a TextBox, as it is when cut off;
   (3) labels that are exactly words of the task are pointed out, the longest one when they nest;
   (4) "archived", "deleted", "removed" and "added" messages count as confirmation after such a click.
-- Evidence: unit tests; replayed over the saved scenes, (3) names only words of the task. Bench: pending.
+- Evidence: unit tests; replayed over the saved scenes, (3) names only words of the task. Bench: next section.
+
+### Result: E34 - E40 (runs `2026-12-22_1723` and `2026-12-22_1803`, gemma-4-e4b at `a82baa8`)
+
+**Seeds 101-105 (never tuned on): 53/60 (88%, CI 78-94%)**, weighted 87.6; 43/60 (72%, 77.7) before.
+**Seeds 1-5 (tuned): 53/60 (88%, CI 78-94%)**, weighted 87.1; 52/60 (87.2) before.
+
+| Task | unseen before | unseen now | tuned before | tuned now |
+|---|---:|---:|---:|---:|
+| mail_appointment_lookup | 2 | 3 | 4 | 5 |
+| mail_archive_promo | 1 | 5 | 3 | 5 |
+| mail_auto_reply | 4 | 5 | 5 | 4 |
+| store_add_variant | 2 | 5 | 5 | 5 |
+| bank_grocery_total | 5 | 5 | 5 | 5 |
+| mail_reply | 5 | 4 | 5 | 5 |
+| calendar_add_event | 3 | 5 | 4 | **2** |
+| flights_cheapest_nonstop | 4 | 4 | 3 | 3 |
+| contacts_update_phone | 5 | 5 | 5 | 5 |
+| restaurant_constraints | 4 | 5 | 5 | 5 |
+| desktop_return_from_email | 3 | 2 | 3 | 4 |
+| subscription_cancel | 5 | 5 | 5 | 5 |
+
+- The gap between tuned and unseen is gone. The two unseen intervals just overlap (59-81, 78-94).
+- Five trials per task are few: a task moving by one or two is noise.
+- Only the tuned run was opened. Its 7 failures: calendar t1 is a regression from E40 (2): the
+  open list was scrolled by aiming at its cut-off top option, which the hand then could not find,
+  and the failed scroll was taken for the list's end. Calendar t4 and t5 clicked "18", which opened
+  another event, and stayed there with "Back" listed as unused. Auto-reply t3: a switch that was
+  just turned on came back without name or state and was clicked off. Flights t3 and t5: "the page
+  goes on below" was in the prompt and was ignored. Returns t1: the wrong email.
+
+### E41 - Dead ends, lists seen whole before choosing, list scrolling fixed (harness)
+
+- Change: (1) an open list is scrolled over its middle option, and a scroll that was not sent no
+  longer turns it round; (2) a screen where nothing worked since arriving is called the wrong one and
+  its "Back" is named; on return, what led there is named as a dead end; (3) when the task compares
+  ("cheapest", "latest", ...) and the list goes on below, a click on one of its rows is held back, at
+  most twice per task, and rows that scrolled away stay in the prompt.
+- Evidence: unit tests. (The first version of (3) took two flights for one row; rows now need equal
+  numbers.) Bench: pending.
+
+### E42 - A switch read from pixels names the detector's nameless one (eye)
+
+- Why: auto-reply t3 above. The saved JPEG read right; lossless Firefox renders did not. The
+  pixel test had name and state, and was dropped because the detector had a Toggle there.
+- Change: the two are merged. A tall "Button" of three or more lines with a switch in it is a form
+  section and no longer takes the captions inside.
+- Evidence: 15 variants, off and on, in one session and alone: 53/60 before, 60/60 after. DOM eval on
+  all four page sets and the eye bench: unchanged. Bench: pending.
+
+### E43 - The items of one list get one role (eye)
+
+- Why: in returns t1 the wrong email was a Button and the right one plain text.
+- Change: in a column of three or more evenly spaced bare text lines, all are Buttons when at least a
+  third were, else all plain text. A text field "found" between two row dividers goes. A first version
+  that compared the detector's boxes changed nothing (they are too loose); this one uses the text lines.
+- Evidence: inboxes with one role for all emails, 15 lossless variants: 7 before, 14 after. DOM eval and
+  eye bench unchanged (neither scores this). Bench: pending.
+
+### Not the cause: how the inbox is shown to gemma-4-e4b (returns, offline)
+
+First step of returns replayed from 15 saved prompts (tuned and development seeds). Right email chosen:
+
+| | as shown | one role | sender and subject as rows |
+|---|---:|---:|---:|
+| gemma-4-e4b | 7 | 8 | 9 |
+| gemma-4-12b-qat | 11 | 14 | not run |
+
+For the small model none of it helps clearly; the wrong email is its own choice. The larger one does
+better and seems to gain from equal roles, on 15 prompts only.
