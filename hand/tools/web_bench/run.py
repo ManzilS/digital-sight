@@ -199,6 +199,14 @@ def find_edge() -> str:
     return shutil.which("msedge") or "msedge"
 
 
+def check_backend(name: str) -> None:
+    """Refuse the eye's fallback reader. Without its models the eye still starts, and a whole
+    benchmark (65 trials, 2026-12-22) was once run on labels like "W .S1OP" for "Nonstop"."""
+    if "ort" not in name:
+        raise RuntimeError(f"the eye runs without its models ({name}). Set SIGHT_MODELS_DIR to the "
+                           "folder with ui_yolov8n.onnx and ppocr_*.onnx.")
+
+
 class Rig:
     def __init__(self, logdir: pathlib.Path, gate_mode: str = "strict") -> None:
         self.logdir = logdir
@@ -212,6 +220,11 @@ class Rig:
             stdout=open(logdir / "eye.log", "w"), stderr=subprocess.STDOUT,
         )
         wait_up(f"{EYE}/health")
+        try:
+            check_backend(http_req("GET", f"{EYE}/health")[1]["tier1"]["backend_name"])
+        except RuntimeError:
+            self.eye.terminate()
+            raise
         self.session: str | None = None
         self.hand: subprocess.Popen | None = None
 

@@ -207,6 +207,11 @@ class AssistantTaskUnitTests(unittest.TestCase):
         self.assertFalse(ours & theirs)
         self.assertFalse(bench.PAGES_DIR.resolve().is_relative_to(web_pages.resolve()))
 
+    def test_the_fallback_reader_is_refused(self) -> None:
+        bench.wb.check_backend("ort-directml(omniparser-yolov8+ppocr-v4)")
+        with self.assertRaises(RuntimeError):
+            bench.wb.check_backend("builtin-structural+glyph-ocr")
+
     def test_answer_parsing(self) -> None:
         self.assertIn((15, 40), at._times("Thursday, May 12 at 3:40 PM"))
         self.assertIn((15, 40), at._times("3:40pm"))

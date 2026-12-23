@@ -1136,3 +1136,10 @@ Causes, from the frames:
 102 saved final prompts (60 of 198 passes, all 42 failures; seeds 1-15) with a request to compare each part
 of the task with the screen first. gemma-4-e4b kept 36 of 42 wrong finishes and reopened 1 of 60 right
 ones. It repeats its earlier claim, even with "Added 2 x Trailrunner 2 Pro" on screen.
+
+### Void: the first E44 - E45 desktop run (2026-12-22 22:27 to 2026-12-23 00:45, at `341333a`)
+
+0 of 65 trials passed. **This says nothing about E44 or E45.** The run was started without
+`SIGHT_MODELS_DIR`, so the eye fell back to its built-in reader (`eye.log`: `detector_onnx=false,
+ocr_onnx=false`) and the model was given labels like "W .S1OP" for "Nonstop". An operator mistake.
+The bench now refuses to start when the eye runs without its models. Rerun: pending.
