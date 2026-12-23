@@ -80,6 +80,48 @@ def find_window_by_title(substr: str) -> int:
     return found[0] if found else 0
 
 
+class ScreenBlocked(RuntimeError):
+    """Another program's window stays in front, so the hand (rightly) refuses all input."""
+
+
+def foreground_window() -> tuple[int, str, str]:
+    """(process id, title, executable name) of the window in front."""
+    fg = user32.GetForegroundWindow()
+    if not fg:
+        return 0, "", ""
+    pid = wintypes.DWORD(0)
+    user32.GetWindowThreadProcessId(fg, ctypes.byref(pid))
+    title = ctypes.create_unicode_buffer(256)
+    user32.GetWindowTextW(wintypes.HWND(fg), title, 256)
+    exe = ctypes.create_unicode_buffer(1024)
+    size = wintypes.DWORD(1024)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    h = kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if h:
+        kernel32.QueryFullProcessImageNameW(wintypes.HANDLE(h), 0, exe, ctypes.byref(size))
+        kernel32.CloseHandle(wintypes.HANDLE(h))
+    return pid.value, title.value, pathlib.PureWindowsPath(exe.value).name
+
+
+def require_front(hwnd: int, tries: int = 6) -> None:
+    """Bring the benchmark window to the front or stop the benchmark. The Windows Search panel, left
+    open, keeps the focus: 65 trials failed with every click refused (2026-12-23 00:51-02:57). Esc
+    closes it; no key is sent to any other window."""
+    pid = wintypes.DWORD(0)
+    user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+    front = (0, "", "")
+    for _ in range(tries):
+        focus_window(hwnd)
+        front = foreground_window()
+        if front[0] == pid.value:
+            return
+        if front[2].lower() == "searchhost.exe":
+            user32.keybd_event(0x1B, 0, 0, 0)
+            user32.keybd_event(0x1B, 0, 2, 0)
+        time.sleep(1.0)
+    raise ScreenBlocked(f"{front[1]!r} ({front[2]}) stays in front of the benchmark window")
+
+
 def focus_window(hwnd: int) -> None:
     user32.ShowWindow(hwnd, 9)  # SW_RESTORE
     user32.SetWindowPos(hwnd, None, 140, 60, 1180, 860, 0x0040)

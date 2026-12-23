@@ -208,14 +208,14 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     progress = wb.Progress(task["prompt"])  # what each action changed, and what is still untried
     dead: dict[str, int] = {}  # label -> clicks in a row that had no effect, for mark_dead_clicks
     try:
-        wb.focus_window(hwnd)  # also moves it to 140,60 at 1180x860 on the primary monitor
+        wb.require_front(hwnd)  # also moves it to 140,60 at 1180x860 on the primary monitor
         title = window_title(hwnd)
         r0 = wb.window_rect(hwnd)
         window_bottom = r0.b - r0.t - 8  # less the window's invisible border
         health = rig.attach_window(title, (r0.l, r0.t), gate_mode=task.get("gate_mode"))
         active_gate_mode = str(health.get("gate_mode") or rig.gate_mode)
         for step in range(1, task["steps"] + 1):
-            wb.focus_window(hwnd)
+            wb.require_front(hwnd)
             time.sleep(0.3)
             obs = drop_browser_chrome(rig.observe())
             els, formatted = wb.select_and_format_scene(obs, prev_obs=prev_obs)

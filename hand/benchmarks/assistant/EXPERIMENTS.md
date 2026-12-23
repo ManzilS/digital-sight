@@ -1142,4 +1142,14 @@ ones. It repeats its earlier claim, even with "Added 2 x Trailrunner 2 Pro" on s
 0 of 65 trials passed. **This says nothing about E44 or E45.** The run was started without
 `SIGHT_MODELS_DIR`, so the eye fell back to its built-in reader (`eye.log`: `detector_onnx=false,
 ocr_onnx=false`) and the model was given labels like "W .S1OP" for "Nonstop". An operator mistake.
-The bench now refuses to start when the eye runs without its models. Rerun: pending.
+The bench now refuses to start when the eye runs without its models. Rerun: also void, below.
+
+### Void: the second E44 - E45 desktop run (2026-12-23 00:51 to 02:57, at `e9ee4fc`)
+
+0 of 65 again, for another reason, and again **nothing about E44 or E45**. The models were loaded and the
+labels were right, but the Windows Search panel stood open in front of Firefox, so the hand's window guard
+refused every click ("the window in front is 'Search'"). Who or what opened it is not known. The harness's
+way of bringing Firefox forward does not get past that panel (reproduced on the desktop).
+Now: the harness presses Esc if, and only if, Search is in front (checked live: Firefox in front after
+2.6 s), and if another program still stays in front it stops the whole run instead of scoring failures.
+Rerun: pending.

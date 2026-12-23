@@ -212,6 +212,18 @@ class AssistantTaskUnitTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             bench.wb.check_backend("builtin-structural+glyph-ocr")
 
+    def test_a_window_that_stays_in_front_stops_the_run(self) -> None:
+        from unittest import mock
+
+        with mock.patch.object(bench.wb, "focus_window"), mock.patch.object(bench.wb.time, "sleep"), \
+                mock.patch.object(bench.wb, "user32") as user32:
+            for exe, esc in (("SearchHost.exe", True), ("other.exe", False)):
+                user32.keybd_event.reset_mock()
+                with mock.patch.object(bench.wb, "foreground_window", return_value=(7, "Search", exe)):
+                    with self.assertRaises(bench.wb.ScreenBlocked):
+                        bench.wb.require_front(1, tries=2)
+                self.assertEqual(user32.keybd_event.called, esc)  # Esc goes to Search only
+
     def test_answer_parsing(self) -> None:
         self.assertIn((15, 40), at._times("Thursday, May 12 at 3:40 PM"))
         self.assertIn((15, 40), at._times("3:40pm"))

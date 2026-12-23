@@ -272,6 +272,8 @@ def main() -> None:
                                     out_dir / "frames" / safe_filename(key), trial)
                             else:
                                 res = wb.run_task_playwright(rig, server, model, t, log)
+                        except wb.ScreenBlocked:  # no trial can work, and none of it is the model's doing
+                            raise
                         except Exception as exc:  # one broken trial must not lose the rest
                             res = {"task": task["id"], "actions": [], "pass": False, "steps": 0,
                                    "seconds": 0.0, "check": f"harness error: {exc!r}"[:300], "final_state": {}}
