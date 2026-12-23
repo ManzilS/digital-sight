@@ -326,6 +326,8 @@ class ListOpeners:
 
     def __init__(self) -> None:
         self._known: list[dict] = []
+        # lists now open: [their control, what stood under it before, a click went elsewhere since]
+        self._open: list[list] = []
 
     @staticmethod
     def _at(a: dict, b: dict) -> bool:
@@ -335,12 +337,33 @@ class ListOpeners:
     def look(self, clicked: dict | None, prev_els: list[dict] | None, els: list[dict]) -> None:
         """After a click on `clicked`: three or more things under it that were not there before
         are the list it opened."""
-        if not clicked or prev_els is None or self.knows(clicked):
-            return
-        new = [o for o in open_list_options(clicked, els)
-               if not any(self._at(o, p) and _squash(o.get("label")) == _squash(p.get("label")) for p in prev_els)]
-        if len(new) >= 3 and any(self._at(clicked, e) for e in els):
-            self._known.append(clicked)
+        if clicked and prev_els is not None:
+            for o in self._open:
+                o[2] = o[2] or not self._at(o[0], clicked)
+            if (len(self._new(clicked, prev_els, els)) >= 3 and any(self._at(clicked, e) for e in els)
+                    and not any(self._at(o[0], clicked) for o in self._open)):
+                self._open.append([clicked, prev_els, False])
+                if not self.knows(clicked):
+                    self._known.append(clicked)
+        self._open = [o for o in self._open if any(self._at(o[0], e) for e in els)
+                      and len(self._new(o[0], o[1], els)) >= 3]
+
+    def _new(self, control: dict, before: list[dict], els: list[dict]) -> list[dict]:
+        return [o for o in open_list_options(control, els)
+                if not any(self._at(o, p) and _squash(o.get("label")) == _squash(p.get("label")) for p in before)]
+
+    def left_open(self, el: dict | None) -> bool:
+        """`el` opened a list that is still open although something else was clicked since."""
+        return bool(el) and any(o[2] and self._at(o[0], el) for o in self._open)
+
+    def left_open_line(self, els: list[dict]) -> str:
+        """An open list hides what is under it: with one over "Save event" the model looked for a
+        way to save until its steps ran out (calendar, development seeds 6 and 12)."""
+        left = [f"[{i}] {e.get('label')!r}" for i, e in enumerate(els, 1) if self.left_open(e)]
+        if not left:
+            return ""
+        return (f"The list under {' and '.join(left)} is still open and hides what is behind it, perhaps the "
+                f"button you need. If you have chosen from it, click {left[0]} once to close it.\n")
 
     def knows(self, el: dict | None) -> bool:
         return bool(el) and (el.get("role") == "Dropdown" or any(self._at(el, k) for k in self._known))

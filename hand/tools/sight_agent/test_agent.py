@@ -236,6 +236,20 @@ class OpenListUnderTest(unittest.TestCase):
         self.assertTrue(o.knows(_el("Button", 270, 470, 90, 38, "4:30 PM")))  # another time chosen
         self.assertFalse(o.knows(opts[0]))
 
+    def test_a_list_left_open_over_other_controls_is_pointed_out(self):
+        start, end = _el("Button", 270, 470, 90, 38, "4:30 PM"), _el("Button", 380, 470, 90, 38, "Choose end")
+        save = _el("Button", 270, 558, 107, 38, "Save event")
+        opts = [_el("Button", 275, 520 + 34 * i, 80, 30, f"{7 + i}:00 AM") for i in range(6)]
+        o = ListOpeners()
+        o.look(start, [start, end, save], [start, end, *opts])
+        self.assertEqual(o.left_open_line([start, end, *opts]), "")  # just opened: to be chosen from
+        o.look(None, [start, end, *opts], [start, end, *opts])
+        self.assertFalse(o.left_open(start))
+        o.look(end, [start, end, *opts], [start, end, *opts])
+        self.assertIn("click [1] '4:30 PM' once to close it", o.left_open_line([start, end, *opts]))
+        o.look(start, [start, end, *opts], [start, end, save])
+        self.assertEqual(o.left_open_line([start, end, save]), "")
+
     def test_closed_dropdown_with_one_button_below_has_no_list(self):
         dd = _el("Dropdown", 270, 502, 154, 38)
         els = [dd, _el("Button", 270, 558, 107, 38, "Save event"), _el("Button", 386, 558, 78, 38)]

@@ -237,7 +237,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     lists = wb.OpenListScroller()  # which way each open list is being scrolled
     prev_els: list[dict] | None = None
     openers = wb.ListOpeners()  # controls seen to open a list
-    clicked: dict | None = None  # the element of the last click that went through
+    clicked: dict | None = None  # the element of the last click
     last_click: str | None = None  # the last click that went through, for confirmation_line
     progress = wb.Progress(task["prompt"])  # what each action changed, and what is still untried
     dead: dict[str, int] = {}  # label -> clicks in a row that had no effect, for mark_dead_clicks
@@ -257,12 +257,15 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
             openers.look(clicked, prev_els, els)
             clicked = None
             confirmed = wb.confirmation_line(last_click, els, prev_els)
-            formatted = wb.mark_dead_clicks(formatted, dead)
-            news, corrected = progress.look(els, window_bottom)
-            formatted, gone_rows = progress.compared_rows(formatted, els)
+            news, corrected = progress.look(els, window_bottom, title)
             if corrected:
                 last = corrected
-                history[-1] = history[-1].rsplit(" -> ", 1)[0] + " -> nothing moved"
+                history[-1] = history[-1].rsplit(" -> ", 1)[0] + (
+                    " -> Done" if corrected.startswith("Done") else " -> nothing moved")
+                if corrected.startswith("Done"):
+                    dead.clear()
+            formatted = wb.mark_dead_clicks(formatted, dead)
+            formatted, gone_rows = progress.compared_rows(formatted, els)
             prev_els, last_click = els, None
             _save_frame(wb, rig, frames_dir / f"{stem}_s{step:02d}.jpg")
             hint = tracker.hint()
@@ -270,7 +273,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 f"Task: {task['prompt']}\nStep {step} of {task['steps']}.\n"
                 f"Done so far: {'; '.join(history) or 'nothing'}\nLast result: {last}\n"
                 f"{wb.notes_line(thoughts)}"
-                f"{(hint + chr(10)) if hint else ''}{news}{confirmed}"
+                f"{(hint + chr(10)) if hint else ''}{news}{openers.left_open_line(els)}{confirmed}"
                 f"{wb.task_words(task['prompt'], els)}\n"
                 f"Webpage (SightBench):\n{formatted}"
             )
@@ -381,7 +384,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     a = req["do"] = "scroll"
                     act_item = {**act_item, "amount": -5}
                     entry["held"] = True
-                if a == "click" and openers.knows(e) and wb.open_list_under(e, els):
+                if (a == "click" and openers.knows(e) and wb.open_list_under(e, els)
+                        and not openers.left_open(e)):
                     # E22: clicking a Dropdown whose list is open only closes it (calendar run
                     # 2026-12-22_0648 t2 re-clicked "Choose start time" 9 times), so scroll the
                     # list instead.
@@ -441,7 +445,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 target_desc = (e.get("label") if e else None) or req.get("text") or req.get("keys") or ""
                 tracker.record(a, target_desc, st, (e or {}).get("role", ""))
                 progress.acted(a, target_desc, st, req.get("scroll"))
-                clicked = e if a == "click" and st == "Done" else None
+                clicked = e if a == "click" else None  # also NoEffect: the hand can miss a list closing
                 last_click = target_desc if a == "click" and st == "Done" else None
                 if a == "click" and e and e.get("label"):
                     dead[e["label"]] = dead.get(e["label"], 0) + 1 if st == "NoEffect" else 0

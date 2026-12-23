@@ -1196,7 +1196,8 @@ in the table (45 of the 57 that started). What failed:
   Picked calendar day known 15/15 (9/15 without the second change). Single pages, real and bench, unchanged
   by construction. 378 bench pages after a click: named 3967 -> 3963 of 4052, state 2364 -> 2361 of 2368:
   slightly worse; the losses looked at (two of them) also occur when the page is read on its own.
-- Cost: more detector work per changed frame. **Not measured.**
+- Cost: none that shows. Frame pushed to new scene, 81 changed calendar frames, two rounds: median 171 ms with
+  the whole frame, 171-177 ms with the crops (mean 223 / 211-220).
 
 ### E47 - The rows of a compared list on one line each, those out of view included (`progress.py`)
 
@@ -1219,4 +1220,40 @@ in the table (45 of the 57 that started). What failed:
 - Change: a control under which a list appeared when clicked counts as a list control, whatever it is called;
   the hint about unused controls named in the task now covers numbers ("size 10"). Firefox is started a
   second time when no window came.
-- Evidence: unit tests. E46 - E48 bench: pending.
+- Evidence: unit tests, and the bench below.
+
+### Result of E46 - E48 together (2026-12-23, e4b, code ec455a7)
+
+| task | before (E44-E45) | with E46-E48 |
+|---|---:|---:|
+| flights, tuned seeds 1-5 | 2/5 | 4/5 |
+| flights | 5/10 | 9/10 |
+| calendar | 8/10 | 7/10 |
+| store | 7/10 | 9/10 |
+| return from email | 7/10 | 9/10 |
+| appointment lookup | 8/10 | 10/10 |
+| archive | 10/10 | 10/10 |
+| **development seeds 6-15** | **45/60** | **54/60** |
+
+Every trial started this time; 3 of the 15 earlier misses were trials whose window never opened, so part of
+the gain is the second try at starting Firefox. The three changes were not run apart. Development seeds are
+tuned on: this is not the score to quote.
+
+The 7 failures:
+- Calendar seeds 6 and 12: a time list was open over "Save event". It got there because the hand said "NoEffect"
+  for a time that was in fact chosen, so it was clicked again; then our own advice named "Daybook", the site's
+  name, as the control to use. E49.
+- Calendar seed 15: opened the event on the 18th and went back, four times. E49.
+- Flights seed 9: a row cut by the window's edge had no button, which turned E47 off. E49.
+- Flights tuned seed 4: right flight, then went on past the page where the task says to stop. E49.
+- Store seed 8 (second pair never added), returns seed 8 (last month's email): the model's own.
+
+### E49 - Tell the model what really happened (harness)
+
+- Changes: a click the hand called NoEffect is reported as done when a control visibly changed its label; a list
+  left open while something else is clicked is pointed out, and a click on its control then closes it (E22
+  scrolled it); a screen opened and left unused is said to be so, the second time as a dead end; the site's own
+  name (start of the window title) is never "the control your task asks for"; screens are told apart by their
+  words, not by day numbers (the event form was taken for the month and "18" advised against); "stop at the X
+  page" is pointed out on that page; a row cut by the edge no longer turns off one line per row (E47).
+- Evidence: unit tests. Bench: pending.

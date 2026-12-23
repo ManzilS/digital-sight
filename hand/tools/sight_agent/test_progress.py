@@ -212,3 +212,62 @@ def test_an_unused_size_named_in_the_task_is_pointed_out():
         p.acted("click", "Add to cart", "NoEffect")
         text = p.look(page)[0]
     assert "you have not used it yet: [3] '10'." in text
+
+
+def test_a_screen_opened_and_left_unused_is_pointed_out():
+    month = [el("Button", "New event", 900, 90), el("Button", "Month", 20, 90), el("TextLabel", "June", 300, 90)] + [
+        el("Button", str(k), 100 + 30 * k, 300) for k in range(1, 20)]
+    event = [el("TextLabel", "Team offsite", 300, 90), el("Button", "Tasks", 20, 150), el("Button", "Back", 300, 200)]
+    p = Progress("Add an event on the 18th.")
+    p.look(month)
+    texts = []
+    for _ in range(2):
+        p.acted("click", "18", "Done")
+        p.look(event)
+        p.acted("click", "Back", "Done")
+        texts.append(p.look(month)[0])
+    assert "You opened '18' and left it again" in texts[0] and "[1] 'New event'" in texts[0]
+    assert "do not click it again" in texts[1]
+    # the form that opens next has the same days, but is another screen
+    form = [el("TextLabel", "Title", 300, 90), el("TextLabel", "Start time", 300, 700),
+            el("Button", "Save event", 300, 800)] + [el("Button", str(k), 100 + 30 * k, 400) for k in range(1, 20)]
+    p.acted("click", "New event", "Done")
+    assert "again" not in p.look(form)[0]
+
+
+def test_a_click_that_worked_is_not_reported_as_without_effect():
+    names = ("New event", "Title", "Date", "Start time", "Cancel")
+    form = [el("TextLabel", n, 300, 90 + 40 * i) for i, n in enumerate(names)]
+    p = Progress("Add an event at 4:30 PM.")
+    p.look(form + [el("Dropdown", "Choose start time", 300, 400), el("Button", "4:30 PM", 300, 500)])
+    p.acted("click", "4:30 PM", "NoEffect")
+    last = p.look(form + [el("Button", "4:30 PM", 300, 400)])[1]
+    assert last == "Done: it worked, 'Choose start time' is now '4:30 PM'"
+
+
+def test_the_sites_own_name_is_no_control_the_task_asks_for():
+    page = [el("Button", n, 20, 100 + 50 * i) for i, n in enumerate(("Daybook", "Tasks", "Cancel"))]
+    p = Progress("In Daybook, add an event to my calendar.")
+    p.look(page, None, "Daybook Calendar - Mozilla Firefox")
+    for _ in range(2):
+        p.acted("click", "Tasks", "NoEffect")
+        text = p.look(page)[0]
+    assert "Your task asks for this" not in text
+
+
+def test_the_page_where_the_task_stops_is_pointed_out():
+    p = Progress("Select the cheapest flight. Stop at the passenger details page and don't enter anything there.")
+    assert "says to stop" not in p.look([el("TextLabel", "Boston to Denver", 300, 90)])[0]
+    p.acted("click", "Select", "Done")
+    assert "says to stop" in p.look([el("TextLabel", "Passenger details", 300, 90)])[0]
+
+
+def test_a_row_cut_off_at_the_edge_does_not_hide_the_others_button():
+    p = Progress("Select the cheapest nonstop flight.")
+    p.look(flights(1), 780)
+    p.acted("scroll", "", "Done", -5)
+    now = [e for i, e in enumerate(flights(3)) if i != 2]  # the first row lost its button
+    p.look(now, 1200)
+    text, gone = p.compared_rows("[TableRow]", now)
+    assert any("AB100, $490.00" in r for r in gone.values()) and "out of view" in text
+    assert find_row(now, "Bluebird AB400, $460.00") is not None

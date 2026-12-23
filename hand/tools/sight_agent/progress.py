@@ -18,6 +18,9 @@ _COMPARE = re.compile(r"\b(cheapest|lowest|highest|earliest|latest|newest|oldest
                       r"shortest|longest|fastest|most|least|best)\b", re.I)
 # Controls that leave a screen without doing anything on it.
 _LEAVE = re.compile(r"^\W*(go )?back\b|^\W*(close|return to\b.*)\W*$", re.I)
+# "Stop at the passenger details page."
+_STOP_AT = re.compile(r"\bstop (?:at|on|when you (?:reach|get to|are (?:at|on))) (?:the |its |your )?"
+                      r"(.{3,40}?) (?:page|screen|step|form)\b", re.I)
 _USABLE = ("Button", "Icon", "TextBox", "Checkbox", "Radio", "Toggle", "Dropdown", "Tab", "Link")
 _LOOKALIKE = str.maketrans({"o": "0", "l": "1", "i": "1", "|": "1", "s": "5"})
 
@@ -117,8 +120,16 @@ def _rows(els: list[dict]) -> tuple[list[tuple[str, dict | None]], str]:
     names = [{_name(e) for e in r} for r in rows.values()]
     every = set.intersection(*names)
     out = []
-    button = next((_name(e) for r in rows.values() for e in r
-                   if _name(e) in every and e.get("role") in ("Button", "Toggle")), "")
+
+    def shared(names: set[str]) -> str:
+        return next((_name(e) for r in rows.values() for e in r
+                     if _name(e) in names and e.get("role") in ("Button", "Toggle")), "")
+    button = shared(every)
+    if not button and len(rows) >= 5:
+        # a row cut by the window's edge has lost its button (flights, development seed 9)
+        inner = sorted(rows.values(), key=lambda r: min(e["bounds"]["y"] for e in r))[1:-1]
+        button = shared(set.intersection(*({_name(e) for e in r} for r in inner)))
+        every = every | ({button} if button else set())
     for r in sorted(rows.values(), key=lambda r: min(e["bounds"]["y"] for e in r)):
         cells = [_name(e) for e in sorted(r, key=lambda e: e["bounds"]["x"]) if _name(e) not in every]
         if len(cells) >= 2:
@@ -181,6 +192,9 @@ class Progress:
 
     def __init__(self, task: str = "") -> None:
         self._task = task
+        self._title = ""  # the window's title: a control named like it is the site's own name
+        stop = _STOP_AT.search(task)
+        self._stop_at = _words(stop[1]) if stop else ""
         self._compare = bool(_COMPARE.search(task))
         self._surveyed = False  # the end of the list on this page was seen
         self._warned: set[str] = set()  # near misses already pointed out
@@ -192,6 +206,7 @@ class Progress:
         self._rows: list[str] = []  # table rows read on this page, also those scrolled away
         self._gone: list[str] = []  # of those, the ones scrolled away
         self._came: tuple[set[str], str] | None = None  # (dead ends of the screen before, label clicked)
+        self._left: set[str] = set()  # labels whose screen was left again unused
         self._useful = False  # something worked on this screen
         self._prev: list[dict] | None = None
         self._acts: list[tuple[str, str, str, int]] = []  # since the last look
@@ -238,12 +253,15 @@ class Progress:
                 return bool(re.search(rf"(?<![\d$:.,]){n}(?!\d|[:.,]\d)", self._task))
             return len(_words(n)) >= 4 and f" {_words(n)} " in said
         return [(i, n) for i, n in self.untried(els, limit=50)
-                if asked(n)
+                if asked(n) and not f"{_words(self._title)} ".startswith(f"{_words(n)} ")
                 and els[i - 1].get("role") != "TextBox"
                 and not any(_near(els[i - 1], p) and _key(_name(p)) == _key(n) for p in self._before)]
 
     def _screen(self, els: list[dict]) -> tuple[set[str], set[str], set[str]]:
         labels = {_key(_name(e)) for e in _real(els)}
+        # days and times look alike on a month and on a form with a date picker: go by the words
+        words = {_key(_name(e)) for e in _real(els) if re.search(r"[A-Za-z]{3}", _name(e))}
+        labels = words if len(words) >= 3 else labels
         for known in self._tried:
             both = len(known[0] & labels)
             if both and both / len(known[0] | labels) >= 0.6:
@@ -251,8 +269,10 @@ class Progress:
         self._tried.append((labels, set(), set()))
         return self._tried[-1]
 
-    def look(self, els: list[dict], window_bottom: float | None = None) -> tuple[str, str | None]:
+    def look(self, els: list[dict], window_bottom: float | None = None,
+             title: str = "") -> tuple[str, str | None]:
         """(lines for the prompt, replacement for "Last result" or None)."""
+        self._title = title or self._title
         prev, acts = self._prev, self._acts
         self._prev, self._acts = els, []
         lines: list[str] = []
@@ -265,6 +285,18 @@ class Progress:
             messages = new_messages(prev, els) if still >= 0.5 else []
             action, label, status, amount = acts[-1]
             if still < 0.5 and action != "scroll":
+                if self._came and not self._useful and action == "click" and _LEAVE.search(label):
+                    # opened and left four times over (calendar, development seed 15)
+                    ends, opened = self._came
+                    if opened in self._left:
+                        ends.add(opened)
+                    elif opened not in ends:
+                        rest = self.untried(els)
+                        lines.append(f"You opened {opened!r} and left it again without using anything there. "
+                                     "If it did not help, take another way"
+                                     + (": not used yet are " + ", ".join(f"[{i}] {n!r}" for i, n in rest)
+                                        if rest else "") + ".")
+                    self._left.add(opened)
                 self._bottom_reached = False
                 self._rows = []
                 self._useful = False
@@ -286,6 +318,11 @@ class Progress:
             else:
                 self._idle = 0
                 self._useful = self._useful or (still >= 0.5 and action != "scroll")
+            real = [(a, b) for a, b in changes if not _reads_same(a, b)]
+            if status == "NoEffect" and action == "click" and real:
+                # the hand missed it, and the model clicked the chosen time again, which opened its
+                # list once more (calendar, development seeds 6 and 12)
+                last = f"Done: it worked, {real[0][0]!r} is now {real[0][1]!r}"
             if changes:
                 lines.append("Changed by your last action: "
                              + "; ".join(f"{a!r} is now {b!r}" for a, b in changes[:4]) + ".")
@@ -317,8 +354,12 @@ class Progress:
             lines.append("You were on this screen before. " + ", ".join(repr(n) for n in sorted(ends))
                          + " led to a screen where nothing worked: do not click it again"
                          + (". Not used yet: " + ", ".join(f"[{i}] {n!r}" for i, n in rest) if rest else "") + ".")
+        if self._stop_at and any(_words(_name(e)) == self._stop_at for e in _real(els)):
+            lines.append(f"This is the {self._stop_at!r} page, where your task says to stop. If the rest of the "
+                         "task is done, reply done now; do not go on to the next page.")
         if self._compare:
-            rows = table_rows(els)
+            # a row whose button is cut off lost other cells too: keep what was read of it before
+            rows = [line for line, b in _rows(els)[0] if b or not _rows(els)[1]]
             gone = [r for r in self._rows if not any(_same_row(r, h) for h in rows)]
             self._gone = gone[:12] if rows else []
             if self._gone and not _rows(els)[1]:
