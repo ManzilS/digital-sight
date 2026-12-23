@@ -319,6 +319,33 @@ def open_list_under(dropdown: dict, els: list[dict]) -> dict | None:
     return opts[0] if opts else None
 
 
+class ListOpeners:
+    """Controls seen to open a list, whatever the eye calls them. Once a time is chosen, a list
+    control reads "10:30 AM" like any button, and the model clicked it open and shut to the end
+    of the trial (calendar, development seeds 6 and 14)."""
+
+    def __init__(self) -> None:
+        self._known: list[dict] = []
+
+    @staticmethod
+    def _at(a: dict, b: dict) -> bool:
+        p, q = a.get("bounds") or {}, b.get("bounds") or {}
+        return "x" in p and "x" in q and abs(p["x"] - q["x"]) <= 8 and abs(p["y"] - q["y"]) <= 8
+
+    def look(self, clicked: dict | None, prev_els: list[dict] | None, els: list[dict]) -> None:
+        """After a click on `clicked`: three or more things under it that were not there before
+        are the list it opened."""
+        if not clicked or prev_els is None or self.knows(clicked):
+            return
+        new = [o for o in open_list_options(clicked, els)
+               if not any(self._at(o, p) and _squash(o.get("label")) == _squash(p.get("label")) for p in prev_els)]
+        if len(new) >= 3 and any(self._at(clicked, e) for e in els):
+            self._known.append(clicked)
+
+    def knows(self, el: dict | None) -> bool:
+        return bool(el) and (el.get("role") == "Dropdown" or any(self._at(el, k) for k in self._known))
+
+
 def _squash(text: str | None) -> str:
     return re.sub(r"[^a-z0-9]", "", (text or "").lower())
 

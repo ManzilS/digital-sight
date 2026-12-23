@@ -1,5 +1,5 @@
 """Tests for progress.py: python -m pytest hand/tools/sight_agent/test_progress.py"""
-from progress import Progress, label_changes, task_words
+from progress import Progress, find_row, label_changes, task_words
 
 
 def el(role, label, x=0, y=0, w=80, h=20):
@@ -99,9 +99,9 @@ def test_choosing_the_cheapest_waits_until_the_list_was_seen():
     assert p.hold(flights(1)[2])
     assert not p.hold(el("Button", "Price"))  # only rows of the list wait
     p.acted("scroll", "", "Done", -5)
-    text, _ = p.look(flights(5), 1200)  # room below: the end
+    p.look(flights(5), 1200)  # room below: the end
+    text = p.compared_rows("[TableRow]", flights(5))[0]
     assert "out of view" in text and "AB100, $490.00" in text and "AB500" not in text
-    assert "Select" not in text.split("out of view")[1]
     assert not p.hold(flights(5)[2])
     p.acted("scroll", "", "Done", 5)
     p.look(flights(1), 780)  # back up to the row it chose: the list is known now
@@ -178,3 +178,37 @@ def test_a_similar_name_is_questioned_once():
     assert "[3]" in p.check_name(shop[0]) and p.check_name(shop[0]) is None
     assert "[3]" in p.check_name(shop[1])
     assert p.check_name(shop[2]) is None and p.check_name(shop[3]) is None
+
+
+def test_a_row_scrolled_out_of_view_can_still_be_chosen():
+    p = Progress("Select the cheapest nonstop flight.")
+    p.look(flights(1), 780)
+    p.acted("scroll", "", "Done", -5)
+    now = flights(5)
+    p.look(now, 1200)
+    scene = ('[Document]\n  [TableRow]\n    [1] TextLabel "AB500"\n    [2] Button "Nonstop"\n'
+             '    [3] Button "Select" [disabled]\n  [4] Button "Help"')
+    text, gone = p.compared_rows(scene, now)
+    first = len(now) + 1
+    assert "AB100, $490.00" in gone[first]
+    lines = text.split("\n")
+    assert lines[1].startswith(f'  [TableRow] {gone[first]} -> [{first}] Button "Select" (scrolled')
+    assert lines[-2:] == ['  [TableRow] AB500, Nonstop -> [3] Button "Select" [disabled]', '  [4] Button "Help"']
+    assert find_row(flights(1), gone[first]) == flights(1)[2]
+    assert find_row(now, gone[first]) is None
+    # another kind of task: the page text stays as it is
+    q = Progress("Reply to Dana.")
+    q.look(now, 1200)
+    assert q.compared_rows(scene, now) == (scene, {})
+
+
+def test_an_unused_size_named_in_the_task_is_pointed_out():
+    page = [el("TextLabel", "Choose a color and a size.", 300, 90)] + [
+        el("Icon", n, 100 + 60 * i, 300) for i, n in enumerate(("9", "10", "11", "30"))] + [
+        el("Button", "Add to cart", 300, 400)]
+    p = Progress("Add the shoes in size 10 to my cart before 4:30 PM.")
+    p.look(page)
+    for _ in range(2):
+        p.acted("click", "Add to cart", "NoEffect")
+        text = p.look(page)[0]
+    assert "you have not used it yet: [3] '10'." in text

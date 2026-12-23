@@ -1118,7 +1118,7 @@ Causes, from the frames:
 | open time list, options named and centred on themselves | 313/319 | 316/319 |
 
   Switch test 60/60, inboxes 14/15, eye bench, DOM eval on all four page sets and false controls: unchanged.
-  So this does nothing for the real sites in the sample; they have few numbered boxes. Bench: pending.
+  So this does nothing for the real sites in the sample; they have few numbered boxes. Bench: see the result of E44 - E45 below.
 
 ### E45 - The harness acts where advice was ignored (harness)
 
@@ -1129,7 +1129,7 @@ Causes, from the frames:
   exact one in the task is questioned once.
 - Note: (1) and (3) are the harness acting, not the model. They use only what the eye saw and no
   knowledge of the task's answer.
-- Evidence: unit tests. Bench: pending.
+- Evidence: unit tests. Bench: see the result of E44 - E45 below.
 
 ### Tried and not built: the model checks itself before "done" (offline)
 
@@ -1152,4 +1152,71 @@ refused every click ("the window in front is 'Search'"). Who or what opened it i
 way of bringing Firefox forward does not get past that panel (reproduced on the desktop).
 Now: the harness presses Esc if, and only if, Search is in front (checked live: Firefox in front after
 2.6 s), and if another program still stays in front it stops the whole run instead of scoring failures.
-Rerun: pending.
+Rerun: valid, below.
+
+### Result: E44 - E45 (2026-12-23 03:01-04:04, at `6d3ee29`, gemma-4-e4b)
+
+| task | seeds | E41 - E43 | E44 - E45 |
+|---|---|---:|---:|
+| flights | 1-5 | 2/5 | 2/5 |
+| calendar | 6-15 | 5/10 | 8/10 |
+| flights | 6-15 | 7/10 | 5/10 |
+| store | 6-15 | 7/10 | 7/10 (1 not started) |
+| archive | 6-15 | 9/10 | 10/10 |
+| returns | 6-15 | 8/10 | 7/10 (1 not started) |
+| lookup | 6-15 | 9/10 | 8/10 (1 not started) |
+| all | 6-15 | 45/60 | 45/60 |
+
+**No gain overall.** Calendar, which E44 and E45 were for, went up; flights went down by as much as chance
+can explain. In 3 trials Firefox never opened a window, so the agent never acted; they count as failures
+in the table (45 of the 57 that started). What failed:
+- Flights, 8 of 15 over both sets. In 7 the list was scrolled to its end and the best flight *still on screen* taken; the
+  right row stood in the prompt under "rows now out of view" (once without its price). E47.
+- Two of those 8 had sorted by price first: afterwards the eye read every text as a button and no price
+  belonged to a flight. E46.
+- Calendar seeds 6 and 14: a chosen time was clicked open and shut to the end. E48. Store seed 14: no size
+  chosen, "Choose a color and a size." unread. E48. Store seed 8, returns seeds 8 and 12 (the wrong
+  email), lookup seed 10 (the answer read, never given): the model's own.
+
+### E46 - The UI detector sees the whole frame after a change (eye, `lib.rs`, `rects.rs`)
+
+- Why: when part of a screen changed, the detector was given only the changed pieces, cut out and packed
+  together. Without its card around it plain text looks like a button, and rows fell apart. Every page
+  that changes in place was affected.
+- Change: the text reader still re-reads only what changed; the detector always gets the whole frame
+  (`SIGHT_DET_CROPS=1` restores the old way). And an outline that only wraps a filled box by up to 7 px
+  (the edges of the cells around a picked day) is no box.
+- Evidence, 15 flight lists, lossless Firefox renders, sorted by price and by duration (new test):
+
+| | before (seeds 1-8) | after (all 15) |
+|---|---:|---:|
+| rows kept whole, page loaded sorted | 86/90 | 163/168 |
+| rows kept whole, sorted on screen | 44/90 | 162/168 |
+
+  Picked calendar day known 15/15 (9/15 without the second change). Single pages, real and bench, unchanged
+  by construction. 378 bench pages after a click: named 3967 -> 3963 of 4052, state 2364 -> 2361 of 2368:
+  slightly worse; the losses looked at (two of them) also occur when the page is read on its own.
+- Cost: more detector work per changed frame. **Not measured.**
+
+### E47 - The rows of a compared list on one line each, those out of view included (`progress.py`)
+
+- Change: in a task that compares ("cheapest"), each row is one line ending in its button, and rows that were
+  scrolled away stand among them with a number of their own. Choosing one scrolls back to it.
+- Evidence: the 15 saved prompts at which a flight was finally chosen (7 right live), each asked twice:
+
+| layout | right |
+|---|---:|
+| as it was | 14/30 |
+| rows out of view numbered, rows on screen as before | 22/30 |
+| a separate list of all rows above the page | 13/30 |
+| **every row on one line** | **26/30** |
+
+  The 4 left are one seed whose right price the eye had lost (E46). These prompts were used to choose the
+  layout, so the number is optimistic.
+
+### E48 - Lists known by what they do, short names pointed out (harness)
+
+- Change: a control under which a list appeared when clicked counts as a list control, whatever it is called;
+  the hint about unused controls named in the task now covers numbers ("size 10"). Firefox is started a
+  second time when no window came.
+- Evidence: unit tests. E46 - E48 bench: pending.

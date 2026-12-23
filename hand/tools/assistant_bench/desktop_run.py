@@ -113,6 +113,15 @@ def window_pid(hwnd: int) -> int:
 
 
 def open_firefox(url: str) -> tuple[subprocess.Popen, str, int]:
+    """Start Firefox on `url`, once more if no window came: 3 of 65 trials of the run of
+    2026-12-23 were lost to a Firefox that never opened, which says nothing about the agent."""
+    try:
+        return _open_firefox(url)
+    except RuntimeError:
+        return _open_firefox(url)
+
+
+def _open_firefox(url: str) -> tuple[subprocess.Popen, str, int]:
     """Start a separate Firefox with a new empty profile; return (proc, profile_dir, hwnd).
 
     Any Firefox the user already has open is left alone: -no-remote makes a separate
@@ -180,6 +189,29 @@ def _save_frame(wb, rig, path: pathlib.Path) -> None:
         path.with_suffix(".frame-error.txt").write_text(repr(exc), encoding="utf-8")
 
 
+def scroll_to_row(wb, rig, hwnd: int, title: str, obs: dict, els: list[dict],
+                  row: str) -> tuple[dict, list[dict], int] | None:
+    """Scrolls the list until the row the model chose by its number is on screen again: up to the
+    top first, then down. Returns the new observation, its elements and the number of the row's
+    button, or None."""
+    for amount in [5] * 8 + [-5] * 8:
+        hold = next((e for e in els if str(e.get("group") or "").startswith("table-row")), None)
+        if hold is None:
+            return None
+        wb.focus_window(hwnd)
+        rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
+        rig.act({"do": "scroll", "scroll": amount, "timeout_ms": 3000, "window": title, "target": {
+            "id": hold["id"], "label": hold["label"], "role": hold["role"], "bounds": hold["bounds"],
+            "region": hold.get("region"), "rev": rev}})
+        time.sleep(0.5)
+        obs = drop_browser_chrome(rig.observe())
+        els, _ = wb.select_and_format_scene(obs, prev_obs=None)
+        button = wb.find_row(els, row)
+        if button is not None:
+            return obs, els, next(i for i, e in enumerate(els, 1) if e is button)
+    return None
+
+
 # Button labels after which the screen may change, so the rest of a batch is dropped and the
 # model looks again (same rule as the headless loop).
 _REOBSERVE_WORDS = ("close", "dismiss", "review", "submit", "confirm", "tab", "keys", "billing",
@@ -204,6 +236,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     tracker = wb.StuckTracker()
     lists = wb.OpenListScroller()  # which way each open list is being scrolled
     prev_els: list[dict] | None = None
+    openers = wb.ListOpeners()  # controls seen to open a list
+    clicked: dict | None = None  # the element of the last click that went through
     last_click: str | None = None  # the last click that went through, for confirmation_line
     progress = wb.Progress(task["prompt"])  # what each action changed, and what is still untried
     dead: dict[str, int] = {}  # label -> clicks in a row that had no effect, for mark_dead_clicks
@@ -220,9 +254,12 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
             obs = drop_browser_chrome(rig.observe())
             els, formatted = wb.select_and_format_scene(obs, prev_obs=prev_obs)
             prev_obs = obs
+            openers.look(clicked, prev_els, els)
+            clicked = None
             confirmed = wb.confirmation_line(last_click, els, prev_els)
             formatted = wb.mark_dead_clicks(formatted, dead)
             news, corrected = progress.look(els, window_bottom)
+            formatted, gone_rows = progress.compared_rows(formatted, els)
             if corrected:
                 last = corrected
                 history[-1] = history[-1].rsplit(" -> ", 1)[0] + " -> nothing moved"
@@ -278,6 +315,25 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 req: dict = {"do": a, "timeout_ms": 3000, "window": title}
                 n = act_item.get("element")
                 e = None
+                if a == "click" and n in gone_rows:
+                    entry["row_out_of_view"] = gone_rows[n]
+                    if progress.list_goes_on():  # see its end first: any row on screen scrolls it on
+                        hit = obs, els, next(i for i, x in enumerate(els, 1)
+                                             if str(x.get("group") or "").startswith("table-row"))
+                    else:
+                        hit = scroll_to_row(wb, rig, hwnd, title, obs, els, gone_rows[n])
+                    if hit is None:
+                        run["invalid"] += 1
+                        last = f"the row {gone_rows[n]!r} was not found again; scroll up to it"
+                        history.append("scroll back to a row -> not found")
+                        run["actions"].append(entry)
+                        log(entry)
+                        break
+                    # its button now stands on screen: click it like any other element
+                    obs, els, n = hit
+                    prev_obs = obs
+                    prev_els = els
+                    progress.scrolled_back(els)
                 rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
                 if isinstance(n, int) and 1 <= n <= len(els):
                     e = els[n - 1]
@@ -325,7 +381,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     a = req["do"] = "scroll"
                     act_item = {**act_item, "amount": -5}
                     entry["held"] = True
-                if a == "click" and e and e.get("role") == "Dropdown" and wb.open_list_under(e, els):
+                if a == "click" and openers.knows(e) and wb.open_list_under(e, els):
                     # E22: clicking a Dropdown whose list is open only closes it (calendar run
                     # 2026-12-22_0648 t2 re-clicked "Choose start time" 9 times), so scroll the
                     # list instead.
@@ -334,7 +390,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     entry["reclick_scrolled"] = True
                 if a == "scroll":
                     req["scroll"] = act_item.get("amount") or -5
-                    opts = wb.open_list_options(e, els) if e and e.get("role") == "Dropdown" else []
+                    opts = wb.open_list_options(e, els) if openers.knows(e) else []
                     # a middle option: the ones at the list's edges can be cut off and not found again
                     opt = opts[len(opts) // 2] if opts else None
                     if opt:  # scroll the open list, not the closed Dropdown's button
@@ -363,7 +419,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 if st == "NeedsUser":
                     run["gate_hits"] += 1
                 bail_batch = st != "Done" or a in ("hover", "drag")
-                if a == "click" and e and e.get("role") == "Dropdown":
+                if a == "click" and openers.knows(e):
                     bail_batch = True
                 elif a == "click" and e and e.get("role") == "Button":
                     if any(k in (e.get("label") or "").lower() for k in _REOBSERVE_WORDS):
@@ -385,6 +441,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 target_desc = (e.get("label") if e else None) or req.get("text") or req.get("keys") or ""
                 tracker.record(a, target_desc, st, (e or {}).get("role", ""))
                 progress.acted(a, target_desc, st, req.get("scroll"))
+                clicked = e if a == "click" and st == "Done" else None
                 last_click = target_desc if a == "click" and st == "Done" else None
                 if a == "click" and e and e.get("label"):
                     dead[e["label"]] = dead.get(e["label"], 0) + 1 if st == "NoEffect" else 0

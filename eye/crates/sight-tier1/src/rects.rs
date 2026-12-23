@@ -188,6 +188,21 @@ pub(crate) fn find_control_rects(frame: RawFrameView<'_>) -> Vec<ControlRect> {
             kept.push(r);
         }
     }
+    // The picked cell of a tight grid is filled; the edges of the cells above and below it then
+    // close into an outline a few pixels larger. That outline is no box of its own.
+    let filled: Vec<BoundingBox> = kept.iter().filter(|r| r.filled).map(|r| r.bounds).collect();
+    kept.retain(|k| {
+        k.filled
+            || !filled.iter().any(|f| {
+                let margins = [
+                    f.x - k.bounds.x,
+                    f.y - k.bounds.y,
+                    k.bounds.right() - f.right(),
+                    k.bounds.bottom() - f.bottom(),
+                ];
+                margins.iter().all(|m| (0.0..=7.0).contains(m))
+            })
+    });
     kept
 }
 
@@ -257,6 +272,18 @@ mod tests {
                 cell(62.0, 48.0)
             ]
         );
+    }
+
+    #[test]
+    fn the_edges_around_a_filled_cell_are_no_box() {
+        // the picked day: filled, with the borders of its neighbours 4 px away
+        let mut px = page(34);
+        fill(&mut px, 62, 38, 38, 34, 180);
+        fill(&mut px, 57, 33, 48, 1, 60);
+        fill(&mut px, 57, 76, 48, 1, 60);
+        fill(&mut px, 57, 33, 1, 44, 60);
+        fill(&mut px, 104, 33, 1, 44, 60);
+        assert_eq!(found(&px), [(62.0, 38.0, 38.0, 34.0, true)]);
     }
 
     #[test]

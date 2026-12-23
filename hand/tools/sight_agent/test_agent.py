@@ -6,6 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sight_agent import (
     OpenListScroller,
     options_named,
+    ListOpeners,
     StuckTracker,
     batch_signature,
     build_system_prompt,
@@ -222,6 +223,18 @@ class OpenListUnderTest(unittest.TestCase):
         opts = [_el("Button", 275, 548 + 34 * i, 120, 28, f"{7 + i}:00 AM") for i in range(6)]
         els = [_el("Dropdown", 433, 502, 148, 38), dd, *reversed(opts)]
         self.assertIs(open_list_under(dd, els), opts[0])
+
+    def test_a_button_that_opened_a_list_is_known_as_one(self):
+        time = _el("Button", 270, 470, 97, 38, "10:30 AM")
+        save = _el("Button", 270, 530, 107, 38, "Save event")
+        opts = [_el("Button", 283, 520 + 34 * i, 60, 20, f"{7 + i}:00 AM") for i in range(6)]
+        o = ListOpeners()
+        self.assertFalse(o.knows(time))
+        o.look(save, [time, save], [time, save])  # nothing opened
+        self.assertFalse(o.knows(save))
+        o.look(time, [time, save], [time, *opts])
+        self.assertTrue(o.knows(_el("Button", 270, 470, 90, 38, "4:30 PM")))  # another time chosen
+        self.assertFalse(o.knows(opts[0]))
 
     def test_closed_dropdown_with_one_button_below_has_no_list(self):
         dd = _el("Dropdown", 270, 502, 154, 38)

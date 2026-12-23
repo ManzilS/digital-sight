@@ -60,7 +60,7 @@ pub struct SceneStats {
     pub dirty: Vec<BoundingBox>,
     /// Re-read regions (the changed boxes grown over the text and controls they touch).
     pub regions: Vec<BoundingBox>,
-    /// UI detector windows run (0 for a full run, which uses its own tiling).
+    /// UI detector windows run (0 when it saw the whole frame, with its own tiling).
     pub detector_windows: usize,
     /// Model work, as counted by [`cost`] around this call (global counters: valid when
     /// frames are analyzed one at a time).
@@ -451,10 +451,13 @@ impl Tier1Engine {
             return full(changed_fraction);
         }
 
-        // The UI detector reads the regions packed into mosaics (one fixed-size run for many
-        // small regions); a region too large for one goes through windows of the frame.
-        // `SIGHT_MOSAIC=0` uses windows for every region.
-        let (mosaics, big_regions) = if self.detector.is_none() {
+        // The text reader re-reads the regions only. The UI detector sees the whole frame: cut
+        // out of its card, plain text looks like a button, so a list sorted in place lost its
+        // rows. `SIGHT_DET_CROPS=1` gives it the regions only: packed into mosaics (one
+        // fixed-size run for many small regions), or, for a region too large for one and for
+        // every region with `SIGHT_MOSAIC=0`, windows of the frame.
+        let whole_frame = !detector_crops();
+        let (mosaics, big_regions) = if self.detector.is_none() || whole_frame {
             (Vec::new(), Vec::new())
         } else if mosaic_enabled() {
             crate::incremental::plan_mosaics(frame, &regions)
@@ -474,6 +477,7 @@ impl Tier1Engine {
             let ocr_job = scope
                 .spawn(|| crate::fallback::collect_text_spans(view, &regions, self.ocr.as_ref()));
             let det = match &self.detector {
+                Some(_) if whole_frame => self.run_detector(view, &[]),
                 Some(d) => (|| {
                     let mut all = d.detect_windows(view, &windows)?;
                     let mut packed = Vec::new();
@@ -495,8 +499,11 @@ impl Tier1Engine {
             (det, ocr_job.join().unwrap_or_default())
         });
         let fresh_dets = det_result?;
-        let detections =
-            crate::incremental::merge_detections(&prev.detections, fresh_dets, &dirty, &regions);
+        let detections = if whole_frame {
+            fresh_dets
+        } else {
+            crate::incremental::merge_detections(&prev.detections, fresh_dets, &dirty, &regions)
+        };
         let spans = crate::incremental::merge_spans(&prev.spans, spans, &dirty, w, h);
         let scene = Tier1Scene {
             frame: Arc::clone(frame),
@@ -644,6 +651,11 @@ pub fn explain_change(prev: &RawFrame, cur: &RawFrame) -> String {
         None => out += " no scroll",
     }
     out
+}
+
+fn detector_crops() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("SIGHT_DET_CROPS").is_ok_and(|v| v == "1"))
 }
 
 fn mosaic_enabled() -> bool {

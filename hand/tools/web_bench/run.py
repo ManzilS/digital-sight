@@ -365,7 +365,7 @@ class Rig:
 
 sys.path.insert(0, str(ROOT / "tools" / "sight_agent"))
 from llm_providers import is_cloud_ref, resolve, response_text, response_usage, safe_filename  # noqa: E402
-from progress import Progress, task_words  # noqa: E402, F401  (for desktop_run.py)
+from progress import Progress, find_row, task_words  # noqa: E402, F401  (for desktop_run.py)
 from sight_agent import (  # noqa: E402
     OpenListScroller,  # noqa: F401  (for desktop_run.py)
     StuckTracker,
@@ -373,6 +373,7 @@ from sight_agent import (  # noqa: E402
     confirmation_line,  # noqa: F401  (desktop_run.py reaches it through this module)
     mark_dead_clicks,  # noqa: F401  (likewise)
     notes_line,
+    ListOpeners,  # noqa: F401  (for desktop_run.py)
     open_list_options,  # noqa: F401  (for desktop_run.py)
     open_list_under,
     parse_reply,

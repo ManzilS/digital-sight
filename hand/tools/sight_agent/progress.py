@@ -105,22 +105,39 @@ def task_words(task: str, els: list[dict]) -> str:
     return "Words of your task on this screen, exactly: " + ", ".join(f"[{i}] {n!r}" for _, i, n in best) + ".\n"
 
 
-def table_rows(els: list[dict]) -> list[str]:
-    """Each table row on screen as one line, without the words every row repeats ("Select")."""
+def _rows(els: list[dict]) -> tuple[list[tuple[str, dict | None]], str]:
+    """(each table row on screen as one line and its button, the name of that button). The line
+    leaves out the words every row repeats ("Select"); the button is one of them."""
     rows: dict[str, list[dict]] = {}
     for e in _real(els):
         if str(e.get("group") or "").startswith("table-row"):
             rows.setdefault(e["group"], []).append(e)
     if len(rows) < 3:
-        return []
+        return [], ""
     names = [{_name(e) for e in r} for r in rows.values()]
     every = set.intersection(*names)
     out = []
+    button = next((_name(e) for r in rows.values() for e in r
+                   if _name(e) in every and e.get("role") in ("Button", "Toggle")), "")
     for r in sorted(rows.values(), key=lambda r: min(e["bounds"]["y"] for e in r)):
         cells = [_name(e) for e in sorted(r, key=lambda e: e["bounds"]["x"]) if _name(e) not in every]
         if len(cells) >= 2:
-            out.append(", ".join(cells)[:140])
-    return out
+            out.append((", ".join(cells)[:140], next((e for e in r if button and _name(e) == button), None)))
+    return out, button
+
+
+def table_rows(els: list[dict]) -> list[str]:
+    return [line for line, _ in _rows(els)[0]]
+
+
+def _same_row(a: str, b: str) -> bool:
+    """The same row, also when two stacked cells ("Northjet" over "PA825") were read in the other order."""
+    return _reads_same(a, b) or _reads_same(*(", ".join(sorted(t.split(", "))) for t in (a, b)))
+
+
+def find_row(els: list[dict], line: str) -> dict | None:
+    """The button of the row on screen that reads like `line`."""
+    return next((b for text, b in _rows(els)[0] if b and _same_row(text, line)), None)
 
 
 def label_changes(prev: list[dict], cur: list[dict]) -> list[tuple[str, str]]:
@@ -173,6 +190,7 @@ class Progress:
         self._more_below = False
         self._holds = 0
         self._rows: list[str] = []  # table rows read on this page, also those scrolled away
+        self._gone: list[str] = []  # of those, the ones scrolled away
         self._came: tuple[set[str], str] | None = None  # (dead ends of the screen before, label clicked)
         self._useful = False  # something worked on this screen
         self._prev: list[dict] | None = None
@@ -188,11 +206,15 @@ class Progress:
         if self._prev is not None and label and action in ("click", "double_click"):
             self._screen(self._prev)[1].add(_key(label))
 
+    def list_goes_on(self) -> bool:
+        """The task compares items and the end of the list was not seen yet."""
+        return self._compare and self._more_below and self._holds < self.MAX_HOLDS
+
     def hold(self, el: dict | None) -> bool:
         """True when a click should wait: the task compares items, the list goes on below the window
         and the click picks a row of it. The caller scrolls the list instead: told to scroll, the
         model repeated its click until the hold ran out (flights, development seeds 6 and 10)."""
-        if not (el and self._compare and self._more_below and self._holds < self.MAX_HOLDS
+        if not (el and self.list_goes_on()
                 and str(el.get("group") or "").startswith("table-row")):
             return False
         self._holds += 1
@@ -210,8 +232,13 @@ class Progress:
     def _task_controls(self, els: list[dict]) -> list[tuple[int, str]]:
         """Unused controls named after a word of the task that the screen before did not have."""
         said = f" {_words(self._task)} "
+
+        def asked(n: str) -> bool:
+            if n.isdigit():  # "size 10", "the 18th", but not the 30 of "4:30" or of "$30"
+                return bool(re.search(rf"(?<![\d$:.,]){n}(?!\d|[:.,]\d)", self._task))
+            return len(_words(n)) >= 4 and f" {_words(n)} " in said
         return [(i, n) for i, n in self.untried(els, limit=50)
-                if len(_words(n)) >= 4 and f" {_words(n)} " in said
+                if asked(n)
                 and els[i - 1].get("role") != "TextBox"
                 and not any(_near(els[i - 1], p) and _key(_name(p)) == _key(n) for p in self._before)]
 
@@ -231,6 +258,7 @@ class Progress:
         lines: list[str] = []
         last = None
         self.leave_now = None
+        self._gone = []
         if prev is not None and acts:
             still = min(same_place_share(prev, els), same_place_share(els, prev))
             changes = label_changes(prev, els) if still >= 0.5 else []
@@ -291,8 +319,9 @@ class Progress:
                          + (". Not used yet: " + ", ".join(f"[{i}] {n!r}" for i, n in rest) if rest else "") + ".")
         if self._compare:
             rows = table_rows(els)
-            gone = [r for r in self._rows if not any(_reads_same(r, h) for h in rows)]
-            if gone and rows:
+            gone = [r for r in self._rows if not any(_same_row(r, h) for h in rows)]
+            self._gone = gone[:12] if rows else []
+            if self._gone and not _rows(els)[1]:
                 lines.append("Rows of this list you already read, now out of view: " + " | ".join(gone[:12])
                              + ". Compare them too"
                              + (", you have now seen the whole list; scroll back up if you choose one of these."
@@ -309,6 +338,52 @@ class Progress:
             lines.append("The page goes on below the window. Scroll down before you compare items or "
                          "decide that something is missing.")
         return "".join(line + "\n" for line in lines), last
+
+    def compared_rows(self, formatted: str, els: list[dict]) -> tuple[str, dict[int, str]]:
+        """For a task that compares the rows of a list: the page text with each row on one line,
+        rows that were scrolled away included, and what the numbers of those stand for.
+
+        Listed apart and without a number, a row out of view was never chosen: the model took the
+        best of the rows it could still see (flights, 7 of 8 failures of 2026-12-23)."""
+        button = _rows(els)[1]
+        if not self._compare or not button:
+            return formatted, {}
+        gone = dict(enumerate(self._gone, len(els) + 1))
+        out: list[str] = []
+        cells: list[str] | None = None  # of the row being read
+        pad = tail = ""
+
+        def close() -> None:
+            nonlocal cells, tail
+            if cells is not None:
+                out.append(f"{pad}[TableRow] {', '.join(cells)}{tail}")
+            cells, tail = None, ""
+
+        for text in formatted.split("\n"):
+            indent = text[: len(text) - len(text.lstrip())]
+            if text.strip() == "[TableRow]":
+                close()
+                if gone and not any("[TableRow]" in t for t in out):
+                    out += [f'{indent}[TableRow] {row} -> [{n}] Button "{button}" (scrolled out of view; '
+                            f"the button works)" for n, row in gone.items()]
+                cells, pad = [], indent
+                continue
+            m = re.match(r'\s+(\[\d+\]) (\w+) "(.*?)"(.*)$', text)
+            if cells is None or not m or len(indent) <= len(pad):
+                close()
+                out.append(text)
+            elif m[3] == button:
+                tail += f" -> {text.strip()}"
+            elif m[2] in ("TextLabel", "Button", "Link"):
+                cells.append(m[3])
+            else:  # a checkbox or a field of the row stays usable
+                cells.append(text.strip())
+        close()
+        return "\n".join(out), gone
+
+    def scrolled_back(self, els: list[dict]) -> None:
+        """The caller scrolled to a row chosen by its number and now sees `els`."""
+        self._prev = els
 
     def untried(self, els: list[dict], limit: int = 8) -> list[tuple[int, str]]:
         used = self._screen(els)[1]
