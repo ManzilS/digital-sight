@@ -205,7 +205,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     lists = wb.OpenListScroller()  # which way each open list is being scrolled
     prev_els: list[dict] | None = None
     last_click: str | None = None  # the last click that went through, for confirmation_line
-    progress = wb.Progress()  # what each action changed, and what is still untried
+    progress = wb.Progress(task["prompt"])  # what each action changed, and what is still untried
     dead: dict[str, int] = {}  # label -> clicks in a row that had no effect, for mark_dead_clicks
     try:
         wb.focus_window(hwnd)  # also moves it to 140,60 at 1180x860 on the primary monitor
@@ -302,6 +302,15 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     req["replace"] = "target" in req  # a named field: its old text is replaced
                 if a == "key":
                     req["keys"] = act_item.get("keys") or ""
+                wait = progress.hold(e) if a == "click" else None
+                if wait:
+                    last = wait
+                    entry["held"] = True
+                    entry["hand_status"] = "NotSent"
+                    history.append(f"click {(e or {}).get('label')!r} -> not sent, the list goes on below")
+                    run["actions"].append(entry)
+                    log(entry)
+                    break
                 if a == "click" and e and e.get("role") == "Dropdown" and wb.open_list_under(e, els):
                     # E22: clicking a Dropdown whose list is open only closes it (calendar run
                     # 2026-12-22_0648 t2 re-clicked "Choose start time" 9 times), so scroll the
@@ -311,9 +320,11 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     entry["reclick_scrolled"] = True
                 if a == "scroll":
                     req["scroll"] = act_item.get("amount") or -5
-                    opt = wb.open_list_under(e, els) if e and e.get("role") == "Dropdown" else None
+                    opts = wb.open_list_options(e, els) if e and e.get("role") == "Dropdown" else []
+                    # a middle option: the ones at the list's edges can be cut off and not found again
+                    opt = opts[len(opts) // 2] if opts else None
                     if opt:  # scroll the open list, not the closed Dropdown's button
-                        req["scroll"], here = lists.plan(e.get("label") or "", wb.open_list_options(e, els),
+                        req["scroll"], here = lists.plan(e.get("label") or "", opts,
                                                          act_item.get("amount"), thought)
                         if here:  # what it is looking for is on screen: don't scroll it away
                             names = " or ".join(repr(n) for n in here)
@@ -343,6 +354,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 elif a == "click" and e and e.get("role") == "Button":
                     if any(k in (e.get("label") or "").lower() for k in _REOBSERVE_WORDS):
                         bail_batch = True
+                if entry.get("scrolled_list_of") and st != "Done":
+                    lists.not_sent(entry["scrolled_list_of"])
                 time.sleep(0.3)
                 entry["hand_status"] = st
                 entry["hand_detail"] = detail_txt

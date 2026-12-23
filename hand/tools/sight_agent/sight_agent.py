@@ -397,6 +397,10 @@ class OpenListScroller:
         self._seen: dict[str, set[str]] = {}
         self._refused: dict[str, int] = {}
 
+    def not_sent(self, name: str) -> None:
+        """The last scroll did not go through, so the list standing still is not its end."""
+        self._seen.pop(name, None)
+
     def plan(self, name: str, options: list[dict], amount: int | None,
              thought: str | None) -> tuple[int, list[str]]:
         """(notches to scroll, []) or (0, labels) when the thought names a visible option."""

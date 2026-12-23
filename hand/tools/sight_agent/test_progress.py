@@ -81,3 +81,60 @@ def test_the_exact_words_of_the_task_are_pointed_out():
     got = task_words("Add two pairs of the Trailrunner 2 running shoes in Black, size 10, to the cart.", els)
     assert "[2] 'Trailrunner 2'" in got and "[1]" not in got and "Pro" not in got
     assert task_words("Reply to Dana", els) == ""
+
+
+def flights(first, n=6):
+    out = []
+    for k in range(n):
+        y, g = 300 + 80 * k, f"table-row@280,{300 + 80 * k}"
+        out += [{**el("TextLabel", f"Bluebird AB{first + k}00", 280, y), "group": g},
+                {**el("TextLabel", f"${500 - 10 * (first + k)}.00", 900, y), "group": g},
+                {**el("Button", "Select", 1000, y), "group": g}]
+    return out
+
+
+def test_choosing_the_cheapest_waits_until_the_list_was_seen():
+    p = Progress("Select the cheapest nonstop flight.")
+    p.look(flights(1), 780)
+    assert "Scroll down first" in p.hold(flights(1)[2])
+    assert p.hold(el("Button", "Price")) is None  # only rows of the list wait
+    p.acted("scroll", "", "Done", -5)
+    text, _ = p.look(flights(5), 1200)  # room below: the end
+    assert "out of view" in text and "AB100, $490.00" in text and "AB500" not in text
+    assert "Select" not in text.split("out of view")[1]
+    assert p.hold(flights(5)[2]) is None
+    q = Progress("Archive the email from Dana.")
+    q.look(flights(1), 780)
+    assert q.hold(flights(1)[2]) is None
+
+
+def test_a_dead_end_is_left_and_remembered():
+    month = [el("Button", "New event", 900, 90)] + [el("Button", str(k), 100 + 30 * k, 300) for k in range(1, 20)]
+    event = [el("TextLabel", "Team offsite", 300, 90), el("Button", "Tasks", 20, 150), el("Button", "Back", 300, 200)]
+    p = Progress("Add an event on the 18th.")
+    p.look(month)
+    p.acted("click", "18", "Done")
+    assert "Leave it" not in p.look(event)[0]
+    for _ in range(2):
+        p.acted("click", "Tasks", "NoEffect")
+        text = p.look(event)[0]
+    assert "Leave it with [3] 'Back'" in text
+    p.acted("click", "Back", "Done")
+    text = p.look(month)[0]
+    assert "'18' led to a screen where nothing worked" in text and "[1] 'New event'" in text
+
+
+def test_a_screen_where_something_worked_is_no_dead_end():
+    form = [el("TextBox", "Title", 300, 90), el("Button", "Save", 300, 150), el("Button", "Back", 300, 200)]
+    home = [el("Button", "New event", 900, 90), el("Button", "Month", 20, 90)]
+    p = Progress()
+    p.look(home)
+    p.acted("click", "New event", "Done")
+    p.look(form)
+    p.acted("type", "Title", "Done")
+    p.look(form)
+    for _ in range(2):
+        p.acted("click", "Save", "NoEffect")
+        assert "Leave it" not in p.look(form)[0]
+    p.acted("click", "Back", "Done")
+    assert "led to a screen" not in p.look(home)[0]

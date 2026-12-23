@@ -13,6 +13,11 @@ import re
 # Never suggested as "not tried yet".
 _RISKY = re.compile(r"\b(delete|remove|pay|buy|checkout|check out|purchase|place order|unsubscribe|"
                     r"discard|erase|format|sign out|log out|reset)\b", re.I)
+# "The cheapest nonstop": right only once the whole list was seen.
+_COMPARE = re.compile(r"\b(cheapest|lowest|highest|earliest|latest|newest|oldest|largest|smallest|biggest|"
+                      r"shortest|longest|fastest|most|least|best)\b", re.I)
+# Controls that leave a screen without doing anything on it.
+_LEAVE = re.compile(r"^\W*(go )?back\b|^\W*(close|return to\b.*)\W*$", re.I)
 _USABLE = ("Button", "Icon", "TextBox", "Checkbox", "Radio", "Toggle", "Dropdown", "Tab", "Link")
 _LOOKALIKE = str.maketrans({"o": "0", "l": "1", "i": "1", "|": "1", "s": "5"})
 
@@ -71,6 +76,24 @@ def task_words(task: str, els: list[dict]) -> str:
     return "Words of your task on this screen, exactly: " + ", ".join(f"[{i}] {n!r}" for _, i, n in best) + ".\n"
 
 
+def table_rows(els: list[dict]) -> list[str]:
+    """Each table row on screen as one line, without the words every row repeats ("Select")."""
+    rows: dict[str, list[dict]] = {}
+    for e in _real(els):
+        if str(e.get("group") or "").startswith("table-row"):
+            rows.setdefault(e["group"], []).append(e)
+    if len(rows) < 3:
+        return []
+    names = [{_name(e) for e in r} for r in rows.values()]
+    every = set.intersection(*names)
+    out = []
+    for r in sorted(rows.values(), key=lambda r: min(e["bounds"]["y"] for e in r)):
+        cells = [_name(e) for e in sorted(r, key=lambda e: e["bounds"]["x"]) if _name(e) not in every]
+        if len(cells) >= 2:
+            out.append(", ".join(cells)[:140])
+    return out
+
+
 def label_changes(prev: list[dict], cur: list[dict]) -> list[tuple[str, str]]:
     """(before, after) for labels that changed in place: "Cart (1)" -> "Cart (2)"."""
     out = []
@@ -107,12 +130,20 @@ class Progress:
     """Follows one task. Call `acted` after each action and `look` with each new element list."""
 
     STUCK_AFTER = 2  # actions in a row that changed nothing
+    MAX_HOLDS = 2  # per task, in case the list is not what is being compared
 
-    def __init__(self) -> None:
+    def __init__(self, task: str = "") -> None:
+        self._compare = bool(_COMPARE.search(task))
+        self._more_below = False
+        self._holds = 0
+        self._rows: list[str] = []  # table rows read on this page, also those scrolled away
+        self._came: tuple[set[str], str] | None = None  # (dead ends of the screen before, label clicked)
+        self._useful = False  # something worked on this screen
         self._prev: list[dict] | None = None
         self._acts: list[tuple[str, str, str, int]] = []  # since the last look
         self._idle = 0
-        self._tried: list[tuple[set[str], set[str]]] = []  # (labels of a screen, labels used on it)
+        # (labels of a screen, labels used on it, labels that led from it to a dead end)
+        self._tried: list[tuple[set[str], set[str], set[str]]] = []
         self._bottom_reached = False
         self._seen: dict[str, str] = {}  # value with digits -> the line it stood in
 
@@ -121,13 +152,23 @@ class Progress:
         if self._prev is not None and label and action in ("click", "double_click"):
             self._screen(self._prev)[1].add(_key(label))
 
-    def _screen(self, els: list[dict]) -> tuple[set[str], set[str]]:
+    def hold(self, el: dict | None) -> str | None:
+        """Why a click should wait: the task compares items, the list goes on below the window and
+        the click picks a row of it. The note alone was ignored (flights `2026-12-22_1803` t3, t5)."""
+        if not (el and self._compare and self._more_below and self._holds < self.MAX_HOLDS
+                and str(el.get("group") or "").startswith("table-row")):
+            return None
+        self._holds += 1
+        return ("not clicked: the list goes on below the window and the task needs all of it compared. "
+                "Scroll down first, then choose.")
+
+    def _screen(self, els: list[dict]) -> tuple[set[str], set[str], set[str]]:
         labels = {_key(_name(e)) for e in _real(els)}
         for known in self._tried:
             both = len(known[0] & labels)
             if both and both / len(known[0] | labels) >= 0.6:
                 return known
-        self._tried.append((labels, set()))
+        self._tried.append((labels, set(), set()))
         return self._tried[-1]
 
     def look(self, els: list[dict], window_bottom: float | None = None) -> tuple[str, str | None]:
@@ -141,7 +182,13 @@ class Progress:
             changes = label_changes(prev, els) if still >= 0.5 else []
             messages = new_messages(prev, els) if still >= 0.5 else []
             action, label, status, amount = acts[-1]
-            if still < 0.5:
+            if still < 0.5 and action != "scroll":
+                self._bottom_reached = False
+                self._rows = []
+                self._useful = False
+                came_by_click = action in ("click", "double_click") and label and not _LEAVE.search(label)
+                self._came = (self._screen(prev)[2], label) if came_by_click else None
+            elif still < 0.5:
                 self._bottom_reached = False
             if action == "scroll" and status == "Done" and still >= 0.85:
                 way = "up" if amount > 0 else "down"
@@ -153,6 +200,7 @@ class Progress:
                 self._idle += 1
             else:
                 self._idle = 0
+                self._useful = self._useful or (still >= 0.5 and action != "scroll")
             if changes:
                 lines.append("Changed by your last action: "
                              + "; ".join(f"{a!r} is now {b!r}" for a, b in changes[:4]) + ".")
@@ -161,12 +209,32 @@ class Progress:
                              + ". Read it before you act.")
         if self._idle >= self.STUCK_AFTER:
             rest = self.untried(els)
-            if rest:
+            leave = [(i, n) for i, n in rest if _LEAVE.search(n)]
+            if self._came and not self._useful:
+                self._came[0].add(self._came[1])
+            if leave and not self._useful:
+                lines.append(f"Nothing works on this screen, so it is probably the wrong one. Leave it with "
+                             f"[{leave[0][0]}] {leave[0][1]!r} and take another way.")
+            elif rest:
                 lines.append("What you are doing has no effect. Controls on this screen you have not used yet: "
                              + ", ".join(f"[{i}] {n!r}" for i, n in rest) + ".")
+        ends = self._screen(els)[2]
+        if ends:
+            rest = self.untried(els)
+            lines.append("You were on this screen before. " + ", ".join(repr(n) for n in sorted(ends))
+                         + " led to a screen where nothing worked: do not click it again"
+                         + (". Not used yet: " + ", ".join(f"[{i}] {n!r}" for i, n in rest) if rest else "") + ".")
+        if self._compare:
+            rows = table_rows(els)
+            gone = [r for r in self._rows if not any(_reads_same(r, h) for h in rows)]
+            if gone and rows:
+                lines.append("Rows of this list you already read, now out of view: " + " | ".join(gone[:12])
+                             + ". Compare them too.")
+            self._rows = gone + rows
         lines += self._recall(els)
         self._remember(els)
-        if window_bottom and not self._bottom_reached and self.cut_off(els, window_bottom):
+        self._more_below = bool(window_bottom and not self._bottom_reached and self.cut_off(els, window_bottom))
+        if self._more_below:
             lines.append("The page goes on below the window. Scroll down before you compare items or "
                          "decide that something is missing.")
         return "".join(line + "\n" for line in lines), last

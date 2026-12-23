@@ -132,6 +132,30 @@ pub(crate) fn analyze_structural_and_fuse(
     let mut control_spans: Vec<Vec<(BoundingBox, String, f32)>> = vec![Vec::new(); controls.len()];
     let mut suppressed_controls = vec![false; controls.len()];
     let mut attached_span_indices = vec![false; roi_spans.len()];
+    let switches: Vec<(BoundingBox, bool, String, BoundingBox)> = roi_spans
+        .iter()
+        .filter(|sp| {
+            let words = sp.text.split_whitespace().count();
+            (1..=5).contains(&words) && (8.0..=32.0).contains(&sp.bounds.height)
+        })
+        .filter_map(|sp| {
+            find_switch_beside(frame, sp.bounds).map(|(b, on)| (b, on, sp.text.clone(), sp.bounds))
+        })
+        .collect();
+    // A tall "Button" of three or more lines with a switch in it is a section of a form: as a
+    // button it took every caption inside into one long name.
+    for (c_idx, (b, role, _, _)) in controls.iter().enumerate() {
+        suppressed_controls[c_idx] = *role == ElementRole::Button
+            && b.height > 72.0
+            && switches
+                .iter()
+                .any(|(sb, ..)| b.contains(sb.right(), sb.center().1))
+            && roi_spans
+                .iter()
+                .filter(|sp| span_inside_control(&sp.bounds, b))
+                .count()
+                >= 3;
+    }
 
     for (s_idx, span) in roi_spans.iter().enumerate() {
         let has_icon_above =
@@ -908,16 +932,6 @@ pub(crate) fn analyze_structural_and_fuse(
                 })
         })
         .collect();
-    let switches: Vec<(BoundingBox, bool, String, BoundingBox)> = roi_spans
-        .iter()
-        .filter(|sp| {
-            let words = sp.text.split_whitespace().count();
-            (1..=5).contains(&words) && (8.0..=32.0).contains(&sp.bounds.height)
-        })
-        .filter_map(|sp| {
-            find_switch_beside(frame, sp.bounds).map(|(b, on)| (b, on, sp.text.clone(), sp.bounds))
-        })
-        .collect();
     for (k, (s_idx, b, role, on, name)) in small_boxes.into_iter().enumerate() {
         let text_bounds = roi_spans[s_idx].bounds;
         let (bx, by) = b.center();
@@ -984,6 +998,10 @@ pub(crate) fn analyze_structural_and_fuse(
     }
     // Emit remaining unattached text spans as TextLabel elements.
     let mut next_id = elements.len();
+    let text_lines: Vec<(BoundingBox, String)> = roi_spans
+        .iter()
+        .map(|sp| (sp.bounds, sp.text.clone()))
+        .collect();
     for (s_idx, span) in roi_spans.into_iter().enumerate() {
         if attached_span_indices[s_idx] || span.text.is_empty() {
             continue;
@@ -1056,12 +1074,30 @@ pub(crate) fn analyze_structural_and_fuse(
     }
 
     for (bounds, on, text, text_bounds) in switches {
-        if elements.iter().any(|e| {
+        if let Some(e) = elements.iter_mut().find(|e| {
             matches!(
                 e.role,
                 ElementRole::Toggle | ElementRole::Checkbox | ElementRole::Radio
             ) && e.bounds.iou(&bounds) > 0.3
         }) {
+            // The detector's own box for it has no name, and a coloured track gave no state: a
+            // switch just turned on came back as a nameless one, and the model clicked it off
+            // again (auto_reply `2026-12-22_1803` t3).
+            if e.role == ElementRole::Toggle {
+                if e.state.and_then(|s| s.checked).is_none() {
+                    e.state = Some(ElementState {
+                        enabled: true,
+                        checked: Some(on),
+                    });
+                }
+                if e.label.is_none() {
+                    e.label = Some(text.clone());
+                    e.parts = vec![
+                        ElementPart::new(PartKind::Control, None, e.bounds),
+                        ElementPart::new(PartKind::Text, Some(text), text_bounds),
+                    ];
+                }
+            }
             continue;
         }
         let elem = UiElement {
@@ -1447,6 +1483,7 @@ pub(crate) fn analyze_structural_and_fuse(
     apply_spatial_icon_priors(&mut deduped, frame);
     mark_selected_in_group(&mut deduped, frame, &rects);
     mark_selected_box_in_row(&mut deduped, &rects);
+    level_roles_in_lists(&mut deduped, &text_lines, &rects);
 
     deduped.sort_by(|a, b| {
         b.confidence
@@ -1622,6 +1659,113 @@ fn mark_selected_in_group(
             checked: Some(true),
         });
     }
+}
+
+/// Gives the items of one list one role. In a column of bare text lines (no box drawn round
+/// them) the detector boxed some and not others, so one email of an inbox read as a Button, the
+/// next as plain text and a third as a text field, which steers a model to the first. The columns
+/// are built from the text lines: the detector's boxes for them are loose.
+fn level_roles_in_lists(
+    elements: &mut Vec<UiElement>,
+    lines: &[(BoundingBox, String)],
+    rects: &[ControlRect],
+) {
+    let mut lines: Vec<&(BoundingBox, String)> = lines
+        .iter()
+        .filter(|(b, t)| {
+            (8.0..=36.0).contains(&b.height)
+                && t.chars().filter(|c| c.is_alphanumeric()).count() >= 2
+                && !rects.iter().any(|r| {
+                    r.bounds.height <= 60.0 && r.bounds.contains(b.center().0, b.center().1)
+                })
+        })
+        .collect();
+    lines.sort_by(|a, b| a.0.center().1.total_cmp(&b.0.center().1));
+    let mut used = vec![false; lines.len()];
+    let mut dropped = vec![false; elements.len()];
+    for k in 0..lines.len() {
+        if used[k] {
+            continue;
+        }
+        let mut run = vec![k];
+        let mut pitch: Option<f32> = None;
+        for i in k + 1..lines.len() {
+            let (a, b) = (&lines[run[run.len() - 1]].0, &lines[i].0);
+            if used[i] || (a.x - b.x).abs() > 5.0 || (a.height - b.height).abs() > 8.0 {
+                continue;
+            }
+            let step = b.center().1 - a.center().1;
+            // closer lines are a paragraph, not a list
+            if step < a.height.max(b.height) * 1.7 {
+                continue;
+            }
+            if step > 120.0 || pitch.is_some_and(|p| (p - step).abs() > 5.0) {
+                break;
+            }
+            pitch.get_or_insert(step);
+            run.push(i);
+        }
+        if run.len() < 3 {
+            continue;
+        }
+        for &i in &run {
+            used[i] = true;
+        }
+        // The element of each line: named by it alone, and no taller than one item.
+        let max_h = pitch.unwrap_or(0.0) * 1.2;
+        let mut items: Vec<(usize, usize)> = Vec::new();
+        for &l in &run {
+            let (cx, cy) = lines[l].0.center();
+            for (e_idx, e) in elements.iter().enumerate() {
+                if matches!(
+                    e.role,
+                    ElementRole::Button | ElementRole::TextLabel | ElementRole::TextBox
+                ) && e.bounds.height <= max_h
+                    && e.bounds.contains(cx, cy)
+                    && !rects.iter().any(|r| r.bounds.iou(&e.bounds) > 0.7)
+                {
+                    items.push((l, e_idx));
+                }
+            }
+        }
+        // A text field has a border; one "found" on a line of a list is the list's own divider.
+        for &(l, e_idx) in &items {
+            if elements[e_idx].role != ElementRole::TextBox {
+                continue;
+            }
+            if items
+                .iter()
+                .any(|&(o, i)| o == l && i != e_idx && elements[i].role != ElementRole::TextBox)
+            {
+                dropped[e_idx] = true;
+            } else {
+                elements[e_idx].role = ElementRole::TextLabel;
+                elements[e_idx].label = Some(lines[l].1.clone());
+                elements[e_idx].parts.clear();
+            }
+        }
+        items.retain(|&(_, i)| !dropped[i]);
+        let buttons = items
+            .iter()
+            .filter(|&&(_, i)| elements[i].role == ElementRole::Button)
+            .count();
+        let role = if buttons * 3 >= items.len().max(1) {
+            ElementRole::Button
+        } else {
+            ElementRole::TextLabel
+        };
+        for (_, i) in items {
+            if elements[i].role != role {
+                elements[i].role = role;
+                elements[i].state = (role == ElementRole::Button).then_some(ElementState {
+                    enabled: true,
+                    checked: None,
+                });
+            }
+        }
+    }
+    let mut gone = dropped.into_iter();
+    elements.retain(|_| !gone.next().unwrap_or(false));
 }
 
 /// In a row of three or more drawn boxes of one height (tabs, sort chips, a taskbar), the one
@@ -3192,5 +3336,93 @@ mod selected_chip_tests {
         let blank = vec![250u8; 160 * 40 * 4];
         let frame = RawFrameView::new(160, 40, &blank).unwrap();
         assert!(find_box_beside(frame, caption.x, caption).is_none());
+    }
+}
+
+#[cfg(test)]
+mod list_role_tests {
+    use super::*;
+
+    fn el(role: ElementRole, label: &str, b: [f32; 4]) -> UiElement {
+        UiElement {
+            id: label.to_string(),
+            role,
+            label: Some(label.to_string()),
+            bounds: BoundingBox::new(b[0], b[1], b[2], b[3]).unwrap(),
+            safe_point: None,
+            calibrated: None,
+            confidence: 0.8,
+            provenance: TierLevel::T1Onnx,
+            state: None,
+            parts: Vec::new(),
+            group: None,
+            region: None,
+        }
+    }
+
+    fn line(label: &str, y: f32) -> (BoundingBox, String) {
+        (
+            BoundingBox::new(380.0, y, 150.0, 16.0).unwrap(),
+            label.to_string(),
+        )
+    }
+
+    #[test]
+    fn emails_of_one_inbox_get_one_role() {
+        let lines = [
+            line("Package update", 100.0),
+            line("Your order has shipped", 141.0),
+            line("Notes from Monday", 182.0),
+        ];
+        let mut els = vec![
+            el(
+                ElementRole::Button,
+                "Package update",
+                [365.0, 87.0, 440.0, 42.0],
+            ),
+            el(
+                ElementRole::TextLabel,
+                "Your order has shipped",
+                [380.0, 141.0, 150.0, 16.0],
+            ),
+            // the row's own dividers taken for a field, named after the line above it
+            el(
+                ElementRole::TextBox,
+                "Your order has shipped",
+                [375.0, 170.0, 600.0, 42.0],
+            ),
+        ];
+        level_roles_in_lists(&mut els, &lines, &[]);
+        assert!(els.iter().all(|e| e.role == ElementRole::Button));
+        assert_eq!(els[2].label.as_deref(), Some("Notes from Monday"));
+    }
+
+    #[test]
+    fn a_paragraph_keeps_its_link() {
+        let lines = [
+            line("one two", 100.0),
+            line("three four", 122.0),
+            line("five six", 144.0),
+        ];
+        let mut els = vec![
+            el(
+                ElementRole::TextLabel,
+                "one two",
+                [380.0, 100.0, 150.0, 16.0],
+            ),
+            el(
+                ElementRole::Button,
+                "three four",
+                [380.0, 122.0, 150.0, 16.0],
+            ),
+            el(
+                ElementRole::TextLabel,
+                "five six",
+                [380.0, 144.0, 150.0, 16.0],
+            ),
+        ];
+        level_roles_in_lists(&mut els, &lines, &[]);
+        assert_eq!(els[0].role, ElementRole::TextLabel);
+        assert_eq!(els[1].role, ElementRole::Button);
     }
 }

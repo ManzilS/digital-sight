@@ -159,6 +159,12 @@ class OpenListScrollerTests(unittest.TestCase):
         self.assertEqual(s.plan("Start", end, -5, "")[0], 5)  # nothing moved: the bottom
         self.assertEqual(s.plan("Start", self.opts("3:00 PM", "3:30 PM", "4:00 PM"), -5, "")[0], 5)
 
+    def test_a_scroll_that_was_not_sent_does_not_turn_the_list_round(self):
+        s, o = OpenListScroller(), self.opts("10:30 AM", "11:00 AM", "11:30 AM")
+        self.assertEqual(s.plan("Start", o, None, "")[0], -5)
+        s.not_sent("Start")
+        self.assertEqual(s.plan("Start", o, None, "")[0], -5)
+
     def test_an_option_the_model_names_is_not_scrolled_away(self):
         s, o = OpenListScroller(), self.opts("2:30 PM", "4:00 PM", "430 PM")
         want = "I need to select 4:30 PM from the dropdown"
