@@ -17,6 +17,7 @@ from sight_agent import (
     parse_reply,
     screen_fingerprint,
     strip_premature_done,
+    wanted_option,
 )
 
 
@@ -254,3 +255,24 @@ class OpenListUnderTest(unittest.TestCase):
         dd = _el("Dropdown", 270, 502, 154, 38)
         els = [dd, _el("Button", 270, 558, 107, 38, "Save event"), _el("Button", 386, 558, 78, 38)]
         self.assertIsNone(open_list_under(dd, els))
+
+    def test_an_open_list_is_scrolled_to_the_value_the_task_names(self):
+        task = "Add an event on the 18th, from 4:30 PM to 5:30 PM."
+        start, end = _el("Button", 270, 470, 90, 38, "Choose start time"), _el("Button", 380, 470, 90, 38, "Choose end")
+        times = [_el("Button", 275, 520 + 34 * i, 80, 30, f"{7 + i}:00 AM") for i in range(5)]
+        self.assertEqual(wanted_option(start, [start, end, *times], "I open the start time", task), "4:30 PM")
+        self.assertEqual(wanted_option(start, [start, end, *times], "the end time is 5:30 PM", task), "5:30 PM")
+        chosen = _el("Button", 270, 470, 90, 38, "4:30 PM")
+        late = [_el("Button", 385, 520 + 34 * i, 80, 30, f"{1 + i}:30 PM") for i in range(4)]
+        self.assertEqual(wanted_option(end, [chosen, end, *late], "open the end time", task), "5:30 PM")
+        shown = [_el("Button", 385, 520 + 34 * i, 80, 30, f"{4 + i}:30 PM") for i in range(4)]
+        self.assertIsNone(wanted_option(end, [chosen, end, *shown], "I need 5:30 PM", task))
+        names = [_el("Button", 275, 520 + 34 * i, 80, 30, n) for i, n in enumerate(("Norway", "Oman", "Peru"))]
+        self.assertIsNone(wanted_option(start, [start, *names], "I need 5:30 PM", task))
+
+    def test_a_line_of_text_that_did_nothing_loses_its_number(self):
+        scene = '  [9] Button "Archive"\n  [15] Button "Our biggest sale of the season"'
+        out = mark_dead_clicks(scene, {"Our biggest sale of the season": 1, "Archive": 1})
+        self.assertIn('[9] Button "Archive"', out)
+        self.assertNotIn("[15]", out)
+        self.assertIn("only text", out)

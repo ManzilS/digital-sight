@@ -388,6 +388,36 @@ def options_named(thought: str | None, options: list[dict]) -> list[str]:
     return named
 
 
+def _option_shape(text: str) -> str:
+    """What kind of value it is: "4:30 PM" and "11:00 AM" both read "0:0?M"."""
+    return re.sub(r"(?<=0)[AP](?=M$)", "?", re.sub(r"\d+", "0", re.sub(r"\s+", "", text).upper()))
+
+
+def wanted_option(control: dict, els: list[dict], thought: str | None, task: str) -> str | None:
+    """The value the open list of `control` has to be scrolled to: it looks like the options
+    ("4:30 PM" among times), the thought or else the task names it, and it is neither among the
+    visible options nor already standing elsewhere on screen. Opening a list of times and scrolling
+    it took the model 4 to 6 of its 22 steps (calendar, development seeds 6 to 15)."""
+    options = open_list_options(control, els)
+    shapes = [_option_shape(o.get("label") or "") for o in options]
+    shape = max(set(shapes), key=shapes.count) if shapes else ""
+    if "0" not in shape or shapes.count(shape) < 3 or len(shape) < 3:
+        return None
+    chosen = {_squash(e.get("label")) for e in els if not any(e is o for o in options)}
+    in_list = {_squash(o.get("label")) for o in options}
+
+    def values(text: str) -> list[str]:
+        words = re.findall(r"[^\s,;()\"']+", text)
+        runs = [" ".join(words[i:i + n]).strip(".") for i in range(len(words)) for n in (1, 2, 3)]
+        return [r for r in dict.fromkeys(runs) if _option_shape(r) == shape]
+
+    asked = values(task)
+    said = {_squash(v) for v in values(thought or "")}
+    left = [v for v in asked if _squash(v) not in chosen]
+    pick = next((v for v in left if _squash(v) in said), left[0] if left else None)
+    return pick if pick and _squash(pick) not in in_list else None
+
+
 _FINAL_CLICK = re.compile(r"\b(send|submit|confirm|save|book|reserve|apply|update|finish|complete|place"
                           r"|archive|delete|remove|add to cart)\b"
                           r"|\bcancel\s+(my\s+)?(subscription|membership|plan|order)\b", re.I)
@@ -430,7 +460,11 @@ def mark_dead_clicks(formatted: str, dead: dict[str, int], at_least: int = 2) ->
     for line in formatted.splitlines():
         m = _ELEMENT_LINE.match(line)
         n = dead.get(m.group(2)) if m else None
-        if n and n >= at_least:
+        if n and len(m.group(2).split()) >= 4:
+            # a line of an open email read as a button: clicked 9 times over with its own "Archive"
+            # on screen (archive, development seed 6). Without a number it cannot be chosen.
+            line = re.sub(r"\[\d+\] \w+", "- Text", line, count=1) + " (only text: clicking it does nothing)"
+        elif n and n >= at_least:
             line = f"{line} (clicked {n} times, nothing happened: pick something else)"
         out.append(line)
     return "\n".join(out)

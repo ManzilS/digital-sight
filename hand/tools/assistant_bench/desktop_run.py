@@ -212,6 +212,35 @@ def scroll_to_row(wb, rig, hwnd: int, title: str, obs: dict, els: list[dict],
     return None
 
 
+def scroll_list_to(wb, rig, hwnd: int, title: str, obs: dict, els: list[dict], control: dict,
+                   want: str) -> tuple[dict, list[dict], bool]:
+    """Scrolls the open list of `control` until the option `want` shows: down to its end, then up."""
+    def names(options):
+        return {(o.get("label") or "").strip() for o in options}
+    amount, turned = -3, False
+    for _ in range(20):
+        options = wb.open_list_options(control, els)
+        if wb.options_named(want, options):
+            return obs, els, True
+        if not options:
+            break
+        o = options[len(options) // 2]
+        rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
+        wb.focus_window(hwnd)
+        rig.act({"do": "scroll", "scroll": amount, "timeout_ms": 3000, "window": title, "target": (
+            {"bounds": o["bounds"], "rev": rev} if o.get("_synthetic") or not o.get("id") else
+            {"id": o["id"], "label": o.get("label"), "role": o.get("role"), "bounds": o["bounds"],
+             "region": o.get("region"), "rev": rev})})
+        time.sleep(0.4)
+        obs = drop_browser_chrome(rig.observe())
+        els, _ = wb.select_and_format_scene(obs, prev_obs=None)
+        if names(wb.open_list_options(control, els)) == names(options):
+            if turned:
+                break
+            amount, turned = -amount, True
+    return obs, els, False
+
+
 # Button labels after which the screen may change, so the rest of a batch is dropped and the
 # model looks again (same rule as the headless loop).
 _REOBSERVE_WORDS = ("close", "dismiss", "review", "submit", "confirm", "tab", "keys", "billing",
@@ -240,6 +269,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     clicked: dict | None = None  # the element of the last click
     last_click: str | None = None  # the last click that went through, for confirmation_line
     progress = wb.Progress(task["prompt"])  # what each action changed, and what is still untried
+    acted_on_thought = False  # the newest note belongs to the step just taken
     dead: dict[str, int] = {}  # label -> clicks in a row that had no effect, for mark_dead_clicks
     try:
         wb.require_front(hwnd)  # also moves it to 140,60 at 1180x860 on the primary monitor
@@ -253,8 +283,16 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
             time.sleep(0.3)
             obs = drop_browser_chrome(rig.observe())
             els, formatted = wb.select_and_format_scene(obs, prev_obs=prev_obs)
-            prev_obs = obs
             openers.look(clicked, prev_els, els)
+            want = (wb.wanted_option(clicked, els, thoughts[-1] if thoughts else "", task["prompt"])
+                    if openers.knows(clicked) else None)
+            if want:
+                obs, els, found = scroll_list_to(wb, rig, hwnd, title, obs, els, clicked, want)
+                els, formatted = wb.select_and_format_scene(obs, prev_obs=prev_obs)
+                if found:
+                    last = f"Done: the list is open and was scrolled to {want!r}. Click {want!r} in the list."
+                log({"step": step, "list_scrolled_to": want, "found": found})
+            prev_obs = obs
             clicked = None
             confirmed = wb.confirmation_line(last_click, els, prev_els)
             news, corrected = progress.look(els, window_bottom, title)
@@ -264,6 +302,11 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     " -> Done" if corrected.startswith("Done") else " -> nothing moved")
                 if corrected.startswith("Done"):
                     dead.clear()
+            if last.startswith("NoEffect") and thoughts and acted_on_thought:
+                # "The notes suggest clicking element 11": it followed its own dead ends instead of
+                # the hint (archive, development seed 6)
+                thoughts.pop()
+            acted_on_thought = False
             formatted = wb.mark_dead_clicks(formatted, dead)
             formatted, gone_rows = progress.compared_rows(formatted, els)
             prev_els, last_click = els, None
@@ -276,6 +319,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 f"{(hint + chr(10)) if hint else ''}{news}{openers.left_open_line(els)}{confirmed}"
                 f"{wb.task_words(task['prompt'], els)}\n"
                 f"Webpage (SightBench):\n{formatted}"
+                f"{(chr(10) * 2 + 'Now: ' + progress.next_line) if progress.next_line else ''}"
             )
             (frames_dir / f"{stem}_s{step:02d}.txt").write_text(prompt, encoding="utf-8")
             if progress.leave_now:
@@ -295,6 +339,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
             thought = (reply.get("thought") or "")[:400]
             if thought:
                 thoughts.append(thought)
+                acted_on_thought = True
             batch = wb.strip_premature_done(reply.get("actions") or [], els)
             finished = False
             for b_idx, act_item in enumerate(batch):
@@ -382,6 +427,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 why = "similar name"
                 if not wait and a == "click" and not progress.leave_now:
                     wait, why = progress.check_dead_end(e), "a dead end"
+                if not wait and a == "click":
+                    wait, why = progress.check_choice(e), "not in the task"
                 if wait:
                     last = wait
                     entry["held"] = True
@@ -459,7 +506,10 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 clicked = e if a == "click" else None  # also NoEffect: the hand can miss a list closing
                 last_click = target_desc if a == "click" and st == "Done" else None
                 if a == "click" and e and e.get("label"):
-                    dead[e["label"]] = dead.get(e["label"], 0) + 1 if st == "NoEffect" else 0
+                    if st == "Done":
+                        dead.clear()  # the screen changed: what did nothing before may work now
+                    elif st == "NoEffect":
+                        dead[e["label"]] = dead.get(e["label"], 0) + 1
                 if a == "type":
                     target_lbl = (e.get("label") if e else None) or "focused"
                     history.append(f"type {req.get('text')!r} into {target_lbl!r} -> {st}")

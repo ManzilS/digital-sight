@@ -333,3 +333,36 @@ def test_a_known_dead_end_is_held_once_and_left_even_after_back_was_used():
         p.acted("click", "Tasks", "NoEffect")
         p.look(event)
     assert p.leave_now == 3
+
+
+def test_ticking_what_the_task_does_not_mention_is_questioned_once():
+    p = Progress("Return the headphones from my most recent Northwind order because they're defective.")
+    lamp, buds = el("Checkbox", "Desk lamp", 200, 300), el("Checkbox", "Aria wired earbuds", 200, 340)
+    p.look([el("TextLabel", "Northwind Returns", 200, 60), lamp, buds, el("Button", "Defective or damaged", 200, 400)])
+    assert "'headphones'" in p.check_choice(buds)
+    assert p.check_choice(buds) is None
+    p = Progress("Return the headphones from my order.")
+    right = el("Checkbox", "Aria wireless headphones", 200, 340)
+    p.look([lamp, right])
+    assert p.check_choice(right) is None
+
+
+def test_a_refused_save_names_what_the_task_asks_for_and_is_not_used():
+    p = Progress("Add an event on the 18th from 4:30 PM.")
+    form = [el("Button", "17", 300, 200), el("Button", "18", 340, 200), el("Button", "Save event", 300, 500),
+            el("TextLabel", "Start time", 300, 400), el("TextLabel", "End time", 400, 400)]
+    p.look(form)
+    p.acted("click", "Save event", "Done")
+    p.look([*form, el("TextLabel", "Please choose", 300, 470)])
+    assert "[2] '18'" in p.next_line
+
+
+def test_a_stuck_agent_gets_the_way_out_as_the_last_line():
+    p = Progress("Archive the flash-sale email from Spotlight Deals.")
+    mail = [el("Button", "Inbox", 20, 60), el("Button", "Archive", 300, 60), el("Button", "Reply", 400, 60),
+            el("Button", "48-hour flash sale: up to 60% off", 300, 100, 300)]
+    p.look(mail)
+    for _ in range(2):
+        p.acted("click", "48-hour flash sale: up to 60% off", "NoEffect")
+        p.look(mail)
+    assert p.next_line.endswith("Click [2] 'Archive'.")

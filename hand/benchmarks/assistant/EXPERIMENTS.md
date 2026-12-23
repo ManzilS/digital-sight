@@ -1297,4 +1297,34 @@ The 7 failures:
   changed the screen; a value typed into a field that shows an example must look like it; a known dead end is
   not clicked again without a second thought; "Back" leaves a dead screen also when used before; an app named in
   the task is never a dead end; an error in a frame counts as a message; a new page is not taken for a list.
-- Evidence: unit tests. E50 + E51 bench: pending.
+- Evidence: unit tests, and the bench below.
+- **Bench, E50 + E51 (`2b05493`): development seeds 6-15 53/60, tuned flights 5/5.**
+
+| Task | E46-E48 | E49 | E50 + E51 |
+|---|---|---|---|
+| flights | 9/10 | 10/10 | 10/10 |
+| calendar | 7/10 | 8/10 | 8/10 |
+| store | 9/10 | 9/10 | 9/10 |
+| return from email | 9/10 | 7/10 | 8/10 |
+| appointment lookup | 10/10 | 8/10 | 9/10 |
+| archive | 10/10 | 9/10 | 9/10 |
+| total | 54/60 | 51/60 | 53/60 |
+
+  The three development totals are within chance of each other: no gain can be claimed from them.
+- **Seeds 101-105 (never tuned on), all 12 tasks: 57/60 (95%, CI 86-98%)**; 53/60 before, 43/60 at first.
+  Failures: one each in lookup, calendar, return from email. The interval overlaps the one of 53/60 (78-94%).
+
+### E52 - A stuck agent is shown the way out, lists scroll themselves (harness)
+
+- Why (development failures of the run above): archive seed 6 clicked the text of the opened email nine times with
+  "[9] 'Archive'" in the hints above the list; its own notes ("the notes suggest clicking element 11") won. Lookup
+  seed 10 did the same with the answer on screen, and our hint sent it to "Dental". Calendar seeds 6 and 11 spent
+  4-6 of 22 steps scrolling each list of times and ran out; in seed 6 "Please choose", cut off by a list, was not
+  taken for a message. Returns seeds 8 and 12: earbuds of another order returned as "the headphones".
+- Changes: the note of a click that did nothing is dropped; a line of four or more words that did nothing loses its
+  number, so it cannot be chosen; the way out stands last in the prompt ("Now: ..."); a list just opened is
+  scrolled by the harness to the value the thought or the task names; a refused save names what the task asks for
+  and is unused; ticking an item the task does not mention, while a word of the task is nowhere on screen, is
+  questioned once.
+- Not touched: store seed 8 (raises the number after adding to the cart, the model's own).
+- Evidence: unit tests. Bench: pending.

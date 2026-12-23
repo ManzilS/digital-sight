@@ -29,6 +29,10 @@ _ASKS_TIME = re.compile(r"\b(day and time|what time|which time|the time of|when 
 _TIME = re.compile(r"\b\d{1,2}[:.]\d\d\b|\b\d{1,2} ?[ap]\.?m\b|\bnoon\b|\bmidnight\b", re.I)
 _ASKS = re.compile(r"\b(find out|tell me|look up|write the answer|what is|how (many|much))\b", re.I)
 _USABLE = ("Button", "Icon", "TextBox", "Checkbox", "Radio", "Toggle", "Dropdown", "Tab", "Link")
+# words of a task that say nothing about what it is about
+_FILLER = set("""about after again another because before being could every first from have into most
+    please recent should their them then there these they they're this those until using what when where
+    which while with would your you're""".split())
 _LOOKALIKE = str.maketrans({"o": "0", "l": "1", "i": "1", "|": "1", "s": "5"})
 
 
@@ -185,7 +189,8 @@ def new_messages(prev: list[dict], cur: list[dict]) -> list[str]:
         k = _key(t)
         if e.get("role") == "TextBox" and not (len(t.split()) >= 4 and _REFUSED.search(t)):
             continue
-        if e.get("role") not in ("TextLabel", "Dropdown", "TextBox") or len(t.split()) < 3 or len(t) > 160:
+        if e.get("role") not in ("TextLabel", "Dropdown", "TextBox") or len(t) > 160 or (
+                len(t.split()) < (2 if _REFUSED.search(t) else 3)):  # "Please choose", its end under a list
             continue
         if not any(k in b or b and difflib.SequenceMatcher(None, k, b).ratio() >= 0.8 for b in before):
             out.append(t)
@@ -208,6 +213,7 @@ class Progress:
         self._surveyed = False  # the end of the list on this page was seen
         self._warned: set[str] = set()  # near misses already pointed out
         self._told_leave = 0
+        self.next_line = ""  # the way out when stuck, for the very end of the prompt
         self.leave_now: int | None = None  # number of the control that leaves a dead screen
         self._before: list[dict] = []  # the screen before this one
         self._more_below = False
@@ -265,6 +271,27 @@ class Progress:
         return (f"not clicked: {_name(el)!r} already led from here to a screen where nothing worked. "
                 + ("Use one of " + ", ".join(f"[{i}] {n!r}" for i, n in rest) + ", or r" if rest else "R")
                 + "epeat your click if you are sure.")
+
+    def check_choice(self, el: dict | None) -> str | None:
+        """Once per task: a box is ticked that the task does not mention, while a word of the task is
+        nowhere on this screen. "Aria wired earbuds" was returned for "the headphones", from another
+        order (returns, development seeds 8 and 12)."""
+        if not el or el.get("role") not in ("Checkbox", "Radio") or "choice" in self._warned:
+            return None
+
+        def stems(text: str) -> dict[str, str]:
+            return {w[:5]: w for w in re.findall(r"[a-z][a-z']{3,}", text.lower()) if w not in _FILLER}
+        task = stems(self._task)
+        if not stems(_name(el)) or set(stems(_name(el))) & set(task):
+            return None
+        shown = stems(" ".join(_name(e) for e in self._prev or []))
+        gone = [w for s, w in task.items() if s not in shown and len(w) >= 5]
+        if not gone:
+            return None
+        self._warned.add("choice")
+        return (f"not clicked: your task does not mention {_name(el)!r}. These words of your task are nowhere on "
+                f"this screen: {', '.join(repr(w) for w in gone[:4])}. If none of the choices is what the task "
+                "means, you opened the wrong one: go back and look for the right one. If it is, repeat your click.")
 
     def check_done(self, answer: str) -> str | None:
         """Why "done" is not believed yet, each reason once per task."""
@@ -331,6 +358,7 @@ class Progress:
         lines: list[str] = []
         last = None
         self.leave_now = None
+        self.next_line = ""
         self._gone = []
         if prev is not None and acts:
             still = min(same_place_share(prev, els), same_place_share(els, prev))
@@ -385,21 +413,38 @@ class Progress:
             if messages:
                 lines.append("New text on screen: " + " | ".join(repr(m) for m in messages[:3])
                              + ". Read it before you act.")
+            refused = next((m for m in messages if _REFUSED.search(m)), None)
+            missing = self._task_controls(els) if refused and self._idle < self.STUCK_AFTER else []
+            if missing:
+                # "Please choose a date." and the 18th not chosen: Save was clicked three more times
+                # (calendar, development seed 6)
+                self.next_line = (f"{refused!r}: your task names what you have not used on this screen: "
+                                  + ", ".join(f"[{i}] {n!r}" for i, n in missing[:3]) + ".")
         if self._idle >= self.STUCK_AFTER:
             rest = self.untried(els)
             # also when it was used before: the screen was opened again (calendar, development seed 6)
             leave = [(i, _name(e)) for i, e in enumerate(els, 1)
                      if e.get("role") in _USABLE and not e.get("_synthetic") and _LEAVE.search(_name(e))]
             asked = self._task_controls(els)
+            # "Dental" is a piece of "Northside Dental" (lookup, development seed 10)
+            whole = [f" {_words(_name(e))} " for e in _real(els)]
+            asked = [(i, n) for i, n in asked
+                     if not (_ASKS.search(self._task) and any(f" {_words(n)} " in w and len(w) > len(_words(n)) + 2
+                                                              for w in whole))]
             if self._came and not self._useful and not asked and not self._asked_by_name(self._came[1]):
                 self._came[0].add(self._came[1])
             if _ASKS.search(self._task):
                 lines.append("Your task asks for an answer, not for a click: if it can be read on this screen, "
                              "reply done and write it down.")
+                self.next_line = ("your clicks do nothing here. If the answer can be read above, reply done now and "
+                                  "write it in your thought.")
             if asked:
                 # the opened email's own Archive button stood unused while its text was clicked
                 lines.append("What you are doing has no effect. Your task asks for this, and you have not used it "
                              "yet: " + ", ".join(f"[{i}] {n!r}" for i, n in asked[:3]) + ".")
+                if not self.next_line:
+                    self.next_line = ("your last clicks did nothing. Click "
+                                      + " or ".join(f"[{i}] {n!r}" for i, n in asked[:3]) + ".")
             elif leave and not self._useful:
                 self._told_leave += 1
                 if self._told_leave > self.LEAVE_AFTER:
