@@ -557,6 +557,12 @@ class StuckTracker:
         if len(self.recent) > 6:
             self.recent = self.recent[-6:]
 
+    def correct_last(self) -> None:
+        """The last action worked after all: no advice that it did nothing or was repeated."""
+        if self.recent:
+            action, target, _, role = self.recent[-1]
+            self.recent[-1] = (action, target, "Worked", role)
+
     def is_exhausted(self, sig: str) -> tuple[bool, str]:
         """Return (True, reason) if this exact approach has already failed MAX_FAILED_RETRIES times."""
         if not sig:
@@ -658,6 +664,8 @@ class StuckTracker:
             return ""
         a1, t1, s1, r1 = self.recent[-1]
         a2, t2, s2, _r2 = self.recent[-2]
+        if s1 == "Worked":
+            return ""
         if a1 == a2 == "click" and t1 == t2 and r1 == "Dropdown":
             # Seen on calendar_add_event: 18 clicks on "Choose start time" while 4:30 PM sat
             # further down its open list (run 2026-12-21_2253 and again after the E8 prompt).

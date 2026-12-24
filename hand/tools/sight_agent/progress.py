@@ -17,6 +17,8 @@ _RISKY = re.compile(r"\b(delete|remove|pay|buy|checkout|check out|purchase|place
 _COMPARE = re.compile(r"\b(cheapest|lowest|highest|earliest|latest|newest|oldest|largest|smallest|biggest|"
                       r"shortest|longest|fastest|most|least|best)\b", re.I)
 # Controls that leave a screen without doing anything on it.
+_CHEAPEST = re.compile(r"\b(cheapest|least expensive|lowest[- ](price|priced|cost|fare))\b", re.I)
+_PRICE = re.compile(r"[$€£]\s?(\d[\d,]*(?:\.\d\d)?)(?![\d,])")
 _LEAVE = re.compile(r"^\W*(go )?back\b|^\W*(close|return to\b.*)\W*$", re.I)
 # "Stop at the passenger details page."
 _STOP_AT = re.compile(r"\bstop (?:at|on|when you (?:reach|get to|are (?:at|on))) (?:the |its |your )?"
@@ -182,7 +184,24 @@ def label_changes(prev: list[dict], cur: list[dict]) -> list[tuple[str, str]]:
                     and _key(a) not in _key(b) and _key(b) not in _key(a)):
                 out.append((a, b))
                 break
-    return out
+    return out + [c for c in _counter_change(prev, cur) if c not in out]
+
+
+def _counter_change(prev: list[dict], cur: list[dict]) -> list[tuple[str, str]]:
+    """The one bare number that gave way to another: a quantity or a badge. Its box may change
+    shape with it: "2" was read over the whole "- 2 +", "3" alone, and since the hand missed the
+    small change too, "+" was clicked up to 4 (store, development seed 8)."""
+    def lone(here: list[dict], there: list[dict]) -> list[dict]:
+        rest = [_name(e) for e in _real(there)]
+        return [e for e in _real(here) if re.fullmatch(r"\d{1,4}", _name(e))
+                and [_name(x) for x in _real(here)].count(_name(e)) > rest.count(_name(e))]
+    a, b = lone(prev, cur), lone(cur, prev)
+    if len(a) != 1 or len(b) != 1:
+        return []
+    p, q = a[0]["bounds"], b[0]["bounds"]
+    touch = (p["x"] < q["x"] + q["width"] and q["x"] < p["x"] + p["width"]
+             and p["y"] < q["y"] + q["height"] and q["y"] < p["y"] + p["height"])
+    return [(_name(a[0]), _name(b[0]))] if touch else []
 
 
 def new_messages(prev: list[dict], cur: list[dict]) -> list[str]:
@@ -570,6 +589,25 @@ class Progress:
                 cells.append(text.strip())
         close()
         return "\n".join(out), gone
+
+    def by_price(self, formatted: str) -> str:
+        """The rows of a list that was read to its end, cheapest first when the task asks for that.
+        $237 was taken with a nonstop $219 in the same list (flights, seed 5)."""
+        if not _CHEAPEST.search(self._task) or self._more_below:
+            return formatted
+        lines = formatted.split("\n")
+        at = [i for i, t in enumerate(lines) if t.lstrip().startswith("[TableRow] ")]
+        if len(at) < 3 or at[-1] - at[0] != len(at) - 1:
+            return formatted
+        rows = lines[at[0]:at[-1] + 1]
+        prices = [_PRICE.findall(t) for t in rows]
+        if any(len(p) != 1 for p in prices):  # none read, or two of them: no telling which one counts
+            return formatted
+        order = sorted(range(len(rows)), key=lambda k: float(prices[k][0].replace(",", "")))
+        pad = rows[0][: len(rows[0]) - len(rows[0].lstrip())]
+        lines[at[0]:at[-1] + 1] = [f"{pad}(all rows of the list, sorted here by price, lowest first)"] + [
+            rows[k] for k in order]
+        return "\n".join(lines)
 
     def scrolled_back(self, els: list[dict]) -> None:
         """The caller scrolled to a row chosen by its number and now sees `els`."""

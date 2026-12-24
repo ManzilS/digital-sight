@@ -311,6 +311,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     " -> Done" if corrected.startswith("Done") else " -> nothing moved")
                 if corrected.startswith("Done"):
                     dead.clear()
+                    tracker.correct_last()
             if last.startswith("NoEffect") and thoughts and acted_on_thought and dead:
                 # "The notes suggest clicking element 11": it followed its own dead ends instead of
                 # the hint (archive, development seed 6)
@@ -325,6 +326,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
             acted_on_thought = False
             formatted = wb.mark_dead_clicks(formatted, dead)
             formatted, gone_rows = progress.compared_rows(formatted, els)
+            formatted = progress.by_price(formatted)
             prev_els, last_click = els, None
             _save_frame(wb, rig, frames_dir / f"{stem}_s{step:02d}.jpg")
             hint = tracker.hint()

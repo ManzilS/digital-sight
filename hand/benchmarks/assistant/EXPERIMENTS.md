@@ -1393,4 +1393,19 @@ The 7 failures:
   closes its list when open; once something was changed after a refused Save, the last line asks for Save again; a
   name that the task only uses as part of a longer one is not suggested; a choice made before the list was read
   loses its note when new rows came into view, and keeps it when nothing moved.
+- Evidence: unit tests. **Bench (`7616a0c`): development seeds 6-15 57/60** (flights 10, calendar 10, store 9,
+  returns 8, lookup 10, archive 10), within chance of 56. **Tuned flights 4/5.**
+- **Unseen seeds 101-105: 59/60** (98%, CI 91-100), against 57/60 for E50+E51: a gain that chance can give. The run was
+  stopped at 58 of 60 trials (57 passed; the miss is one bank total); the two left were run on 2026-12-24 with the
+  same build.
+- Failures, development: returns seeds 8 and 12 as always. Store seed 8 and tuned flights seed 5: E57.
+
+### E57 - A count that changed is not "NoEffect"; rows sorted by price (harness)
+
+- Why: store seed 8 pressed "+" up to 4 for "two pairs". The hand missed the small change from 2 to 3 and said
+  NoEffect; the eye read "2" over the whole "- 2 +" and then "3" alone, so the harness did not see one label turn
+  into the other. Tuned flights seed 5: the whole list was read, with a nonstop for $219, and $237 was taken.
+- Changes: one bare number that gave way to another in touching boxes counts as a change, corrects the NoEffect and
+  silences the "you repeated" advice; when a task asks for the cheapest, the rows of a list read to its end are shown
+  sorted by price, with a line that says so.
 - Evidence: unit tests. Bench: pending.

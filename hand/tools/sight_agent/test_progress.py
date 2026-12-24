@@ -415,3 +415,31 @@ def test_a_shorter_name_is_not_what_the_task_asks_for():
     p.look([el("Button", "Shop", 20, 60)])
     page = [el("Button", "Trailrunner", 200, 100), el("Button", "Black", 200, 200), el("Button", "Red", 300, 200)]
     assert [n for _, n in p._task_controls(page)] == ["Black"]
+
+
+def stepper(n, box):
+    return [el("Button", "Add to cart", 300, 400), el("Icon", "7", 318, 300), el("Icon", "8", 364, 300),
+            el("TextLabel", "Quantity", 318, 340), el("Button" if box else "Icon", n, 318 if box else 355, 362,
+                                                      100 if box else 20, 27)]
+
+
+def test_a_count_that_changed_in_another_box_is_seen_to_have_worked():
+    p = Progress("Add two pairs to my cart.")
+    p.look(stepper("2", True))
+    p.acted("click", "+", "NoEffect")
+    text, last = p.look(stepper("3", False))
+    assert last == "Done: it worked, '2' is now '3'" and "'2' is now '3'" in text
+    # two numbers gone and two new ones: a list that moved, not a count
+    assert label_changes([el("Icon", "1", 0, 0), el("Icon", "2", 40, 0)],
+                         [el("Icon", "3", 20, 0), el("Icon", "4", 60, 0)]) == []
+
+
+def test_the_rows_of_a_list_read_to_its_end_are_sorted_by_price():
+    scene = "[Document]\n  [TableRow] A, $1,237.00 -> [1]\n  [TableRow] B, $219 -> [2]\n  [TableRow] C, $300.50 -> [3]\n[Bar]"
+    p = Progress("Select the cheapest nonstop flight.")
+    rows = p.by_price(scene).split("\n")
+    assert "lowest first" in rows[1] and [r[-3:] for r in rows[2:5]] == ["[2]", "[3]", "[1]"] and rows[5] == "[Bar]"
+    p._more_below = True
+    assert p.by_price(scene) == scene
+    assert Progress("Select the earliest flight.").by_price(scene) == scene
+    assert Progress("Select the cheapest flight.").by_price(scene.replace("B, $219", "B, $400 $219")).count("sorted") == 0
