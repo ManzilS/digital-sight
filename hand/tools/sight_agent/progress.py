@@ -46,7 +46,7 @@ _DECLINE = re.compile(r"^\W*(reject|decline|refuse|deny|disagree|only necessary|
                       r"continue without|no,? thanks)\b", re.I)
 _SEARCH = re.compile(r"\b(search|find|look ?up)\b", re.I)
 # What a search field says, not a headline such as "Find, install, and publish" (rubygems.org).
-_FIELD_NAME = re.compile(r"^\W*\w?\W*search|\bto search\b|^\W*(find an?|look up)\b", re.I)
+_FIELD_NAME = re.compile(r"^\W*\w?\W*(quick )?s?earch|\bto search\b|^\W*(find an?|look up)\b", re.I)
 _NOTHING_FOUND = re.compile(r"\bno (\w+ ){0,3}(match|results?|found)|\b[0O] results\b|\bnothing (was )?found\b"
                             r"|\bdid not match\b", re.I)
 _POINTS_AT = re.compile(r"\b(label|element|text|row|item|box|field)s?\b[^.\d]{0,12}\d+", re.I)
@@ -225,10 +225,43 @@ def _counter_change(prev: list[dict], cur: list[dict]) -> list[tuple[str, str]]:
 
 
 def search_field(els: list[dict], title: str = "") -> int | None:
-    """Number of the page's search field, the widest when there are several."""
-    hits = [(e["bounds"]["width"], i) for i, e in enumerate(els, 1)
-            if not e.get("_synthetic") and is_search_field(e, els, title)]
-    return max(hits)[1] if hits else None
+    """Number of the page's search field, the likeliest when there are several."""
+    hits = search_fields(els, title)
+    return hits[0] if hits else None
+
+
+def search_fields(els: list[dict], title: str = "") -> list[int]:
+    """Numbers of the elements that may be the page's search field, likeliest first: a field with a
+    hint in it ("Search Wikipedia"), one with "Search" beside it, then the rest."""
+    def rank(e: dict) -> tuple[int, float]:
+        named = bool(_FIELD_NAME.search(_name(e))) and len(_name(e).split()) >= 2
+        return (0 if named else 1 if is_search_field(e, els) and e.get("role") == "TextBox" else 2,
+                -e["bounds"]["width"])
+    hits = [(rank(e), i) for i, e in enumerate(els, 1) if not e.get("_synthetic") and is_search_field(e, els, title)]
+    return [i for _, i in sorted(hits)]
+
+
+def beside_search_buttons(els: list[dict]) -> list[dict]:
+    """Where the field must be when only its button was seen: left of a small control "Search"."""
+    out = []
+    for e in _real(els):
+        b = e["bounds"]
+        if (re.fullmatch(r"\W*search\W*", _name(e), re.I) and e.get("role") in ("Button", "Icon")
+                and b["width"] <= 140 and b["x"] >= 240):
+            out.append({**b, "x": b["x"] - 170, "width": 140})
+    return out
+
+
+def words_in_box(els: list[dict], words: str, box: dict) -> bool:
+    """The words just typed stand inside this box (or one of a few pixels more)."""
+    k = _key(words)
+    for e in _real(els):
+        b = e["bounds"]
+        x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+        if (box["x"] - 40 <= x <= box["x"] + box["width"] + 400 and abs(y - box["y"] - box["height"] / 2) <= 14
+                and k and (k[:14] in _key(_name(e)) or difflib.SequenceMatcher(None, k, _key(_name(e))).ratio() >= 0.7)):
+            return True
+    return False
 
 
 def holds_words(els: list[dict], words: str) -> bool:
@@ -603,9 +636,11 @@ class Progress:
                 # it opened "Checkboxes" and clicked the heading "Checkboxes" there four more times
                 mine = set(_stems(label)) - set(_stems(self._start_title))
                 self._opened = label if mine and mine <= set(_stems(self._task)) else ""
-            if action == "click" and _SEARCH.search(label) and len(label) <= 40 and not self.next_line:
+            if (action == "click" and not self.next_line
+                    and (_SEARCH.search(label) and len(label) <= 40 or _FIELD_NAME.search(label) and len(label) <= 80)):
                 # the search field was open and "Search" was clicked two more times (real sites, MDN)
-                box = search_field(els, self._title)
+                box = search_field(els, self._title) or next(
+                    (i for i, e in enumerate(els, 1) if _SEARCH.search(_name(e)) and len(_name(e)) <= 40), None)
                 if box:
                     self.next_line = (f'if a search field is open now, do not click it again: use action "type" with '
                                       f"element {box} and the words to look for, then key enter.")

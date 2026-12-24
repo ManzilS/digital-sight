@@ -197,6 +197,32 @@ def target_of(e: dict, rev: dict) -> dict:
             "region": e.get("region"), "rev": rev}
 
 
+def typed_in(wb, rig, words: str, box: dict | None) -> bool:
+    """The words can be read where they were typed. Two looks: a page may still be drawing them."""
+    for _ in range(2):
+        now, _ = wb.select_and_format_scene(look_at(rig), prev_obs=None)
+        if wb.words_in_box(now, words, box) if box else wb.holds_words(now, words):
+            return True
+        time.sleep(0.4)
+    return False
+
+
+def try_search_fields(wb, rig, guard: str, words: str, els: list[dict], title: str, tried: dict | None,
+                      entry: dict) -> bool:
+    """The words went nowhere (into the headline "Search" of a page of results): type them into the
+    other places that may be the search field, until they can be read there. At most three."""
+    boxes = [els[i - 1]["bounds"] for i in wb.search_fields(els, title) if els[i - 1] is not tried]
+    for box in (boxes + wb.beside_search_buttons(els))[:3]:
+        obs = look_at(rig)
+        rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
+        res = rig.act({"do": "type", "text": words, "replace": True, "timeout_ms": 3000, "window": guard,
+                       "target": {"bounds": box, "rev": rev}}) or {}
+        entry.setdefault("other_fields", []).append([box, res.get("status")])
+        if res.get("status") == "Done" and typed_in(wb, rig, words, box):
+            return True
+    return False
+
+
 def is_field(e: dict, typed: tuple[str, dict]) -> bool:
     """`e` is the field that the words were typed into, now named after them."""
     words, box = typed
@@ -210,7 +236,7 @@ def act_again_when_stale(wb, rig, req: dict, res: dict, e: dict | None, els: lis
     """A page that never stands still (a clock, an advert) outdates what was seen: look again and
     send the same step while the page and the element are where they were. (result, tries)"""
     tries = 0
-    while res.get("status") == "Stale" and e and tries < 3:
+    while res.get("status") in ("Stale", "TargetLost") and e and tries < 3:
         obs = look_at(rig)
         now, _ = wb.select_and_format_scene(obs, prev_obs=None)
         if wb.same_place_share(els, now) < 0.6:
@@ -218,6 +244,10 @@ def act_again_when_stale(wb, rig, req: dict, res: dict, e: dict | None, els: lis
         b = e["bounds"]
         same = next((x for x in now if x.get("role") == e.get("role") and (x.get("label") or "") == (e.get("label") or "")
                      and all(abs(x["bounds"][k] - b[k]) <= 8 for k in ("x", "y", "width", "height"))), None)
+        if not same and wb.same_place_share(els, now) >= 0.9 and wb.same_place_share(now, els) >= 0.9:
+            # the page stands still and only this name is read now one way, now another ("json" beside
+            # its branch sign): go by the place
+            same = {"bounds": b, "_synthetic": True}
         if not same:
             break
         tries += 1
@@ -662,16 +692,18 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     # typing and sending are one step: words were left in the field, or clicked as if
                     # they were a result, in 5 of 8 failures (real sites, 2026-12-24)
                     words = req.get("text") or ""
-                    now, _ = wb.select_and_format_scene(look_at(rig), prev_obs=None)
-                    went_in = wb.holds_words(now, words)
-                    searching = wb.is_search_field(e, els, title) or not e and any(
-                        wb.is_search_field(x, els, title) for x in els)
-                    if searching and (went_in or e and e.get("role") == "TextBox") and "@" not in words:
+                    searching = "@" not in words and (wb.is_search_field(e, els, title) or not e and any(
+                        wb.is_search_field(x, els, title) for x in els))
+                    went_in = typed_in(wb, rig, words, e["bounds"] if e else None)
+                    if not went_in and "@" not in words and (searching or e and e.get("role") != "TextBox"):
+                        went_in = try_search_fields(wb, rig, guard, words, els, title, e, entry)
+                        searching = searching or went_in
+                    if searching and went_in:
                         res = rig.act({"do": "key", "keys": "enter", "timeout_ms": 3000, "window": guard}) or {}
                         entry["search_sent"] = res.get("status")
                         last = f"Done: {words!r} was typed into the search field and sent with enter"
                         leaving, bail_batch = title, True
-                    elif e and not went_in and e.get("role") != "TextBox":
+                    elif e and not went_in and (searching or e.get("role") != "TextBox"):
                         entry["not_typed"] = True
                         last = (f"NoEffect: {words!r} is nowhere on the screen: {e.get('label')!r} is not a field. "
                                 "Click the search sign or another field first, or type into a TextBox")

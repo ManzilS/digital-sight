@@ -585,3 +585,16 @@ def test_a_filter_that_hides_the_result_is_named():
     p = Progress("On the RFC Editor site, open the page of RFC 2616.")
     p.look(page, title="Search | RFC Editor")
     assert "[1] 'Internet Standard'" in p.next_line and "[3]" not in p.next_line
+
+
+def test_words_typed_are_looked_for_where_they_were_typed():
+    from progress import beside_search_buttons, search_fields, words_in_box
+    head = el("TextBox", "Search", 51, 212, 862, 38)
+    top = el("TextBox", "QSearch Wikipedia", 274, 97, 411, 39)
+    button = el("Button", "Search", 677, 102, 69, 32)
+    assert search_fields([head, button, top], "Search - Wikipedia")[0] == 3
+    title = el("TextLabel", "Golden Gate Bridge", 280, 300, 200)
+    assert not words_in_box([title], "Golden Gate Bridge", top["bounds"])
+    assert words_in_box([el("TextBox", "Golden Gate Bridge", 274, 97, 411, 39)], "Golden Gate Bridge", top["bounds"])
+    left = beside_search_buttons([head, button])
+    assert len(left) == 1 and 274 < left[0]["x"] < 677 and left[0]["x"] + left[0]["width"] < 677

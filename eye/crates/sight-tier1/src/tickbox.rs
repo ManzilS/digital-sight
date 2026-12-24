@@ -138,6 +138,26 @@ pub(crate) fn read_tick_box(
         }
         return None;
     }
+    // The small "+" or "-" box that opens a branch of a list (the module index of docs.python.org,
+    // 10 px): the sign looks the same mirrored both ways and runs through the middle row; a tick
+    // doesn't. Read as a ticked box it took the name of the link beside it.
+    if !round && w <= 13 {
+        let mark = |x: i32, y: i32| diff(px(x, y), main) > 60;
+        let (mut marks, mut odd) = (0, 0);
+        for y in t + 2..=b - 2 {
+            for x in l + 2..=r - 2 {
+                if mark(x, y) {
+                    marks += 1;
+                    odd += i32::from(!mark(l + r - x, y)) + i32::from(!mark(x, t + b - y));
+                }
+            }
+        }
+        let my = (t + b) / 2;
+        let through = (l + w / 4..=r - w / 4).all(|x| (my..=my + (h + 1) % 2).any(|y| mark(x, y)));
+        if marks >= 4 && odd * 6 <= marks && through {
+            return None;
+        }
+    }
     // Nothing inside: an outline, or a plain grey fill (Firefox on dark pages).
     if main_share >= 0.95 && far_share <= 0.02 {
         // A plain fill is an unchecked box only in grey, or a colour swatch would be one.
@@ -193,6 +213,26 @@ mod tests {
 
     fn edge(x: i32, y: i32) -> i32 {
         x.abs().max(y.abs())
+    }
+
+    #[test]
+    fn the_plus_and_minus_of_a_list_branch_are_no_ticked_boxes() {
+        let at = |x: i32, y: i32, sign: &dyn Fn(i32, i32) -> bool| {
+            (edge(x, y) <= 5).then(|| if sign(x, y) { 240 } else { 40 })
+        };
+        assert_eq!(read(|x, y| at(x, y, &|x, y| y == 0 && x.abs() <= 3)), None);
+        assert_eq!(
+            read(|x, y| at(x, y, &|x, y| (y == 0 && x.abs() <= 3)
+                || (x == 0 && y.abs() <= 3))),
+            None
+        );
+        // a tick in a box of the same size stays one
+        let tick =
+            |x: i32, y: i32| x.abs() <= 3 && ((x < -1 && y == x + 3) || (x >= -1 && y == 1 - x));
+        assert_eq!(
+            read(|x, y| at(x, y, &tick)),
+            Some((ElementRole::Checkbox, true))
+        );
     }
 
     #[test]

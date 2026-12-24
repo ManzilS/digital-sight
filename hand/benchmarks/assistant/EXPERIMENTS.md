@@ -1502,4 +1502,21 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - Harness: words aimed at something that is no field go into the page's search field when there is one; a headline with
   "find" in it is no field; "0 results" together with ticked filters is pointed out.
 - Evidence: real pages, tuning: named 429 -> 431/512, nothing worse, false controls 9 -> 8; held-out pages, bench
-  pages and 378 states after clicks unchanged; ticked boxes 60/60. Real sites: pending.
+  pages and 378 states after clicks unchanged; ticked boxes 60/60. **Real sites, two trials each (`854682a`): tuning 37/48**
+  (77%; new 19/24, first 18/24). GOV.UK 2/2, MDN and PyPI 2/2.
+- The failures repeat: both Wikipedia tasks 0/4, the module index 0/2, RFC 2616 0/2, RubyGems 0/2, Go 1/2.
+- **RubyGems is the checker's fault:** the right version was read off the results, but the check also wanted the gem's
+  own page. For the three questions about a version number (PyPI, RubyGems, and crates.io of the held-out set, whose
+  runs were not looked at) only the answer counts from here on. Earlier scores are not recounted.
+
+### E63 - Look whether the words went in (harness); a branch sign is no tick box (eye)
+
+- Why: Wikipedia's page of results has the headline "Search", read as a field; the words went there, that is nowhere,
+  and enter was pressed all the same. In the module index the 10 px "+" beside "json" read as a ticked box and took
+  the link's name on some looks, so the link was "not on screen" for the hand.
+- Harness: after typing, the words must be readable where they were typed; if not, up to three other places are tried:
+  the other search fields, likeliest first, and the place left of a small button "Search"; enter only after that. A
+  lost target is tried again by its place while the page stands still.
+- Eye: in a square of up to 13 px, a mark that is the same mirrored both ways and runs through the middle is the "+"
+  or "-" of a list, not a tick.
+- Evidence: saved pages: no element better or worse, ticked boxes 60/60, false controls 8. Real sites: pending.
