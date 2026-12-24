@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ctypes
 import pathlib
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -187,7 +188,33 @@ LIVE_CHROME_H = 84
 
 
 def look_at(rig) -> dict:
-    return drop_browser_chrome(rig.observe(), getattr(rig, "chrome_h", BROWSER_CHROME_H))
+    obs = rig.observe()
+    if getattr(rig, "chrome_h", 0) != LIVE_CHROME_H:
+        return drop_browser_chrome(obs)
+    return {**drop_status_bubble(drop_browser_chrome(obs, LIVE_CHROME_H)), "address": address_of(obs)}
+
+
+def address_of(obs: dict) -> str:
+    """The address bar as the eye reads it: what a person looks at to know where they are. Many sites
+    keep one title for all their pages (git-scm.com, xkcd.com)."""
+    parts = [e for e in obs.get("elements", [])
+             if 46 <= e["bounds"]["y"] + e["bounds"]["height"] / 2 <= 84 and 225 <= e["bounds"]["x"] <= 800
+             and re.search(r"\w", e.get("label") or "") and e.get("role") in ("TextLabel", "TextBox", "Button", "Link")]
+    text = ""
+    for e in sorted(parts, key=lambda e: e["bounds"]["x"]):
+        if text or re.match(r"(https?://)?[\w-]+(\.[\w-]+)+", e["label"].strip()):
+            text += e["label"].strip()
+    return re.sub(r"^https?://", "", text.replace(" ", "")).rstrip(".")
+
+
+def drop_status_bubble(obs: dict) -> dict:
+    """Without the address Firefox shows in the lower left corner for the link under the mouse:
+    it was clicked as if it were that link (inkscape.org, five times)."""
+    def bubble(e: dict) -> bool:
+        b = e["bounds"]
+        return (b["x"] <= 14 and b["y"] >= 826 and b["height"] <= 26
+                and bool(re.match(r"\W*(https?:|[\w-]+(\.[\w-]+)+)", e.get("label") or "")))
+    return {**obs, "elements": [e for e in obs["elements"] if not bubble(e)]}
 
 
 def target_of(e: dict, rev: dict) -> dict:
@@ -432,7 +459,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
             prev_obs = obs
             clicked = None
             confirmed = wb.confirmation_line(last_click, els, prev_els)
-            news, corrected = progress.look(els, window_bottom, title)
+            address = obs.get("address") or ""
+            news, corrected = progress.look(els, window_bottom, title, address)
             if corrected:
                 last = corrected
                 history[-1] = history[-1].rsplit(" -> ", 1)[0] + (
@@ -464,7 +492,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 f"{wb.notes_line(thoughts)}"
                 f"{(hint + chr(10)) if hint else ''}{news}{openers.left_open_line(els)}{confirmed}"
                 f"{wb.task_words(task['prompt'], els)}\n"
-                f"Webpage ({title.rsplit(' — ', 1)[0] if live else 'SightBench'}):\n{formatted}"
+                f"Webpage ({title.rsplit(' — ', 1)[0] if live else 'SightBench'})"
+                f"{(' at ' + address[:120]) if address else ''}:\n{formatted}"
                 f"{(chr(10) * 2 + 'Now: ' + (to_choose or progress.next_line)) if to_choose or progress.next_line else ''}"
             )
             (frames_dir / f"{stem}_s{step:02d}.txt").write_text(prompt, encoding="utf-8")
@@ -703,6 +732,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         entry["search_sent"] = res.get("status")
                         last = f"Done: {words!r} was typed into the search field and sent with enter"
                         leaving, bail_batch = title, True
+                        progress.sent_search(words)
                     elif e and not went_in:
                         entry["not_typed"] = True
                         last = (f"NoEffect: {words!r} is nowhere on the screen: {e.get('label')!r} is not a field. "

@@ -1534,4 +1534,22 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   topmost first; a named TextBox on a page of results is no search field unless it says so; "your click opened this
   page" ends with the next page.
 - Eye: a dot of up to 8 px takes no caption.
-- Evidence: saved pages: no element better or worse, ticked boxes 60/60, false controls 8. Real sites: pending.
+- Evidence: saved pages: no element better or worse, ticked boxes 60/60, false controls 8. **Real sites, 20 new tasks, first try, one trial each
+  (`36a03e1`): gemma-4-e4b 13/20** (65%, CI 43-82%), **gemma-4-12b-qat 16/20** (80%, CI 58-92%). The 12B takes 12.2 s
+  per reply, the small one 3.5 s (medians). Three more passes in 20 are within chance.
+- arXiv, Creative Commons and Inkscape failed with both models, so not for want of a better one.
+- Failures: **on git-scm.com and xkcd.com the right page was open and could not be recognised**, as their title is the
+  same on every page, and the harness cuts the address bar off; the address of the link under the mouse, which Firefox
+  shows in the lower left corner, was clicked as a link; "not sent yet" was said of a search that was sent; on PHP's
+  results the agent was sent back to its own word in the search field, and clicked the address line under a result.
+- Inkscape's menu item "About" does nothing on a click, tried in Edge without the agent. That task is replaced by
+  "explores its features".
+
+### E65 - The address bar (harness)
+
+- Changes: the prompt names the address the eye reads in the address bar, as a person would look at it; when its path
+  got a word of the task (not in the part that repeats a search), "reply done" is suggested; "About" counts as the
+  name of a page; the link address in the corner is dropped; hints know that a search was sent; a click on the address
+  line of a result points to the title above; a control clicked three times that leads back to the same address is
+  given up.
+- Evidence: unit tests; the address was read right on 6 of 6 saved frames. Real sites: pending.

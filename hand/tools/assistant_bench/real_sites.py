@@ -119,8 +119,9 @@ _TUNE3 = [
      r"creativecommons\.org/(share-your-work/)?cc-?licenses", None, 10),
     ("libreoffice_download", "https://www.libreoffice.org/", "On the LibreOffice site, open the download page.",
      r"libreoffice\.org/download", None, 10),
-    ("inkscape_about", "https://inkscape.org/", "On the Inkscape site, open the About page.",
-     r"inkscape\.org/about/?$", None, 10),
+    # its menu item "About" does nothing on a click, in Edge either
+    ("inkscape_features", "https://inkscape.org/", "On the Inkscape site, open the page that explores its features.",
+     r"inkscape\.org/about/features", None, 10),
     ("jquery_download", "https://jquery.com/", "On the jQuery site, open the download page.",
      r"jquery\.com/download/?", None, 8),
     ("un_about", "https://www.un.org/en", "On the United Nations site, open the About Us page.",

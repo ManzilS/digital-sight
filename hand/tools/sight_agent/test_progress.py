@@ -606,3 +606,38 @@ def test_a_guess_for_the_search_field_needs_an_empty_place():
     toggle, result = el("Icon", "Search", 1018, 368, 30, 30), el("Button", "RFC 4", 850, 360, 160, 40)
     assert [p["y"] for p in beside_search_buttons([toggle, result, blue])] == [200]
     assert search_fields([el("TextBox", "Relevance", 707, 365, 248, 42)], "Search | RFC Editor") == []
+
+
+def test_the_address_tells_the_page_when_the_title_does_not():
+    p = Progress("On the Git site, open the About page.")
+    p.look(EVENT, title="Git", address="git-scm.com")
+    p.acted("click", "Speed", "Done")
+    p.look(flights(1), title="Git", address="git-scm.com/about")
+    assert "'git-scm.com/about'" in p.next_line and "reply done" in p.next_line
+    q = Progress("On PyPI, open the page of the requests project.")
+    q.look(EVENT, title="PyPI", address="pypi.org")
+    q.acted("type", "Search", "Done")
+    q.look(flights(1), title="PyPI", address="pypi.org/search/?q=requests+project")  # searched for, not opened
+    assert "address bar" not in q.next_line
+
+
+def test_the_address_under_a_result_is_no_link():
+    page = [el("TextBox", "str_replace", 88, 197), el("Button", "str_replace - Manual - PHP", 31, 392, 240),
+            el("Button", "www.php.net > manual > function.str-replace.php", 31, 417, 355),
+            el("TextLabel", "Replace all occurrences", 31, 445, 500)]
+    p = Progress("In the PHP documentation, open the page of the function str_replace.")
+    p.sent_search("str_replace")
+    p.look(page, title="PHP: Search")
+    assert p.check_name(page[2]) is None
+    p.acted("click", page[2]["label"], "NoEffect")
+    p.look(page, title="PHP: Search")
+    assert "click [2]" in p.next_line
+
+
+def test_a_click_that_leads_back_to_the_same_page_is_given_up():
+    p = Progress("On the Creative Commons site, open the page about the CC licenses.")
+    p.look(EVENT, title="CC", address="creativecommons.org")
+    for _ in range(3):
+        p.acted("click", "creative commons", "Done")
+        p.look(EVENT, title="CC", address="creativecommons.org")
+    assert "clicked 3 times" in p.next_line and "Scroll down" in p.next_line

@@ -299,6 +299,18 @@ def is_search_field(e: dict | None, els: list[dict], title: str = "") -> bool:
     return bool(_SEARCH.search(title)) and not _name(e)
 
 
+def _page_stems(text: str) -> set[str]:
+    """`_stems`, and "About" where it is the name of a page: "open the About page", not "about git"."""
+    return set(_stems(text)) | ({"about"} if re.search(r"\bAbout\b", text) else set())
+
+
+def path_words(address: str) -> set[str]:
+    """What the path of an address says ("git-scm.com/about" -> about), without the words searched for."""
+    path = re.split(r"[?#]", address)[0].partition("/")[2]
+    words = re.sub(r"[-_/.]+", " ", path)
+    return set(_stems(words)) | ({"about"} if re.search(r"\babout\b", words, re.I) else set())
+
+
 def scroll_amount(amount: int | None, thought: str, default: int = -5) -> int:
     """Notches to scroll, negative is down. The words count when they name one direction: "I need to
     scroll down further" came with a positive amount ten times in a row (real sites, Wikipedia)."""
@@ -401,6 +413,10 @@ class Progress:
         self._tried: list[tuple[set[str], set[str], set[str]]] = []
         self._bottom_reached = False
         self._start_title = ""
+        self._address = self._start_address = ""  # what the browser's address bar says
+        self._sent_search = False  # the words typed last were sent with enter
+        self._searched = ""  # these words, which stand in the search field from then on
+        self._again: tuple[str, int] = ("", 0)  # (label, clicks on it in a row that led back to the same address)
         self._facts: list[str] = []
         self._facts_title = ""
         self._cheapest_named = ""
@@ -440,9 +456,35 @@ class Progress:
         return any(abs(p["bounds"]["x"] + p["bounds"]["width"] / 2 - mid) <= 90
                    and 0 <= p["bounds"]["y"] - b["y"] <= 400 for _, _, p in priced_items(self._prev or []))
 
+    def sent_search(self, words: str) -> None:
+        """The words just typed were sent: they stay in the field, and are neither a result nor unsent."""
+        self._sent_search, self._searched = True, words
+
+    def _words_left(self, els: list[dict]) -> list[tuple[int, str]]:
+        return self._task_controls(els)
+
+    @staticmethod
+    def _title_above(label: str, els: list[dict]) -> str:
+        """The address under a search result was clicked: its title, right above, is the link."""
+        if not re.search(r"\w\.\w{2,}\s*[›>/]", label):
+            return ""
+        line = next((e for e in _real(els) if _name(e) == label), None)
+        if not line:
+            return ""
+        b = line["bounds"]
+        near = [(b["y"] - x["bounds"]["y"], i, _name(x)) for i, x in enumerate(els, 1)
+                if x is not line and not x.get("_synthetic") and _name(x) and 6 <= b["y"] - x["bounds"]["y"] <= 45
+                and abs(x["bounds"]["x"] - b["x"]) <= 40 and re.search(r"[A-Za-z]{3}", _name(x))]
+        if not near:
+            return ""
+        _, i, n = min(near)
+        return f"{label!r} only tells the address of a result and is no link. The link is the title above it: click [{i}] {n!r}."
+
     def check_name(self, el: dict | None) -> str | None:
         """Once per label: the click goes to a name that only resembles the one in the task."""
         hit = near_miss(self._task, el, self._prev or [])
+        if hit and self._searched and _key(hit[1]) == _key(self._searched):
+            return None  # that is the search field with the words in it (real sites, PHP)
         if not hit or _key(_name(el)) in self._warned:
             return None
         self._warned.add(_key(_name(el)))
@@ -573,10 +615,14 @@ class Progress:
         return self._tried[-1]
 
     def look(self, els: list[dict], window_bottom: float | None = None,
-             title: str = "") -> tuple[str, str | None]:
+             title: str = "", address: str = "") -> tuple[str, str | None]:
         """(lines for the prompt, replacement for "Last result" or None)."""
         self._title = title or self._title
         self._start_title = self._start_title or self._title
+        if address:
+            self._start_address = self._start_address or address
+        moved = bool(address) and address != self._address
+        self._address = address or self._address
         prev, acts = self._prev, self._acts
         self._prev, self._acts = els, []
         lines: list[str] = []
@@ -633,7 +679,17 @@ class Progress:
                 # list once more (calendar, development seeds 6 and 12)
                 last = f"Done: it worked, {real[0][0]!r} is now {real[0][1]!r}"
             self._follow_final(acts, still, messages, self._idle == 0)
-            if action == "type" and status == "Done" and still >= 0.5:
+            again, times = self._again
+            self._again = (label, times + 1 if label == again else 1) if (
+                action == "click" and label and address and not moved) else ("", 0)
+            if self._again[1] >= 3 and not changes and not messages and len(self._words_left(els)) == 0:
+                # the logo was clicked ten times, each time the same page came back (real sites, Creative Commons)
+                self.next_line = (f"{label!r} was clicked {self._again[1]} times and the address is still {address!r}: it does "
+                                  "not lead further. Scroll down to see the rest of the page, or use another control.")
+            above = self._title_above(label, els) if action == "click" and still >= 0.5 else ""
+            if above:
+                self.next_line = above
+            if action == "type" and status == "Done" and still >= 0.5 and not self._sent_search:
                 self.next_line = self._button_beside(label, prev, els)
                 if not self.next_line and _SEARCH.search(label):
                     # it typed, then looked for the results on the page it was still on (real sites, PyPI)
@@ -643,8 +699,8 @@ class Progress:
                 self._opened = ""  # this is another page now
             if action == "click" and still < 0.5 and re.search(r"\bopen\b", self._task, re.I) and not _LEAVE.search(label):
                 # it opened "Checkboxes" and clicked the heading "Checkboxes" there four more times
-                mine = set(_stems(label)) - set(_stems(self._start_title))
-                self._opened = label if mine and mine <= set(_stems(self._task)) else ""
+                mine = _page_stems(label.capitalize() if label.isupper() else label) - set(_stems(self._start_title))
+                self._opened = label if mine and mine <= _page_stems(self._task) else ""
             if (action == "click" and not self.next_line
                     and (_SEARCH.search(label) and len(label) <= 40 or _FIELD_NAME.search(label) and len(label) <= 80)):
                 # the search field was open and "Search" was clicked two more times (real sites, MDN)
@@ -755,14 +811,23 @@ class Progress:
             # "About" was behind the three bars, the page was scrolled up and down (real sites, Node.js)
             self.next_line = (f"[{menu}] 'Menu' opens the menu of this site; what you are looking for may be in it. "
                               "Click it if you do not see it on the page.")
-        if not _ASKS.search(self._task) and (self._title != self._start_title or self._opened):
+        self._sent_search = False
+        if not _ASKS.search(self._task) and (self._title != self._start_title or self._opened
+                                             or self._address != self._start_address):
             # it stood on the right page and went on clicking (real sites, GitHub and python.org)
             shared = (set(_stems(self._title)) - set(_stems(self._start_title))) & set(_stems(self._task))
+            # the title of git-scm.com stays "Git" on every page; its address says "about"
+            site = set(_stems(re.sub(r"[-.]", " ", self._address.partition("/")[0])))
+            by_address = (path_words(self._address) - path_words(self._start_address) - site) & _page_stems(self._task)
             # "I am on a product page and must return": the cheapest book was open (real sites, books)
             picked = (self._bottom_reached_with and set(_stems(self._title)) & set(_stems(self._bottom_reached_with)))
             if picked and self._cheapest_named:
                 self.next_line = (f"this is the page of the item you chose, and {self._cheapest_named} was the cheapest "
                                   "of the whole list. Your task is finished: reply done now.")
+            elif by_address:
+                self.next_line = self.next_line or (
+                    f"the address bar says you are now at {self._address!r}. If that is the page your task asks to open, "
+                    "reply done now. If it asks for another page, go on.")
             elif shared:
                 self.next_line = self.next_line or (
                     f"you are now on the page {self._title.rsplit(' — ', 1)[0]!r}. If your task only asks to open this "
