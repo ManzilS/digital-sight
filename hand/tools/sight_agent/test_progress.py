@@ -716,3 +716,19 @@ def test_the_way_back_and_what_was_read_before():
         p.acted("scroll", "", "Done", -5)
         p.look(EVENT if i % 2 else flights(2), title="File:W.svg", address="en.wikipedia.org/wiki/File:W.svg")
     assert "alt+left" in p.next_line
+
+
+def test_what_stands_beside_the_number_asked_for_comes_first():
+    task = "On OEIS, look up the sequence A000045 and find out its name."
+    page = [el("TextBox", "A000045", 90, 396, 900), el("TextLabel", "the sequence 1, 2, 3 is another", 220, 640, 300),
+            el("Button", "A000045", 88, 511, 63), el("TextLabel", "Fibonacci numbers: F(n) = F(n-1) + F(n-2)", 195, 511, 450)]
+    from progress import facts_for
+    assert facts_for(task, "A000045 - OEIS", page)[0].startswith("A000045 Fibonacci numbers")
+
+
+def test_a_piece_of_a_title_in_quotation_marks_is_not_named_by_the_task():
+    from progress import near_miss, task_words
+    task = 'On arXiv, find the paper "Attention Is All You Need" and open its page.'
+    page = [el("Button", "Attention Is All You Need (to Avoid Spurious Oscillations)", 270, 200, 480), el("Button", "All You Need", 270, 380, 110)]
+    assert task_words(task, page) == "" and near_miss(task, page[0], page) is None
+    assert "[3]" in task_words(task, [*page, el("Button", "Attention Is All You Need", 270, 500, 220)])

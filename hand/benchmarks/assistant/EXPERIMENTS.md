@@ -1573,4 +1573,17 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   offered; lines read on the page before are repeated on the next.
 - Checked beforehand in Edge: arXiv finds exactly one paper once "Vaswani" is added; "About us" in the menu of who.int
   leads to the page.
+- Evidence: unit tests. Real sites (`7c73073`), only the eight tasks that had failed, two trials each: **10/16**. WHO, Lua
+  and Wikipedia 2/2; arXiv, PHP, OEIS and Python docs 1/2; Go 0/2.
+- What was left: on php.net the words went into the right box, but the click hit the magnifier, which gives the field
+  no focus (the whole page was selected instead); arXiv, "Attention Is All You Need (to Avoid Spurious Oscillations)"
+  counted as the title, and "All You Need" as words of the task; Python docs, no "json" in the list was the link, which
+  stands at the start of the line; OEIS, the line beside "A000045" was not among those offered.
+
+### E67 - Beside the magnifier, the start of the line, what the first page offered (harness)
+
+- Changes: typing at a magnifier clicks right of it; a click on a word or a line that does nothing is tried once more
+  at the start of that line, if the line begins with the same word; only the whole of a title in quotation marks counts;
+  what stands beside a number the task names ("A000045") is the first line offered as an answer; after five looks in a
+  task to open a page, the unused controls of the first page are named again.
 - Evidence: unit tests. Real sites: pending.

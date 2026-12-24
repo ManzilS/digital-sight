@@ -103,11 +103,15 @@ def _words(text: str) -> str:
 def _named_in(task: str, els: list[dict]) -> list[tuple[str, int, str]]:
     """(words, number, label) of the labels of two or more words that the task says exactly."""
     said = f" {_words(task)} "
+    # of a title in quotation marks only the whole counts: "All You Need" is in fifty others (arXiv)
+    if sought := _words(wanted_title(task)):
+        said = said.replace(f" {sought} ", f" {sought.replace(' ', '_')} ")
     hits: list[tuple[str, int, str]] = []
     for i, e in enumerate(els, 1):
         n = _name(e)
         key = _words(n)
-        if len(key) >= 5 and " " in key and not e.get("_synthetic") and f" {key} " in said:
+        key_in = key.replace(" ", "_") if key == sought else key
+        if len(key) >= 5 and " " in key and not e.get("_synthetic") and f" {key_in} " in said:
             hits.append((key, i, n))
     if len(hits) > 6:
         return []
@@ -340,15 +344,22 @@ def facts_for(task: str, title: str, els: list[dict]) -> list[str]:
     """Lines of the page that hold a word of the task the page is not named after, with what stands
     right of it: "Opened" and "May 27, 1937" are two elements of one line."""
     want = set(_stems(task)) - set(_stems(title)) - {"answe", "reply", "thoug", "actio", "write", "numbe"}
+    # "A000045", "RFC2616": what stands beside the very number asked for says more than any word
+    codes = {w.lower() for w in re.findall(r"\b(?=\w*\d\w*\d)[A-Za-z0-9]{5,}\b", task)}
     out = []
     for e in _real(els):
-        if len(_name(e)) > 160 or not want & set(_stems(_name(e))):
+        exact = _name(e).lower().strip(" .:") in codes and e.get("role") != "TextBox"
+        if len(_name(e)) > 160 or not exact and not want & set(_stems(_name(e))):
             continue
         b = e["bounds"]
         mid = b["y"] + b["height"] / 2
         right = sorted((x for x in _real(els) if x is not e and 0 <= x["bounds"]["x"] - b["x"] - b["width"] <= 160
                         and abs(x["bounds"]["y"] + x["bounds"]["height"] / 2 - mid) <= 8), key=lambda x: x["bounds"]["x"])
         line = " ".join([_name(e)] + [_name(x) for x in right[:1]])
+        if exact:
+            if right and len(re.findall(r"[A-Za-z]{3,}", _name(right[0]))) >= 2 and line not in out:
+                out.insert(0, line)
+            continue
         # "Tungsten is a chemical element; it has symbol W": two words of the task say as much as a number
         # a remark of 100 letters with a figure and the word "sequence" gave a wrong name as answer (OEIS)
         if line not in out and (re.search(r"\d", line) and len(line) <= 80 or len(want & set(_stems(line))) >= 2):
@@ -442,6 +453,8 @@ class Progress:
         self._bottom_reached_with = ""  # the item clicked once the whole list of prices was read
         self._items: dict[str, tuple[str, float]] = {}  # cards with a price read on this page
         self._last_title = ""
+        self._looks: list[str] = []  # the address at each look
+        self._start_names: list[str] = []  # controls of the first page that were not used
         self._scrolled_here = 0  # scrolls since the address changed
         self._way_in = ""  # the control whose click opened this address
         self._dead_spots: list[dict] = []  # elements whose click did nothing on this address
@@ -614,6 +627,9 @@ class Progress:
         # 'reply with action "done"' does not ask for the Reply button
         said = f" {_words(re.sub(r'[^.]*reply with action.*', '', self._task, flags=re.I | re.S))} "
 
+        if sought := _words(wanted_title(self._task)):
+            said = said.replace(f" {sought} ", f" {sought.replace(' ', '_')} ")
+
         def asked(n: str) -> bool:
             if n.isdigit():  # "size 10", "the 18th", but not the 30 of "4:30" or of "$30"
                 return bool(re.search(rf"(?<![\d$:.,]){n}(?!\d|[:.,]\d)", self._task))
@@ -650,6 +666,11 @@ class Progress:
         moved = bool(address) and address != self._address
         same_page = bool(address) and address == self._address and title == self._last_title
         self._last_title = title
+        if address:
+            self._looks.append(address)
+            if address == self._start_address:
+                self._start_names = [n for n in dict.fromkeys(n for _, n in self.untried(els, limit=40))
+                                     if 4 <= len(n) <= 25 and re.search(r"[A-Za-z]{4}", n)]
         self.opened_field = None
         self._address = address or self._address
         prev, acts = self._prev, self._acts
@@ -851,7 +872,7 @@ class Progress:
             self._facts += [f for f in facts_for(self._task, self._title, els) if f not in self._facts]
             if self._facts:
                 lines.append("Lines of this page with words of your task, also those scrolled away: "
-                             + " | ".join(repr(f) for f in self._facts[-6:])
+                             + " | ".join(repr(f) for f in self._facts[:1] + self._facts[1:][-5:])
                              + ". If one of them is the answer, reply done and write it down.")
             elif self._old_facts:
                 # "has symbol W" was on the page before; it left that and never came back (Wikipedia)
@@ -905,12 +926,19 @@ class Progress:
                     f"{self._address!r}. If this is what your task asks to open, reply done now; if not, go on.")
         sought = wanted_title(self._task)
         if sought and self._searched and "?" in self._address and not any(
-                _key(sought) in _key(_name(e)) and e.get("role") != "TextBox"
+                _key(sought) in _key(_name(e)) and len(_key(_name(e))) <= len(_key(sought)) + 4 and e.get("role") != "TextBox"
                 and not re.search(r"\bresults?\b", _name(e), re.I) for e in _real(els)):
             # five times the first result, "Linear Attention Is Not All You Need", was opened (arXiv)
             self.next_line = (f"no result on this screen has the title {sought!r}; do not open one with a similar title. "
-                              "Search again and add what else you know of it, such as the last name of its first author, "
-                              "or scroll down.")
+                              "Search again" + (" with other words, or scroll down." if len(_key(self._searched)) > len(_key(sought)) + 2
+                                                else f": type {sought!r} and after it the last name of its first author."))
+        elif (len(self._looks) >= 5 and len(self._looks) % 3 == 2 and self._address != self._start_address
+              and self._start_names and re.search(r"\bopen\b", self._task, re.I)
+              and (not self.next_line or "reply done" in self.next_line)):
+            # "All releases" was looked for in the notes of each release; the way is "Download" (go.dev)
+            self.next_line = (self.next_line + " " if self.next_line else "") + (
+                "If you do not find it here: the first page also had " + ", ".join(repr(n) for n in self._start_names[:12])
+                + f". One of them may lead there. Go back with action \"key\" and keys \"alt+left\" until you are at {self._start_address!r}.")
         elif self._scrolled_here >= 3 and self._way_in and not self.next_line:
             # nine scrolls on the page of a picture that was opened by mistake (Wikipedia)
             self.next_line = (f"you scrolled {self._scrolled_here} times on the page that {self._way_in!r} opened. If it does "

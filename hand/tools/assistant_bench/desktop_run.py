@@ -238,7 +238,7 @@ def try_search_fields(wb, rig, guard: str, words: str, els: list[dict], title: s
                       entry: dict) -> bool:
     """The words went nowhere (into the headline "Search" of a page of results): type them into the
     other places that may be the search field, until they can be read there. At most three."""
-    boxes = [els[i - 1]["bounds"] for i in wb.search_fields(els, title) if els[i - 1] is not tried]
+    boxes = [field_box(els[i - 1]) for i in wb.search_fields(els, title) if els[i - 1] is not tried]
     for box in (boxes + wb.beside_search_buttons(els))[:3]:
         obs = look_at(rig)
         rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
@@ -248,6 +248,29 @@ def try_search_fields(wb, rig, guard: str, words: str, els: list[dict], title: s
         if res.get("status") == "Done" and typed_in(wb, rig, words, box):
             return True
     return False
+
+
+def field_box(e: dict) -> dict:
+    """Where to click to write: a magnifier that took the hint of its field as its name is not the
+    field, which begins right of it (php.net: the click on the sign gave no focus)."""
+    b = e["bounds"]
+    return {**b, "x": b["x"] + b["width"] + 6, "width": 120} if e.get("role") == "Icon" and b["width"] <= 48 else b
+
+
+def start_of_line(e: dict, els: list[dict]) -> dict | None:
+    """The place to try when a click on a word or a line of text did nothing: the start of that line,
+    where a result has its link: "json (Python module, in json - JSON encoder and decoder)"."""
+    b = e["bounds"]
+    mid, name = b["y"] + b["height"] / 2, (e.get("label") or "").strip().lower()
+    if len(name) < 3 or e.get("role") in ("TextBox", "Dropdown", "Checkbox", "Radio", "Toggle"):
+        return None
+    for x in els:
+        c = x["bounds"]
+        if (x.get("role") in ("TextLabel", "Button") and (x.get("label") or "").strip().lower().startswith(name)
+                and abs(c["y"] + c["height"] / 2 - mid) <= 6 and c["width"] >= 120
+                and c["x"] - 4 <= b["x"] <= c["x"] + c["width"] and b["x"] + b["width"] / 2 - c["x"] >= 40):
+            return {"x": c["x"] + 2, "y": c["y"], "width": 20, "height": c["height"]}
+    return None
 
 
 def is_field(e: dict, typed: tuple[str, dict]) -> bool:
@@ -587,8 +610,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     e = els[n - 1]
                     entry["label"] = e.get("label")
                     entry["bounds"] = e.get("bounds")
-                    if e.get("_synthetic"):
-                        req["target"] = {"bounds": e["bounds"], "rev": rev}
+                    if e.get("_synthetic") or a == "type" and field_box(e) != e["bounds"]:
+                        req["target"] = {"bounds": field_box(e) if a == "type" else e["bounds"], "rev": rev}
                     else:
                         req["target"] = {"id": e["id"], "label": e["label"], "role": e["role"],
                                          "bounds": e["bounds"], "region": e.get("region"), "rev": rev}
@@ -680,6 +703,14 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                                                   e if not entry.get("scrolled_list_of") else None, els)
                 if tries:
                     entry["stale_retries"] = tries
+                spot = start_of_line(e, els) if live and a == "click" and e and res.get("status") == "NoEffect" else None
+                if spot:
+                    now = look_at(rig)
+                    again = rig.act({**req, "target": {"bounds": spot, "rev": {
+                        "epoch": now["revision"]["epoch"], "sequence": now["revision"]["sequence"]}}}) or {}
+                    entry["start_of_line"] = again.get("status")
+                    if again.get("status") == "Done":
+                        res = again
                 st = res.get("status", "Error")
                 detail_txt = (res.get("detail") or "")[:180]
                 if res.get("bypassed_gate"):
