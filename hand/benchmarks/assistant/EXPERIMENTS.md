@@ -1464,4 +1464,25 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   that holds the words just typed becomes Enter; for a question, lines of the page that hold a word of the task and a
   number are kept while scrolling; on the page of the item that was cheapest in a list read to its end, the hint says
   the task is finished.
-- Evidence: unit tests. Real sites: pending.
+- **Real sites, one trial each: 12 new tuning tasks, before any change for them, 7/12** (`2026-12-24_1148`); the first
+  12: 9/12 (`2026-12-24_1159`). Books, PyPI and the module index now pass; both Wikipedia tasks and GOV.UK, passed
+  before, failed on the search.
+- Failures: words typed into a search field and not sent, or typed into something that is no field (5 of 8);
+  "Checkboxes" opened and its heading clicked four more times; "About" of nodejs.org is behind the menu sign, which the
+  eye found on every other look and gave no name. kernel.org: the page lists "stable: 7.3.11" and the agent said so,
+  while its data file calls 7.4 the latest stable one: **my question was ambiguous**, it is reworded and the run not
+  recounted.
+
+### E61 - A search is one step; the menu sign has a name (harness, eye)
+
+- Harness: typing into a search field (known by its name or by "Search" beside or above it) also sends it with enter,
+  and the next look waits up to 4 s for the new page; when the words typed are nowhere on the screen and the target was
+  no TextBox, the model is told that it is no field; a page opened by a control the task names may be the end; the
+  menu sign is pointed out when a page was scrolled without finding a control the task names; lines with two words of
+  the task are kept for a question even without a number.
+- First try of the "may be the end" hint also spoke up in tasks of several steps (a unit test of the returns task
+  failed); it is limited to tasks that say "open".
+- Eye: three even bars with nothing else in their box are "Menu", also where the detector sees nothing; an icon is no
+  caption of the icon above it (the page's menu sign was dropped under the browser's own).
+- Evidence: saved pages: no element better or worse, false controls 9, ticked boxes 60/60; the menu sign of nodejs.org
+  found in 3 of 3 frames (before: 2, without a name). Real sites: pending.

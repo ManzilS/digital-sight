@@ -85,7 +85,7 @@ _TUNE2 = [
     ("postgres_download", "https://www.postgresql.org/", "On the PostgreSQL site, open the Download page.",
      r"postgresql\.org/download/?", None, 8),
     ("kernel_stable", "https://www.kernel.org/",
-     "On kernel.org, find out the version number of the latest stable Linux kernel.", None,
+     "On kernel.org, find out the version number in the box called Latest Release.", None,
      lambda: re.escape(_json("https://www.kernel.org/releases.json")["latest_stable"]["version"]), 8),
     ("gems_rails", "https://rubygems.org/",
      "On RubyGems, find the gem named rails and find out its latest version number.",

@@ -226,9 +226,12 @@ def act_again_when_stale(wb, rig, req: dict, res: dict, e: dict | None, els: lis
     return res, tries
 
 
-def settle(wb, rig, hwnd: int, limit: float = 10.0) -> dict:
-    """A real page loads in pieces: observe until two looks in a row show the same page."""
+def settle(wb, rig, hwnd: int, limit: float = 10.0, leaving: str = "") -> dict:
+    """A real page loads in pieces: observe until two looks in a row show the same page. `leaving`:
+    title of a page just left by a search; the new one may take seconds to replace it."""
     end = time.time() + limit
+    while leaving and window_title(hwnd) == leaving and time.time() < end - limit + 4.0:
+        time.sleep(0.3)
     seen, title = look_at(rig), window_title(hwnd)
     while time.time() < end:
         time.sleep(0.7)
@@ -357,6 +360,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     kept_values = 0  # clicks held back because the value was chosen already
     early_choice = False  # the newest note chose a row before the whole list was read
     acted_on_thought = False  # the newest note belongs to the step just taken
+    leaving = ""  # title of the page a search was just sent from
     typed: tuple[str, dict] | None = None  # words in a search field that were not sent yet, and where
     dead: dict[str, int] = {}  # label -> clicks in a row that had no effect, for mark_dead_clicks
     try:
@@ -373,7 +377,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
             wb.require_front(hwnd)
             time.sleep(0.3)
             if live:
-                obs = settle(wb, rig, hwnd)
+                obs = settle(wb, rig, hwnd, leaving=leaving)
+                leaving = ""
                 title = window_title(hwnd)
             else:
                 obs = look_at(rig)
@@ -645,8 +650,26 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         dead[e["label"]] = dead.get(e["label"], 0) + 1
                 if a == "key" or a == "click" and st == "Done":
                     typed = None
-                if a == "type" and st == "Done" and e and live and wb.is_search(e, title):
-                    typed = (req.get("text") or "", e["bounds"])
+                if a == "type" and st == "Done" and live:
+                    # typing and sending are one step: words were left in the field, or clicked as if
+                    # they were a result, in 5 of 8 failures (real sites, 2026-12-24)
+                    words = req.get("text") or ""
+                    now, _ = wb.select_and_format_scene(look_at(rig), prev_obs=None)
+                    went_in = wb.holds_words(now, words)
+                    searching = wb.is_search_field(e, els, title) or not e and any(
+                        wb.is_search_field(x, els, title) for x in els)
+                    if searching and (went_in or e and e.get("role") == "TextBox"):
+                        res = rig.act({"do": "key", "keys": "enter", "timeout_ms": 3000, "window": guard}) or {}
+                        entry["search_sent"] = res.get("status")
+                        last = f"Done: {words!r} was typed into the search field and sent with enter"
+                        leaving, bail_batch = title, True
+                    elif e and not went_in and e.get("role") != "TextBox":
+                        entry["not_typed"] = True
+                        last = (f"NoEffect: {words!r} is nowhere on the screen: {e.get('label')!r} is not a field. "
+                                "Click the search sign or another field first, or type into a TextBox")
+                        st, bail_batch = "NoEffect", True
+                    elif e and searching:
+                        typed = (words, e["bounds"])
                 if a == "type":
                     target_lbl = (e.get("label") if e else None) or "focused"
                     history.append(f"type {req.get('text')!r} into {target_lbl!r} -> {st}")

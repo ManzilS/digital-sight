@@ -16,7 +16,6 @@ import http.server
 import json
 import os
 import pathlib
-import re
 import secrets
 import shutil
 import subprocess
@@ -368,7 +367,15 @@ class Rig:
 
 sys.path.insert(0, str(ROOT / "tools" / "sight_agent"))
 from llm_providers import is_cloud_ref, resolve, response_text, response_usage, safe_filename  # noqa: E402
-from progress import Progress, find_row, same_place_share, scroll_amount, task_words  # noqa: E402, F401  (for desktop_run.py)
+from progress import (  # noqa: E402, F401  (for desktop_run.py)
+    Progress,
+    find_row,
+    holds_words,
+    is_search_field,
+    same_place_share,
+    scroll_amount,
+    task_words,
+)  # noqa: E402, F401  (for desktop_run.py)
 from sight_agent import (  # noqa: E402
     OpenListScroller,  # noqa: F401  (for desktop_run.py)
     StuckTracker,
@@ -385,12 +392,6 @@ from sight_agent import (  # noqa: E402
     parse_reply,
     strip_premature_done,
 )
-
-def is_search(e: dict, title: str) -> bool:
-    """A search field: named so, or a field on a page of search results."""
-    return bool(re.search(r"\bsearch\b|\bfind\b", e.get("label") or "", re.I)
-                or e.get("role") == "TextBox" and re.search(r"\bsearch\b", title, re.I))
-
 
 SYSTEM = build_system_prompt("strict")
 

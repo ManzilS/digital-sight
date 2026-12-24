@@ -1,7 +1,7 @@
 use sight_core::{
-    apply_spatial_icon_priors, classify_icon_crop, detect_dropdown_chevron, fuzzy_match_score,
-    BoundingBox, ClassicalProposer, CommonIcon, ElementPart, ElementRole, ElementState, PartKind,
-    Proposal, QueryRequest, RawFrameView, TierLevel, UiElement,
+    apply_spatial_icon_priors, classify_icon_crop, detect_dropdown_chevron, find_menu_signs,
+    fuzzy_match_score, BoundingBox, ClassicalProposer, CommonIcon, ElementPart, ElementRole,
+    ElementState, PartKind, Proposal, QueryRequest, RawFrameView, TierLevel, UiElement,
 };
 
 use crate::detector::RawDetection;
@@ -1476,7 +1476,9 @@ pub(crate) fn analyze_structural_and_fuse(
                 continue;
             }
 
+            // A second icon is no caption: the page's menu sign, under the browser's own, was dropped.
             if kept.role == ElementRole::Icon
+                && cand.role != ElementRole::Icon
                 && same_label
                 && caption_below_icon_distance(
                     &cand.bounds,
@@ -1490,6 +1492,7 @@ pub(crate) fn analyze_structural_and_fuse(
                 break;
             }
             if cand.role == ElementRole::Icon
+                && kept.role != ElementRole::Icon
                 && same_label
                 && caption_below_icon_distance(
                     &kept.bounds,
@@ -1542,6 +1545,32 @@ pub(crate) fn analyze_structural_and_fuse(
     trim_wide_list_items(&mut deduped, &text_lines);
     drop_plain_words(&mut deduped, frame, &rects);
     crate::links::add_links(&mut deduped, frame, &text_lines, &rects);
+    for (n, b) in find_menu_signs(frame).into_iter().enumerate() {
+        let (cx, cy) = b.center();
+        // Anything of a button's size over it already stands for it.
+        if deduped.iter().any(|e| {
+            e.role != ElementRole::Container
+                && e.bounds.contains(cx, cy)
+                && e.bounds.width <= 220.0
+                && e.bounds.height <= 80.0
+        }) {
+            continue;
+        }
+        deduped.push(UiElement {
+            id: format!("t1:menu{n}"),
+            role: ElementRole::Icon,
+            label: Some("Menu".to_string()),
+            bounds: b,
+            safe_point: b.safe_interior_point(1.0),
+            calibrated: None,
+            confidence: 0.80,
+            provenance: TierLevel::T0Classical,
+            state: None,
+            parts: Vec::new(),
+            group: None,
+            region: None,
+        });
+    }
 
     deduped.sort_by(|a, b| {
         b.confidence

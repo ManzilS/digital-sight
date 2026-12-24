@@ -988,9 +988,137 @@ pub fn detect_dropdown_chevron(frame: RawFrameView<'_>, bounds: BoundingBox) -> 
     top_span >= 6.0 && top_span >= bot_span + 2.0
 }
 
+/// The menu sign of a web page: three bars of one width, evenly spaced, and nothing else in the
+/// box. Read from the pixels because a small thin one (18 px in a box of 44) scored too low as a
+/// prototype and stayed without a name (nodejs.org).
+fn is_three_bars(frame: RawFrameView<'_>, bounds: BoundingBox) -> bool {
+    let Some(b) = bounds.clamp_to_frame(frame.width, frame.height) else {
+        return false;
+    };
+    let (x0, y0) = (b.x.round() as u32, b.y.round() as u32);
+    let (w, h) = (b.width as u32, b.height as u32);
+    if !(14..=72).contains(&w) || !(12..=72).contains(&h) {
+        return false;
+    }
+    let (x1, y1) = ((x0 + w).min(frame.width), (y0 + h).min(frame.height));
+    let luma = |x: u32, y: u32| -> i32 {
+        let [r, g, b, _] = frame.rgba_at(x, y);
+        (299 * r as i32 + 587 * g as i32 + 114 * b as i32) / 1000
+    };
+    let mut all: Vec<i32> = (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .map(|(x, y)| luma(x, y))
+        .collect();
+    if all.is_empty() {
+        return false;
+    }
+    all.sort_unstable();
+    let page = all[all.len() / 2];
+    // (top, bottom, left, right) of each run of rows with ink
+    let mut bars: Vec<(u32, u32, u32, u32)> = Vec::new();
+    for y in y0..y1 {
+        let ink: Vec<u32> = (x0..x1)
+            .filter(|&x| (luma(x, y) - page).abs() > 60)
+            .collect();
+        let (Some(&l), Some(&r)) = (ink.first(), ink.last()) else {
+            continue;
+        };
+        if (ink.len() as u32) < r - l + 1 {
+            return false; // a gap: letters, a frame, dots
+        }
+        match bars.last_mut() {
+            Some(bar) if bar.1 + 1 == y => {
+                if bar.2.abs_diff(l) > 1 || bar.3.abs_diff(r) > 1 {
+                    return false;
+                }
+                bar.1 = y;
+            }
+            _ => bars.push((y, y, l, r)),
+        }
+    }
+    let [a, m, c] = bars[..] else {
+        return false;
+    };
+    let width = a.3 - a.2 + 1;
+    let thick = |bar: (u32, u32, u32, u32)| bar.1 - bar.0 + 1;
+    (10..=40).contains(&width)
+        && [m, c]
+            .iter()
+            .all(|n| n.2.abs_diff(a.2) <= 1 && n.3.abs_diff(a.3) <= 1)
+        && [a, m, c].iter().all(|&n| thick(n) * 4 <= width)
+        && (m.0 - a.0).abs_diff(c.0 - m.0) <= 1
+        && c.1 - a.0 < width * 5 / 4
+        && c.1 - a.0 >= width / 3
+}
+
+/// Boxes around every menu sign (see `is_three_bars`) of the frame, found without the detector,
+/// which missed the one of nodejs.org on every other look.
+pub fn find_menu_signs(frame: RawFrameView<'_>) -> Vec<BoundingBox> {
+    const MIN: u32 = 12;
+    const MAX: u32 = 34;
+    let luma = |x: u32, y: u32| -> i32 {
+        let [r, g, b, _] = frame.rgba_at(x, y);
+        (299 * r as i32 + 587 * g as i32 + 114 * b as i32) / 1000
+    };
+    // Upper edges of short bars: (left, right, y)
+    let mut tops: Vec<(u32, u32, u32)> = Vec::new();
+    let mut found: Vec<BoundingBox> = Vec::new();
+    for y in 1..frame.height.saturating_sub(1) {
+        let mut x = 1;
+        while x + 1 < frame.width {
+            if (luma(x, y) - luma(x, y - 1)).abs() <= 60 {
+                x += 1;
+                continue;
+            }
+            let from = x;
+            while x + 1 < frame.width && (luma(x, y) - luma(x, y - 1)).abs() > 60 {
+                x += 1;
+            }
+            if (MIN..=MAX).contains(&(x - from)) {
+                tops.push((from, x, y));
+            }
+        }
+    }
+    for (i, &(l, r, y)) in tops.iter().enumerate() {
+        let below = tops[i + 1..]
+            .iter()
+            .take_while(|t| t.2 <= y + r - l + 4)
+            .filter(|t| t.0.abs_diff(l) <= 1 && t.1.abs_diff(r) <= 1 && t.2 > y)
+            .count();
+        if below < 2 {
+            continue;
+        }
+        let pad = 5.0;
+        for height in ((r - l) / 3)..=((r - l) * 5 / 4) {
+            let Ok(b) = BoundingBox::new(
+                l as f32 - pad,
+                y as f32 - pad,
+                (r - l) as f32 + 2.0 * pad,
+                height as f32 + 2.0 * pad,
+            ) else {
+                continue;
+            };
+            if is_three_bars(frame, b) {
+                if !found.iter().any(|f| f.iou(&b) > 0.3) {
+                    found.push(b);
+                }
+                break;
+            }
+        }
+    }
+    found
+}
+
 /// Classify a single icon crop using polarity-invariant foreground extraction,
 /// multicolor logo rejection, 16x16 soft-dilated prototype matching, and structural cues.
 pub fn classify_icon_crop(frame: RawFrameView<'_>, bounds: BoundingBox) -> Option<IconMatch> {
+    if is_three_bars(frame, bounds) {
+        return Some(IconMatch {
+            icon: CommonIcon::Menu,
+            label: CommonIcon::Menu.label(),
+            confidence: 0.95,
+        });
+    }
     let glyph = extract_glyph(frame, bounds)?;
 
     // Empty square checkboxes (10..=32px) must never be mislabeled as Settings/Maximize.
@@ -2488,5 +2616,28 @@ mod tests {
         let b = BoundingBox::new(2.0, 2.0, 19.0, 19.0).unwrap();
         assert_eq!(detect_checkbox(frame.as_view(), b), Some(false));
         assert_eq!(detect_radio(frame.as_view(), b), None);
+    }
+
+    #[test]
+    fn three_even_bars_are_the_menu_and_lines_of_other_widths_are_not() {
+        let draw = |widths: [u32; 3]| {
+            let mut frame = RawFrame::solid(60, 60, [13, 18, 28, 255], 100);
+            for (i, w) in widths.iter().enumerate() {
+                for y in 0..2 {
+                    for x in 0..*w {
+                        let off = (((24 + 5 * i as u32 + y) * 60 + 21 + x) * 4) as usize;
+                        frame.rgba[off..off + 3].copy_from_slice(&[230, 230, 230]);
+                    }
+                }
+            }
+            frame
+        };
+        let b = BoundingBox::new(8.0, 8.0, 42.0, 44.0).unwrap();
+        let menu = classify_icon_crop(draw([18, 18, 18]).as_view(), b);
+        assert_eq!(menu.map(|m| m.label), Some("Menu"));
+        assert!(!is_three_bars(draw([18, 12, 7]).as_view(), b));
+        let signs = find_menu_signs(draw([18, 18, 18]).as_view());
+        assert!(signs.len() == 1 && signs[0].contains(30.0, 30.0));
+        assert!(find_menu_signs(draw([18, 12, 7]).as_view()).is_empty());
     }
 }

@@ -74,7 +74,7 @@ pub use decision::{
 };
 pub use icons::{
     apply_spatial_icon_priors, classify_icon_crop, detect_checkbox, detect_dropdown_chevron,
-    detect_radio, CommonIcon, IconMatch,
+    detect_radio, find_menu_signs, CommonIcon, IconMatch,
 };
 pub use journal::{
     Cursor, DiffChange, DiffEvent, DiffJournal, ReadResult, ReadStatus, ReplayBatch, ReplayStatus,

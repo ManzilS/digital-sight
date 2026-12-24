@@ -220,6 +220,34 @@ def _counter_change(prev: list[dict], cur: list[dict]) -> list[tuple[str, str]]:
     return [(_name(a[0]), _name(b[0]))] if touch else []
 
 
+def holds_words(els: list[dict], words: str) -> bool:
+    """Words just typed can be read somewhere on the screen."""
+    k = _key(words)[:14]
+    return bool(k) and any(k in _key(_name(e)) for e in _real(els))
+
+
+def is_search_field(e: dict | None, els: list[dict], title: str = "") -> bool:
+    """A field for searching: named so, on a page of results, or with "Search" beside or above it."""
+    if not e:
+        return False
+    if _SEARCH.search(_name(e)):
+        return True
+    if e.get("role") != "TextBox" or _name(e) == "(document body)":
+        return False
+    b = e["bounds"]
+    mid = b["y"] + b["height"] / 2
+    for x in _real(els):
+        c = x["bounds"]
+        if x is e or not _SEARCH.search(_name(x)) or len(_name(x)) > 30:
+            continue
+        beside = (abs(c["y"] + c["height"] / 2 - mid) <= b["height"] / 2 + 4
+                  and -b["width"] <= c["x"] - b["x"] - b["width"] <= 60)
+        above = 0 <= b["y"] - c["y"] - c["height"] <= 40 and abs(c["x"] - b["x"]) <= 40
+        if beside or above:
+            return True
+    return bool(_SEARCH.search(title))
+
+
 def scroll_amount(amount: int | None, thought: str, default: int = -5) -> int:
     """Notches to scroll, negative is down. The words count when they name one direction: "I need to
     scroll down further" came with a positive amount ten times in a row (real sites, Wikipedia)."""
@@ -242,7 +270,8 @@ def facts_for(task: str, title: str, els: list[dict]) -> list[str]:
         right = sorted((x for x in _real(els) if x is not e and 0 <= x["bounds"]["x"] - b["x"] - b["width"] <= 160
                         and abs(x["bounds"]["y"] + x["bounds"]["height"] / 2 - mid) <= 8), key=lambda x: x["bounds"]["x"])
         line = " ".join([_name(e)] + [_name(x) for x in right[:1]])
-        if re.search(r"\d", line) and line not in out:
+        # "Tungsten is a chemical element; it has symbol W": two words of the task say as much as a number
+        if line not in out and (re.search(r"\d", line) or len(want & set(_stems(line))) >= 2):
             out.append(line)
     return out
 
@@ -324,6 +353,7 @@ class Progress:
         self._facts: list[str] = []
         self._facts_title = ""
         self._cheapest_named = ""
+        self._opened = ""  # the control named in the task whose click opened this page
         self._bottom_reached_with = ""  # the item clicked once the whole list of prices was read
         self._items: dict[str, tuple[str, float]] = {}  # cards with a price read on this page
         self._seen: dict[str, str] = {}  # value with digits -> the line it stood in
@@ -558,7 +588,11 @@ class Progress:
                     # it typed, then looked for the results on the page it was still on (real sites, PyPI)
                     self.next_line = ('your words stand in the search field but were not sent yet. Send them with '
                                       'action "key" and keys "enter".')
-            if action == "click" and _SEARCH.search(label) and len(label) <= 40 and still < 0.999 and not self.next_line:
+            if action == "click" and still < 0.5 and re.search(r"\bopen\b", self._task, re.I) and not _LEAVE.search(label):
+                # it opened "Checkboxes" and clicked the heading "Checkboxes" there four more times
+                mine = set(_stems(label)) - set(_stems(self._start_title))
+                self._opened = label if mine and mine <= set(_stems(self._task)) else ""
+            if action == "click" and _SEARCH.search(label) and len(label) <= 40 and not self.next_line:
                 # the search field was open and "Search" was clicked two more times (real sites, MDN)
                 box = next((i for i, e in enumerate(els, 1) if _SEARCH.search(_name(e)) or
                             e.get("role") == "TextBox" and not _name(e)), None)
@@ -653,7 +687,13 @@ class Progress:
                 lines.append("Lines of this page with words of your task, also those scrolled away: "
                              + " | ".join(repr(f) for f in self._facts[-6:])
                              + ". If one of them is the answer, reply done and write it down.")
-        if not _ASKS.search(self._task) and self._title != self._start_title:
+        menu = next((i for i, e in enumerate(els, 1) if _name(e) == "Menu" and e.get("role") in ("Icon", "Button")), None)
+        if (menu and acts and acts[-1][0] == "scroll" and not self.next_line and not self._task_controls(els)
+                and _key("Menu") not in self._screen(els)[1]):
+            # "About" was behind the three bars, the page was scrolled up and down (real sites, Node.js)
+            self.next_line = (f"[{menu}] 'Menu' opens the menu of this site; what you are looking for may be in it. "
+                              "Click it if you do not see it on the page.")
+        if not _ASKS.search(self._task) and (self._title != self._start_title or self._opened):
             # it stood on the right page and went on clicking (real sites, GitHub and python.org)
             shared = (set(_stems(self._title)) - set(_stems(self._start_title))) & set(_stems(self._task))
             # "I am on a product page and must return": the cheapest book was open (real sites, books)
@@ -665,6 +705,10 @@ class Progress:
                 self.next_line = self.next_line or (
                     f"you are now on the page {self._title.rsplit(' — ', 1)[0]!r}. If your task only asks to open this "
                     "page, reply done now. If it asks for another page, go on.")
+            elif self._opened:
+                self.next_line = self.next_line or (
+                    f"your click on {self._opened!r} opened this page. If that is all your task asks for, reply done now; "
+                    "if it asks for something further, go on.")
         recalled = self._recall(els)
         lines += recalled
         if len(recalled) == 1 and recalled[0].count(" (in ") == 1 and not self.next_line:

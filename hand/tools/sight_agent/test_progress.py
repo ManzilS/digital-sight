@@ -534,3 +534,33 @@ def test_a_line_read_on_the_way_down_is_kept_for_the_answer():
     p.acted("scroll", "", "Done", -5)
     text, _ = p.look(flights(1), title="Golden Gate Bridge - Wikipedia")
     assert "'Opened May 27, 1937'" in text and "2017" not in text
+
+
+def test_a_search_field_is_known_by_what_stands_next_to_it():
+    from progress import holds_words, is_search_field
+    box = el("TextBox", None, 110, 750, 580, 50)
+    page = [el("TextLabel", "Search", 110, 716), box, el("TextLabel", "Full name", 110, 300)]
+    other = el("TextBox", None, 110, 330, 580, 30)
+    assert is_search_field(box, page) and not is_search_field(other, [*page, other])
+    wiki = el("TextBox", None, 377, 98, 400, 30)
+    assert is_search_field(wiki, [wiki, el("Button", "Search", 700, 98, 70, 30)])
+    assert is_search_field(el("Button", "Type '/' to search projects."), [])
+    assert holds_words([el("Button", "UK bank holidays")], "UK bank holidays") and not holds_words(page, "rails")
+
+
+def test_a_page_opened_by_the_name_in_the_task_may_be_the_end():
+    p = Progress("On this test site, open the Checkboxes example.")
+    p.look([el("Button", n, 60, 100 + 30 * i) for i, n in enumerate(("Basic Auth", "Checkboxes", "Dropdown"))],
+           title="The Internet")
+    p.acted("click", "Checkboxes", "Done")
+    p.look([el("TextLabel", "Checkboxes", 200, 90), el("Checkbox", "checkbox 1", 200, 150)], title="The Internet")
+    assert "'Checkboxes' opened this page" in p.next_line and "reply done" in p.next_line
+
+
+def test_the_menu_sign_is_pointed_out_when_the_page_has_no_such_link():
+    page = [el("Icon", "Menu", 1120, 95), el("TextLabel", "Run JavaScript", 80, 200), el("Button", "Get Node.js", 80, 350)]
+    p = Progress("On the Node.js site, open the About page.")
+    p.look(page, title="Node.js")
+    p.acted("scroll", "", "Done", -5)
+    p.look([page[0], el("TextLabel", "Partners", 80, 300)], title="Node.js")
+    assert "[1] 'Menu'" in p.next_line
