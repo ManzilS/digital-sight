@@ -255,6 +255,22 @@ def opened_field(prev: list[dict], els: list[dict]) -> int | None:
     return min(new)[1] if new else None
 
 
+# Where sites keep things, for a page that was not found by its name: "All releases" of Go is the
+# lower part of "Download", and was looked for in the notes of each release.
+_USUAL_PLACE = ((r"releases?|versions?|install\w*|binar\w+", r"downloads?|get started"),
+                (r"team|history|mission|contact\w*|who we are", r"about\b.*"),
+                (r"manual|tutorials?|reference|guides?", r"docs|documentation|learn|resources"))
+_NO_NAME = re.compile(r"^(minimi[sz]e|maximi[sz]e|close|okay?|(learn |read |see )?more|menu|search|log ?in|sign (in|up))$", re.I)
+
+
+def usual_place(task: str, names: list[str]) -> str | None:
+    """The control among `names` behind which a site mostly keeps what the task asks for."""
+    for asked, place in _USUAL_PLACE:
+        if re.search(rf"\b({asked})\b", task, re.I):
+            return next((n for n in names if re.fullmatch(rf"\W*({place})\W*", n, re.I)), None)
+    return None
+
+
 def wanted_title(task: str) -> str:
     """A title of three words or more that the task gives in quotation marks."""
     m = re.search(r"[\"\u201c]([^\"\u201c\u201d]{8,120})[\"\u201d]", task)
@@ -670,7 +686,8 @@ class Progress:
             self._looks.append(address)
             if address == self._start_address:
                 self._start_names = [n for n in dict.fromkeys(n for _, n in self.untried(els, limit=40))
-                                     if 4 <= len(n) <= 25 and re.search(r"[A-Za-z]{4}", n)]
+                                     if 4 <= len(n) <= 25 and re.search(r"[A-Za-z]{4}", n)
+                                     and not _NO_NAME.match(n.strip(" -.>"))]
         self.opened_field = None
         self._address = address or self._address
         prev, acts = self._prev, self._acts
@@ -932,14 +949,21 @@ class Progress:
             self.next_line = (f"no result on this screen has the title {sought!r}; do not open one with a similar title. "
                               "Search again" + (" with other words, or scroll down." if len(_key(self._searched)) > len(_key(sought)) + 2
                                                 else f": type {sought!r} and after it the last name of its first author."))
+        place = usual_place(self._task, self._start_names) if len(self._looks) >= 5 else None
+        here = next((i for i, e in enumerate(els, 1) if _name(e) == place), None) if place else None
+        if self._searched:
+            pass  # searching is the better way, and has its own advice
+        elif here and self._address == self._start_address:
+            self.next_line = f"you did not find it so far. Sites mostly keep that under {place!r}: click [{here}]."
         elif (len(self._looks) >= 5 and len(self._looks) % 3 == 2 and self._address != self._start_address
               and self._start_names and re.search(r"\bopen\b", self._task, re.I)
               and (not self.next_line or "reply done" in self.next_line)):
             # "All releases" was looked for in the notes of each release; the way is "Download" (go.dev)
             self.next_line = (self.next_line + " " if self.next_line else "") + (
                 "If you do not find it here: the first page also had " + ", ".join(repr(n) for n in self._start_names[:12])
-                + f". One of them may lead there. Go back with action \"key\" and keys \"alt+left\" until you are at {self._start_address!r}.")
-        elif self._scrolled_here >= 3 and self._way_in and not self.next_line:
+                + (f". Sites mostly keep that under {place!r}. Go back" if place else ". One of them may lead there. Go back")
+                + f" with action \"key\" and keys \"alt+left\" until you are at {self._start_address!r}.")
+        if self._scrolled_here >= 3 and self._way_in and not self.next_line:
             # nine scrolls on the page of a picture that was opened by mistake (Wikipedia)
             self.next_line = (f"you scrolled {self._scrolled_here} times on the page that {self._way_in!r} opened. If it does "
                               'not have what you need, go back to the page before it: action "key" with keys "alt+left".')

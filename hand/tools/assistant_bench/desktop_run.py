@@ -204,7 +204,7 @@ def address_of(obs: dict) -> str:
     for e in sorted(parts, key=lambda e: e["bounds"]["x"]):
         if text or re.match(r"(https?://)?[\w-]+(\.[\w-]+)+", e["label"].strip()):
             text += e["label"].strip()
-    return re.sub(r"^https?://", "", text.replace(" ", "")).rstrip(".")
+    return re.sub(r"^https?://", "", text.replace(" ", "")).rstrip(".#")  # "go.dev/#" is go.dev with a menu open
 
 
 def drop_status_bubble(obs: dict) -> dict:
@@ -297,11 +297,13 @@ def act_again_when_stale(wb, rig, req: dict, res: dict, e: dict | None, els: lis
         if not same and wb.same_place_share(els, now) >= 0.9 and wb.same_place_share(now, els) >= 0.9:
             # the page stands still and only this name is read now one way, now another ("json" beside
             # its branch sign): go by the place
-            same = {"bounds": b, "_synthetic": True}
+            same = {**e, "id": None, "_synthetic": True}
         if not same:
             break
         tries += 1
         rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
+        if req.get("do") == "type" and field_box(same) != same["bounds"]:
+            same = {"bounds": field_box(same), "_synthetic": True}  # the second try hit the magnifier again (php.net)
         res = rig.act({**req, "target": target_of(same, rev)}) or {}
     return res, tries
 

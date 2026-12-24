@@ -1586,4 +1586,15 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   at the start of that line, if the line begins with the same word; only the whole of a title in quotation marks counts;
   what stands beside a number the task names ("A000045") is the first line offered as an answer; after five looks in a
   task to open a page, the unused controls of the first page are named again.
-- Evidence: unit tests. Real sites: pending.
+- Evidence: unit tests. Real sites (`3bdda5a`), the five tasks still failing, two trials each: **7/10**. arXiv, OEIS and
+  Python docs 2/2; PHP 1/2; Go 0/2.
+- php.net: the first try was outdated each time, and the second try went back to the magnifier. Go: the list of the
+  first page's controls named "Download", and the model went back but clicked "Docs" again.
+
+### E68 - The second try writes beside the magnifier too; where sites usually keep things (harness)
+
+- Changes: `act_again_when_stale` keeps the place beside the magnifier; when a page is not found after five looks, the
+  control is named under which sites mostly keep it (releases and versions under Download, history and team under
+  About, manuals under Docs). This is general knowledge put into the harness, prompted by one tuning task: its worth
+  on other sites is not shown by that task. "go.dev/#" is the same address as "go.dev".
+- Evidence: unit tests. Real sites and own pages: pending.

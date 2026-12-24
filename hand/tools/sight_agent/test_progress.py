@@ -732,3 +732,18 @@ def test_a_piece_of_a_title_in_quotation_marks_is_not_named_by_the_task():
     page = [el("Button", "Attention Is All You Need (to Avoid Spurious Oscillations)", 270, 200, 480), el("Button", "All You Need", 270, 380, 110)]
     assert task_words(task, page) == "" and near_miss(task, page[0], page) is None
     assert "[3]" in task_words(task, [*page, el("Button", "Attention Is All You Need", 270, 500, 220)])
+
+
+def test_a_page_not_found_by_its_name_is_looked_for_in_its_usual_place():
+    home = [el("Button", "Docs", 500, 100), el("Button", "Packages", 600, 100), el("Button", "Download", 300, 500), el("Icon", "Maximize", 900, 500)]
+    notes = [el("Button", f"go1.{i} (released)", 40, 100 + 30 * i, 200) for i in range(9)]
+    p = Progress("On the Go website, open the page called All releases.")
+    p.look(home, title="Go", address="go.dev")
+    p.acted("click", "Docs", "Done")
+    for _ in range(4):
+        p.look(notes, title="Release History", address="go.dev/doc/devel/release")
+        p.acted("scroll", "", "Done", -5)
+    assert "'Download'" in p.next_line and "alt+left" in p.next_line and "Maximize" not in p.next_line
+    p.acted("key", "alt+left", "Done")
+    p.look(home, title="Go", address="go.dev")
+    assert "click [3]" in p.next_line
