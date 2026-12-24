@@ -265,6 +265,7 @@ pub(crate) fn analyze_structural_and_fuse(
                 || *c_role != ElementRole::Icon
                 || c_bounds.width > 36.0
                 || c_bounds.height > 36.0
+                || is_bullet(frame, *c_bounds)
             {
                 continue;
             }
@@ -3179,6 +3180,43 @@ fn caption_below_icon_distance(span: &BoundingBox, text: &str, icon: &BoundingBo
     }
 }
 
+/// The dot of a list, not a sign: at most 8 px of ink in the middle of the box. It took the name of
+/// the link after it ("json" on docs.python.org), and a click on a dot does nothing.
+fn is_bullet(frame: RawFrameView<'_>, b: BoundingBox) -> bool {
+    let (x0, y0) = (b.x.max(0.0) as u32, b.y.max(0.0) as u32);
+    let (x1, y1) = (
+        (b.right() as u32).min(frame.width),
+        (b.bottom() as u32).min(frame.height),
+    );
+    if x1 < x0 + 8 || y1 < y0 + 8 {
+        return false;
+    }
+    let luma = |x: u32, y: u32| -> i32 {
+        let [r, g, b, _] = frame.rgba_at(x, y);
+        (299 * r as i32 + 587 * g as i32 + 114 * b as i32) / 1000
+    };
+    let mut all: Vec<i32> = (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .map(|(x, y)| luma(x, y))
+        .collect();
+    all.sort_unstable();
+    let page = all[all.len() / 2];
+    let ink: Vec<(u32, u32)> = (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .filter(|&(x, y)| (luma(x, y) - page).abs() > 60)
+        .collect();
+    let (Some(l), Some(r), Some(t), Some(d)) = (
+        ink.iter().map(|p| p.0).min(),
+        ink.iter().map(|p| p.0).max(),
+        ink.iter().map(|p| p.1).min(),
+        ink.iter().map(|p| p.1).max(),
+    ) else {
+        return false;
+    };
+    let (w, h) = (r - l + 1, d - t + 1);
+    w <= 8 && h <= 8 && w.abs_diff(h) <= 1 && ink.len() as u32 * 10 >= w * h * 6
+}
+
 fn label_right_of_icon_gap(span: &BoundingBox, icon: &BoundingBox) -> Option<f32> {
     let horiz_gap = span.x - icon.right();
     if !(-4.0..=24.0).contains(&horiz_gap) || span.width > 260.0 {
@@ -3898,5 +3936,22 @@ mod list_role_tests {
         assert!(stacked_caption_line_distance(&json, "json", &j, &own).is_none());
         let centred = at(326.0, 431.0, 55.0, 14.0);
         assert!(caption_below_icon_distance(&centred, "Home", &j).is_some());
+    }
+
+    #[test]
+    fn a_list_dot_is_a_bullet_and_a_sign_is_not() {
+        let draw = |size: u32| {
+            let mut frame = sight_core::RawFrame::solid(40, 40, [34, 34, 34, 255], 1);
+            for y in 0..size {
+                for x in 0..size {
+                    let off = (((20 - size / 2 + y) * 40 + 20 - size / 2 + x) * 4) as usize;
+                    frame.rgba[off..off + 3].copy_from_slice(&[230, 230, 230]);
+                }
+            }
+            frame
+        };
+        let b = BoundingBox::new(11.0, 10.0, 18.0, 21.0).unwrap();
+        assert!(is_bullet(draw(5).as_view(), b));
+        assert!(!is_bullet(draw(14).as_view(), b));
     }
 }

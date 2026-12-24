@@ -1519,4 +1519,19 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   lost target is tried again by its place while the page stands still.
 - Eye: in a square of up to 13 px, a mark that is the same mirrored both ways and runs through the middle is the "+"
   or "-" of a list, not a tick.
+- Evidence: saved pages: no element better or worse, ticked boxes 60/60, false controls 8. **Real sites, two trials each (`eb37d8e`): tuning 44/48**
+  (92%, CI 80-97), every task passed at least once; **held out 9/20** (45%, CI 26-66%), after 5/10.
+- **The held-out score did not move while tuning went from 77 to 92%.** What is fixed on 24 sites carries over to
+  others only in part. 20 more tuning sites were added (`--set tune3`); the first try on them is a second fair number,
+  and one whose failures may be read.
+- Tuning failures: words typed into the headline "In the news" were given up at once, since it was read as a TextBox;
+  my hint sent RFC 2616 into the "Sort by" list, and the guess left of a wrongly read "Search" opened RFC 4; the dot
+  before a result took its name; Go: "Release History" is a fair reading of my words, the task now says "All releases".
+
+### E64 - Safer guesses for the search field (harness); a list dot is no sign (eye)
+
+- Harness: other fields are tried whenever typed words cannot be read; a place is guessed only where nothing was seen,
+  topmost first; a named TextBox on a page of results is no search field unless it says so; "your click opened this
+  page" ends with the next page.
+- Eye: a dot of up to 8 px takes no caption.
 - Evidence: saved pages: no element better or worse, ticked boxes 60/60, false controls 8. Real sites: pending.

@@ -246,10 +246,16 @@ def beside_search_buttons(els: list[dict]) -> list[dict]:
     out = []
     for e in _real(els):
         b = e["bounds"]
-        if (re.fullmatch(r"\W*search\W*", _name(e), re.I) and e.get("role") in ("Button", "Icon")
+        if not (re.fullmatch(r"\W*search\W*", _name(e), re.I) and e.get("role") in ("Button", "Icon")
                 and b["width"] <= 140 and b["x"] >= 240):
-            out.append({**b, "x": b["x"] - 170, "width": 140})
-    return out
+            continue
+        place = {**b, "x": b["x"] - 170, "width": 140}
+        # only where nothing was seen: a guess beside a sort button opened RFC 4 (real sites)
+        if not any(x is not e and x["bounds"]["x"] < place["x"] + 140 and x["bounds"]["x"] + x["bounds"]["width"] > place["x"]
+                   and x["bounds"]["y"] < b["y"] + b["height"] and x["bounds"]["y"] + x["bounds"]["height"] > b["y"]
+                   and _name(x) != "(document body)" for x in els):
+            out.append(place)
+    return sorted(out, key=lambda p: p["y"])
 
 
 def words_in_box(els: list[dict], words: str, box: dict) -> bool:
@@ -289,7 +295,8 @@ def is_search_field(e: dict | None, els: list[dict], title: str = "") -> bool:
         above = 0 <= b["y"] - c["y"] - c["height"] <= 40 and abs(c["x"] - b["x"]) <= 40
         if beside or above:
             return True
-    return bool(_SEARCH.search(title))
+    # "Relevance" on a page of results is the list to sort them by
+    return bool(_SEARCH.search(title)) and not _name(e)
 
 
 def scroll_amount(amount: int | None, thought: str, default: int = -5) -> int:
@@ -632,6 +639,8 @@ class Progress:
                     # it typed, then looked for the results on the page it was still on (real sites, PyPI)
                     self.next_line = ('your words stand in the search field but were not sent yet. Send them with '
                                       'action "key" and keys "enter".')
+            if still < 0.5 and action != "scroll":
+                self._opened = ""  # this is another page now
             if action == "click" and still < 0.5 and re.search(r"\bopen\b", self._task, re.I) and not _LEAVE.search(label):
                 # it opened "Checkboxes" and clicked the heading "Checkboxes" there four more times
                 mine = set(_stems(label)) - set(_stems(self._start_title))

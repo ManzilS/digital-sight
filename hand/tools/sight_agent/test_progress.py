@@ -598,3 +598,11 @@ def test_words_typed_are_looked_for_where_they_were_typed():
     assert words_in_box([el("TextBox", "Golden Gate Bridge", 274, 97, 411, 39)], "Golden Gate Bridge", top["bounds"])
     left = beside_search_buttons([head, button])
     assert len(left) == 1 and 274 < left[0]["x"] < 677 and left[0]["x"] + left[0]["width"] < 677
+
+
+def test_a_guess_for_the_search_field_needs_an_empty_place():
+    from progress import beside_search_buttons, search_fields
+    blue = el("Button", "Search", 977, 200, 44, 44)
+    toggle, result = el("Icon", "Search", 1018, 368, 30, 30), el("Button", "RFC 4", 850, 360, 160, 40)
+    assert [p["y"] for p in beside_search_buttons([toggle, result, blue])] == [200]
+    assert search_fields([el("TextBox", "Relevance", 707, 365, 248, 42)], "Search | RFC Editor") == []

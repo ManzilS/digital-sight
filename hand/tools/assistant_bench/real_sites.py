@@ -77,7 +77,7 @@ _TUNE = [
 ]
 # Added on 2026-12-24, after the first held-out score (3/10) showed that the first 12 were too few.
 _TUNE2 = [
-    ("go_downloads", "https://go.dev/", "On the Go website, open the page with all releases to download.",
+    ("go_downloads", "https://go.dev/", "On the Go website, open the page called All releases.",
      r"go\.dev/dl", None, 10),
     ("node_about", "https://nodejs.org/en", "On the Node.js site, open the About page.", r"nodejs\.org/en/about/?$", None, 10),
     ("sqlite_docs", "https://www.sqlite.org/", "On the SQLite site, open the Documentation page.",
@@ -103,6 +103,46 @@ _TUNE2 = [
      "On Wikivoyage, open the travel guide of Lisbon.", r"wikivoyage\.org/wiki/Lisbon", None, 12),
     ("rfc_2616", "https://www.rfc-editor.org/", "On the RFC Editor site, open the page of RFC 2616.",
      r"rfc-editor\.org/(info|rfc)/rfc2616", None, 14),
+]
+# Added on 2026-12-24, when the first 24 stood at 92% and the held-out sites at 45%: the practice was too narrow.
+_TUNE3 = [
+    ("arxiv_attention", "https://arxiv.org/", "On arXiv, find the paper \"Attention Is All You Need\" and open its page.",
+     r"arxiv\.org/abs/1706\.03762", None, 14),
+    ("ruby_download", "https://www.ruby-lang.org/en/", "On the Ruby site, open the Downloads page.",
+     r"ruby-lang\.org/en/downloads/?$", None, 8),
+    ("php_replace", "https://www.php.net/", "In the PHP documentation, open the page of the function str_replace.",
+     r"function\.str-replace", None, 14),
+    ("haskell_download", "https://www.haskell.org/", "On the Haskell site, open the Downloads page.",
+     r"haskell\.org/(downloads|ghcup)", None, 8),
+    ("eff_about", "https://www.eff.org/", "On the EFF site, open the About page.", r"eff\.org/about/?$", None, 10),
+    ("cc_licenses", "https://creativecommons.org/", "On the Creative Commons site, open the page about the CC licenses.",
+     r"creativecommons\.org/(share-your-work/)?cc-?licenses", None, 10),
+    ("libreoffice_download", "https://www.libreoffice.org/", "On the LibreOffice site, open the download page.",
+     r"libreoffice\.org/download", None, 10),
+    ("inkscape_about", "https://inkscape.org/", "On the Inkscape site, open the About page.",
+     r"inkscape\.org/about/?$", None, 10),
+    ("jquery_download", "https://jquery.com/", "On the jQuery site, open the download page.",
+     r"jquery\.com/download/?", None, 8),
+    ("un_about", "https://www.un.org/en", "On the United Nations site, open the About Us page.",
+     r"un\.org/en/about-us/?$", None, 12),
+    ("who_about", "https://www.who.int/", "On the site of the World Health Organization, open the page About WHO.",
+     r"who\.int/about/?$", None, 12),
+    ("xkcd_about", "https://xkcd.com/", "On xkcd, open the About page.", r"xkcd\.com/about", None, 8),
+    ("wikiquote_twain", "https://en.wikiquote.org/wiki/Main_Page", "On Wikiquote, open the page of Mark Twain.",
+     r"wikiquote\.org/wiki/Mark_Twain", None, 12),
+    ("scrape_hockey", "https://www.scrapethissite.com/pages/", "On this practice site, open the page about hockey teams.",
+     r"scrapethissite\.com/pages/forms", None, 8),
+    ("oeis_a000045", "https://oeis.org/", "On OEIS, look up the sequence A000045 and find out its name.",
+     r"oeis\.org/(A000045|search\?q=A000045)", r"(?i)fibonacci", 10),
+    ("nginx_download", "https://nginx.org/en/", "On the nginx site, open the download page.",
+     r"nginx\.org/en/download\.html", None, 10),
+    ("git_about", "https://git-scm.com/", "On the Git site, open the About page.", r"git-scm\.com/about", None, 8),
+    ("curl_docs", "https://curl.se/", "On the curl site, open the Documentation overview.", r"curl\.se/docs/?$", None, 10),
+    ("lua_about", "https://www.lua.org/", "On the Lua site, open the page that tells what Lua is.",
+     r"lua\.org/about\.html", None, 8),
+    ("archives_constitution", "https://www.archives.gov/",
+     "On the site of the US National Archives, open the page about the Constitution of the United States.",
+     r"archives\.gov/(founding-docs/constitution|milestone-documents/constitution)", None, 14),
 ]
 _HOLDOUT = [
     ("wiktionary_word", "https://en.wiktionary.org/wiki/Wiktionary:Main_Page",
@@ -130,7 +170,7 @@ _HOLDOUT = [
     ("weather_glossary", "https://www.weather.gov/",
      "On the National Weather Service site, open the Glossary.", r"glossary", None, 14),
 ]
-SETS = {"tune": _TUNE, "tune2": _TUNE2, "holdout": _HOLDOUT}
+SETS = {"tune": _TUNE, "tune2": _TUNE2, "tune3": _TUNE3, "holdout": _HOLDOUT}
 
 
 def make_check(page: str | None, answer: str | None):

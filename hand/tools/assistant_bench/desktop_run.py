@@ -695,7 +695,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     searching = "@" not in words and (wb.is_search_field(e, els, title) or not e and any(
                         wb.is_search_field(x, els, title) for x in els))
                     went_in = typed_in(wb, rig, words, e["bounds"] if e else None)
-                    if not went_in and "@" not in words and (searching or e and e.get("role") != "TextBox"):
+                    if not went_in and "@" not in words:
                         went_in = try_search_fields(wb, rig, guard, words, els, title, e, entry)
                         searching = searching or went_in
                     if searching and went_in:
@@ -703,7 +703,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         entry["search_sent"] = res.get("status")
                         last = f"Done: {words!r} was typed into the search field and sent with enter"
                         leaving, bail_batch = title, True
-                    elif e and not went_in and (searching or e.get("role") != "TextBox"):
+                    elif e and not went_in:
                         entry["not_typed"] = True
                         last = (f"NoEffect: {words!r} is nowhere on the screen: {e.get('label')!r} is not a field. "
                                 "Click the search sign or another field first, or type into a TextBox")
