@@ -575,10 +575,11 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     entry["sent_the_search"] = typed[0]
                     typed = None
                 if a == "type" and live and "@" not in (act_item.get("text") or ""):
-                    field = wb.search_field(els, title)
+                    field = progress.opened_field or wb.search_field(els, title)
                     aimed = els[n - 1] if isinstance(n, int) and 1 <= n <= len(els) else None
                     if field and (aimed is None or aimed.get("role") != "TextBox"
-                                  and not wb.is_search_field(aimed, els, title)):
+                                  and not wb.is_search_field(aimed, els, title)
+                                  or progress.opened_field and aimed is not els[progress.opened_field - 1]):
                         # typed into a headline, a button "Search" or nothing, with the field on screen
                         entry["typed_into_search_field"] = n
                         n = field
@@ -707,7 +708,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                              " scrolled; look for your option among the elements under it)")
                 target_desc = (e.get("label") if e else None) or req.get("text") or req.get("keys") or ""
                 tracker.record(a, target_desc, st, (e or {}).get("role", ""))
-                progress.acted(a, target_desc, st, req.get("scroll"))
+                progress.acted(a, target_desc, st, req.get("scroll"), e)
                 clicked = e if a == "click" else None  # also NoEffect: the hand can miss a list closing
                 last_click = target_desc if a == "click" and st == "Done" else None
                 if a == "click" and e and e.get("label"):
@@ -721,7 +722,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     # typing and sending are one step: words were left in the field, or clicked as if
                     # they were a result, in 5 of 8 failures (real sites, 2026-12-24)
                     words = req.get("text") or ""
-                    searching = "@" not in words and (wb.is_search_field(e, els, title) or not e and any(
+                    searching = "@" not in words and (wb.is_search_field(e, els, title) or bool(progress.opened_field)
+                                                      or not e and any(
                         wb.is_search_field(x, els, title) for x in els))
                     went_in = typed_in(wb, rig, words, e["bounds"] if e else None)
                     if not went_in and "@" not in words:

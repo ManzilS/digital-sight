@@ -1552,4 +1552,25 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   name of a page; the link address in the corner is dropped; hints know that a search was sent; a click on the address
   line of a result points to the title above; a control clicked three times that leads back to the same address is
   given up.
-- Evidence: unit tests; the address was read right on 6 of 6 saved frames. Real sites: pending.
+- Evidence: unit tests; the address was read right on 6 of 6 saved frames.
+  **Real sites (`f542f92`): held out 16/20** (80%, CI 58-92%) after 9/20; tuning 10/12, 11/12 and 33/40 (54/64, 84%).
+  **gemma-4-12b-qat on the held-out sites: 9/10** (CI 60-98%).
+- Failures on the tuning sites, three of them caused by hints of this harness: on who.int a menu opened and the hint
+  said "your click opened this page" (0/2); on php.net the hint named the field behind the search box that had opened,
+  and typing there closed the box (six times); on oeis.org a long remark with the word "sequence" was offered as a
+  line that may be the answer, and was given as the answer. Others: arXiv, the first result was opened five times for
+  "Attention Is All You Need" though its title is "Linear Attention Is Not All You Need"; Lua, the right page was open
+  under a name the task does not use; Python docs, a word "json" that is no link clicked twice; Wikipedia, seven
+  scrolls on the page of a picture, with no way back known; Go, "All releases" not found.
+
+### E66 - Menus are not pages, the field just opened, exact titles, the way back (harness)
+
+- Changes: a click that changes the screen but neither address nor title opened a menu, and what fits the task in it
+  is named; words go into the search field that the last click brought up; a remark longer than 80 letters needs two
+  words of the task to be offered as an answer; if no result has the title given in quotation marks, the advice is to
+  search again with the author's name; a click without effect points to others of the same name; any click that opens
+  another address in an "open" task asks whether this is the page; after three scrolls on such a page "alt+left" is
+  offered; lines read on the page before are repeated on the next.
+- Checked beforehand in Edge: arXiv finds exactly one paper once "Vaswani" is added; "About us" in the menu of who.int
+  leads to the page.
+- Evidence: unit tests. Real sites: pending.

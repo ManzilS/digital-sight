@@ -241,6 +241,22 @@ def search_fields(els: list[dict], title: str = "") -> list[int]:
     return [i for _, i in sorted(hits)]
 
 
+def opened_field(prev: list[dict], els: list[dict]) -> int | None:
+    """The search field that the last click brought up. php.net opens a box over the page; words typed
+    into the field behind it closed the box again, six times (real sites)."""
+    new = [(e["bounds"]["y"], i) for i, e in enumerate(els, 1)
+           if not e.get("_synthetic") and e.get("role") != "TextLabel" and _name(e)
+           and (is_search_field(e, els) or _FIELD_NAME.search(_name(e)) and len(_name(e).split()) >= 2)
+           and not any(_near(e, p, 24) for p in _real(prev))]
+    return min(new)[1] if new else None
+
+
+def wanted_title(task: str) -> str:
+    """A title of three words or more that the task gives in quotation marks."""
+    m = re.search(r"[\"\u201c]([^\"\u201c\u201d]{8,120})[\"\u201d]", task)
+    return m[1] if m and len(m[1].split()) >= 3 else ""
+
+
 def beside_search_buttons(els: list[dict]) -> list[dict]:
     """Where the field must be when only its button was seen: left of a small control "Search"."""
     out = []
@@ -334,7 +350,8 @@ def facts_for(task: str, title: str, els: list[dict]) -> list[str]:
                         and abs(x["bounds"]["y"] + x["bounds"]["height"] / 2 - mid) <= 8), key=lambda x: x["bounds"]["x"])
         line = " ".join([_name(e)] + [_name(x) for x in right[:1]])
         # "Tungsten is a chemical element; it has symbol W": two words of the task say as much as a number
-        if line not in out and (re.search(r"\d", line) or len(want & set(_stems(line))) >= 2):
+        # a remark of 100 letters with a figure and the word "sequence" gave a wrong name as answer (OEIS)
+        if line not in out and (re.search(r"\d", line) and len(line) <= 80 or len(want & set(_stems(line))) >= 2):
             out.append(line)
     return out
 
@@ -419,13 +436,22 @@ class Progress:
         self._again: tuple[str, int] = ("", 0)  # (label, clicks on it in a row that led back to the same address)
         self._facts: list[str] = []
         self._facts_title = ""
+        self._old_facts: tuple[str, list[str]] | None = None  # (title of an earlier page, its lines)
         self._cheapest_named = ""
         self._opened = ""  # the control named in the task whose click opened this page
         self._bottom_reached_with = ""  # the item clicked once the whole list of prices was read
         self._items: dict[str, tuple[str, float]] = {}  # cards with a price read on this page
+        self._last_title = ""
+        self._scrolled_here = 0  # scrolls since the address changed
+        self._way_in = ""  # the control whose click opened this address
+        self._dead_spots: list[dict] = []  # elements whose click did nothing on this address
+        self.opened_field: int | None = None  # number of the search field the last click brought up
         self._seen: dict[str, str] = {}  # value with digits -> the line it stood in
 
-    def acted(self, action: str, label: str | None, status: str, amount: int | None = None) -> None:
+    def acted(self, action: str, label: str | None, status: str, amount: int | None = None,
+              el: dict | None = None) -> None:
+        if el and action == "click" and status == "NoEffect":
+            self._dead_spots.append(el)
         self._acts.append((action, label or "", status, amount or 0))
         if self._prev is not None and label and action in ("click", "double_click"):
             self._screen(self._prev)[1].add(_key(label))
@@ -622,6 +648,9 @@ class Progress:
         if address:
             self._start_address = self._start_address or address
         moved = bool(address) and address != self._address
+        same_page = bool(address) and address == self._address and title == self._last_title
+        self._last_title = title
+        self.opened_field = None
         self._address = address or self._address
         prev, acts = self._prev, self._acts
         self._prev, self._acts = els, []
@@ -697,14 +726,39 @@ class Progress:
                                       'action "key" and keys "enter".')
             if still < 0.5 and action != "scroll":
                 self._opened = ""  # this is another page now
-            if action == "click" and still < 0.5 and re.search(r"\bopen\b", self._task, re.I) and not _LEAVE.search(label):
+            if moved and action != "scroll":
+                self._scrolled_here = 0
+                self._dead_spots = []
+                self._way_in = label if action == "click" and not _LEAVE.search(label) else ""
+            elif action == "scroll":
+                self._scrolled_here += 1
+            if action == "click" and status == "NoEffect" and self._dead_spots and not self.next_line:
+                # the word "json" in a remark was clicked twice, the link "json" stood left of it (python.org)
+                twins = sorted((e["bounds"]["x"], i) for i, e in enumerate(els, 1)
+                               if e.get("role") != "TextBox" and not e.get("_synthetic") and _key(_name(e)) == _key(label)
+                               and not any(_near(e, p) for p in self._dead_spots))
+                if twins and len(_key(label)) >= 3:
+                    self.next_line = (f"that {label!r} is no link. Others with the same name: "
+                                      + ", ".join(f"[{i}]" for _, i in twins[:4]) + ". A link mostly stands at the start of its line.")
+            new_things = [(i, _name(e)) for i, e in enumerate(els, 1) if _name(e) and not e.get("_synthetic")
+                          and not any(_key(_name(p)) == _key(_name(e)) for p in _real(prev))]
+            if action == "click" and still < 0.8 and same_page and len(new_things) >= 4 and not _SEARCH.search(label):
+                # "your click opened this page" was said of a menu that opened (who.int)
+                mine = _page_stems(self._task)
+                fits = [(i, n) for i, n in new_things if len(n) <= 40 and _page_stems(n) & mine
+                        and not _key(n).startswith(_key(label))]  # "About WHO ^" is the opener itself
+                self.next_line = (f"the address is still {address!r}, so your click on {label!r} opened no other page, but "
+                                  "a menu or another part of this one. The link you need may be in it"
+                                  + (": " + " or ".join(f"[{i}] {n!r}" for i, n in fits[:4]) if fits else "") + ".")
+            if action == "click" and still < 0.5 and not same_page and re.search(r"\bopen\b", self._task, re.I) and not _LEAVE.search(label):
                 # it opened "Checkboxes" and clicked the heading "Checkboxes" there four more times
                 mine = _page_stems(label.capitalize() if label.isupper() else label) - set(_stems(self._start_title))
                 self._opened = label if mine and mine <= _page_stems(self._task) else ""
             if (action == "click" and not self.next_line
                     and (_SEARCH.search(label) and len(label) <= 40 or _FIELD_NAME.search(label) and len(label) <= 80)):
                 # the search field was open and "Search" was clicked two more times (real sites, MDN)
-                box = search_field(els, self._title) or next(
+                self.opened_field = opened_field(prev, els)
+                box = self.opened_field or search_field(els, self._title) or next(
                     (i for i, e in enumerate(els, 1) if _SEARCH.search(_name(e)) and len(_name(e)) <= 40), None)
                 if box:
                     self.next_line = (f'if a search field is open now, do not click it again: use action "type" with '
@@ -791,11 +845,18 @@ class Progress:
         lines += self._priced(els, acts, prev)
         if _ASKS.search(self._task) and self._title != self._start_title:
             if self._title != self._facts_title:
+                if self._facts:
+                    self._old_facts = (self._facts_title, self._facts[-3:])
                 self._facts, self._facts_title = [], self._title
             self._facts += [f for f in facts_for(self._task, self._title, els) if f not in self._facts]
             if self._facts:
                 lines.append("Lines of this page with words of your task, also those scrolled away: "
                              + " | ".join(repr(f) for f in self._facts[-6:])
+                             + ". If one of them is the answer, reply done and write it down.")
+            elif self._old_facts:
+                # "has symbol W" was on the page before; it left that and never came back (Wikipedia)
+                lines.append(f"On the page {self._old_facts[0].rsplit(' — ', 1)[0]!r}, where you were before, you read: "
+                             + " | ".join(repr(f) for f in self._old_facts[1])
                              + ". If one of them is the answer, reply done and write it down.")
         none = next((_name(e) for e in _real(els) if _NOTHING_FOUND.search(_name(e))), None)
         ticked = [(i, _name(e)) for i, e in enumerate(els, 1)
@@ -836,6 +897,24 @@ class Progress:
                 self.next_line = self.next_line or (
                     f"your click on {self._opened!r} opened this page. If that is all your task asks for, reply done now; "
                     "if it asks for something further, go on.")
+            elif (self._way_in and moved and re.search(r"\bopen\b", self._task, re.I)
+                  and set(_stems(self._way_in)) | path_words(self._address)):
+                # lua.org/about.html was the page that tells what Lua is, and it clicked on (real sites)
+                self.next_line = self.next_line or (
+                    f"your click on {self._way_in!r} opened another page: {self._title.rsplit(' — ', 1)[0]!r} at "
+                    f"{self._address!r}. If this is what your task asks to open, reply done now; if not, go on.")
+        sought = wanted_title(self._task)
+        if sought and self._searched and "?" in self._address and not any(
+                _key(sought) in _key(_name(e)) and e.get("role") != "TextBox"
+                and not re.search(r"\bresults?\b", _name(e), re.I) for e in _real(els)):
+            # five times the first result, "Linear Attention Is Not All You Need", was opened (arXiv)
+            self.next_line = (f"no result on this screen has the title {sought!r}; do not open one with a similar title. "
+                              "Search again and add what else you know of it, such as the last name of its first author, "
+                              "or scroll down.")
+        elif self._scrolled_here >= 3 and self._way_in and not self.next_line:
+            # nine scrolls on the page of a picture that was opened by mistake (Wikipedia)
+            self.next_line = (f"you scrolled {self._scrolled_here} times on the page that {self._way_in!r} opened. If it does "
+                              'not have what you need, go back to the page before it: action "key" with keys "alt+left".')
         recalled = self._recall(els)
         lines += recalled
         if len(recalled) == 1 and recalled[0].count(" (in ") == 1 and not self.next_line:

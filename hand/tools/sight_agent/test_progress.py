@@ -641,3 +641,78 @@ def test_a_click_that_leads_back_to_the_same_page_is_given_up():
         p.acted("click", "creative commons", "Done")
         p.look(EVENT, title="CC", address="creativecommons.org")
     assert "clicked 3 times" in p.next_line and "Scroll down" in p.next_line
+
+
+def test_a_menu_is_not_taken_for_the_page_it_leads_to():
+    top = [el("Button", "World Health Organization", 38, 107, 235, 60), el("Button", "About who", 877, 208, 155, 55)]
+    news = [el("Button", f"News {w}", 40, 300 + 40 * i) for i, w in enumerate(["alpha", "bravo", "charlie", "delta", "echo"])]
+    menu = [el("TextLabel", "About us", 70, 300), el("Button", "Who we are", 70, 345), el("Button", "Partnerships", 70, 382),
+            el("Button", "Activities", 330, 345), el("Button", "Accountability", 590, 430), el("Button", "Results reports", 590, 640)]
+    p = Progress("On the site of the World Health Organization, open the page About WHO.")
+    p.look(top + news, title="WHO", address="www.who.int")
+    p.acted("click", "About who", "Done")
+    p.look(top + menu, title="WHO", address="www.who.int")
+    assert "opened no other page" in p.next_line and "[3] 'About us'" in p.next_line and "[2]" not in p.next_line
+    p.acted("click", "About us", "Done")
+    p.look(flights(1), title="About WHO", address="www.who.int/about")
+    assert "reply done" in p.next_line
+
+
+def test_a_page_opened_by_another_name_than_the_task_says():
+    p = Progress("On the Lua site, open the page that tells what Lua is.")
+    p.look(EVENT, title="The Programming Language Lua", address="www.lua.org")
+    p.acted("click", "about", "Done")
+    p.look(flights(1), title="Lua: about", address="www.lua.org/about.html")
+    assert "'www.lua.org/about.html'" in p.next_line and "reply done" in p.next_line
+
+
+def test_a_similar_title_is_not_the_one_asked_for():
+    task = 'On arXiv, find the paper "Attention Is All You Need" and open its page.'
+    page = [el("TextLabel", "Showing 1-50 of 140 results for all: Attention Is All You Need", 30, 180, 500),
+            el("TextBox", "Attention Is All You Need", 30, 220, 500), el("Button", "arXiv:2612.33829 [pdf, ps, other]", 50, 440, 200),
+            el("TextLabel", "Linear Attention Is Not All You Need: Rethinking Field Memory for", 50, 480, 600)]
+    p = Progress(task)
+    p.look(EVENT, title="arXiv", address="arxiv.org")
+    p.acted("type", "Search", "Done")
+    p.sent_search("Attention Is All You Need")
+    p.look(page, title="Search", address="arxiv.org/search/?query=Attention+Is+All+You+Need")
+    assert "no result on this screen" in p.next_line and "first author" in p.next_line
+    p.look([*page, el("TextLabel", "Attention Is All You Need", 50, 600, 300)], title="Search",
+           address="arxiv.org/search/?query=Attention+Is+All+You+Need")
+    assert "no result on this screen" not in p.next_line
+
+
+def test_words_go_into_the_field_that_was_just_opened():
+    from progress import opened_field
+    before = [el("Button", "Search docs", 856, 97, 300, 40), el("Button", "Downloads", 140, 108)]
+    after = [el("Button", "Search docs", 858, 93, 303, 43), el("Icon", "Search docs", 335, 128, 35, 36), el("Icon", "Close", 822, 131, 36, 32)]
+    assert opened_field(before, after) == 2
+    p = Progress("In the PHP documentation, open the page of the function str_replace.")
+    p.look(before, title="PHP", address="www.php.net")
+    p.acted("click", "Search docs", "Done")
+    p.look(after, title="PHP", address="www.php.net")
+    assert p.opened_field == 2 and "element 2 " in p.next_line
+
+
+def test_a_word_that_is_no_link_points_to_its_namesakes():
+    spot = el("Button", "json", 548, 417, 36)
+    page = [el("Button", "json", 374, 417, 31), spot, el("TextBox", "json", 335, 280, 160), el("Button", "Input and output", 374, 451, 130)]
+    p = Progress("In the Python documentation, open the page of the json module.")
+    p.look(page, title="Search", address="docs.python.org/3/search.html?q=json")
+    p.acted("click", "json", "NoEffect", None, spot)
+    p.look(page, title="Search", address="docs.python.org/3/search.html?q=json")
+    assert "[1]" in p.next_line and "[2]" not in p.next_line and "[3]" not in p.next_line
+
+
+def test_the_way_back_and_what_was_read_before():
+    p = Progress("On Wikipedia, find out the chemical symbol of tungsten.")
+    p.look(EVENT, title="Wikipedia", address="en.wikipedia.org")
+    p.acted("type", "Search Wikipedia", "Done")
+    p.look([*flights(1), el("TextLabel", "chemical element; it has symbol W", 300, 400, 400)], title="Tungsten", address="en.wikipedia.org/wiki/Tungsten")
+    p.acted("click", "Standard atomic weight", "Done")
+    lines, _ = p.look(EVENT, title="File:W.svg", address="en.wikipedia.org/wiki/File:W.svg")
+    assert "has symbol W" in lines and "'Tungsten'" in lines
+    for i in range(3):
+        p.acted("scroll", "", "Done", -5)
+        p.look(EVENT if i % 2 else flights(2), title="File:W.svg", address="en.wikipedia.org/wiki/File:W.svg")
+    assert "alt+left" in p.next_line
