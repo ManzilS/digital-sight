@@ -495,6 +495,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 if isinstance(n, int) and 1 <= n <= len(els):
                     e = els[n - 1]
                     entry["label"] = e.get("label")
+                    entry["bounds"] = e.get("bounds")
                     if e.get("_synthetic"):
                         req["target"] = {"bounds": e["bounds"], "rev": rev}
                     else:
@@ -524,8 +525,9 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     req["replace"] = "target" in req  # a named field: its old text is replaced
                 if a == "key":
                     req["keys"] = act_item.get("keys") or ""
-                wait = progress.check_name(e) if a == "click" else None
-                why = "similar name"
+                wait, why = (progress.check_consent(e) if a in ("click", "double_click") else None), "gives consent"
+                if not wait and a == "click":
+                    wait, why = progress.check_name(e), "similar name"
                 if not wait and a == "click" and not progress.leave_now:
                     wait, why = progress.check_dead_end(e), "a dead end"
                 if not wait and a == "click":
@@ -559,6 +561,9 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     entry["reclick_scrolled"] = True
                 if a == "scroll":
                     req["scroll"] = act_item.get("amount") or -5
+                    if live and history and history[-1].startswith("scroll ") and history[-1].endswith("-> Done"):
+                        # a long page: 11 of 14 steps went into scrolling the module index (real sites)
+                        req["scroll"] = max(abs(req["scroll"]), 7) * (1 if req["scroll"] > 0 else -1)
                     opts = wb.open_list_options(e, els) if openers.knows(e) else []
                     # a middle option: the ones at the list's edges can be cut off and not found again
                     opt = opts[len(opts) // 2] if opts else None

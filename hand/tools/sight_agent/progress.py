@@ -38,6 +38,12 @@ _FILLER = set("""about after again another because before being could every firs
 _LOOKALIKE = str.maketrans({"o": "0", "l": "1", "i": "1", "|": "1", "s": "5"})
 
 
+# Consent to tracking or terms is the user's to give, never the agent's.
+_CONSENT = re.compile(r"^\W*(accept|allow|agree|i agree|i accept|consent|ok,? accept)\b(?!.*\b(necessary|essential|required)"
+                      r" only\b)", re.I)
+_CONSENT_ABOUT = re.compile(r"\b(cookies?|consent|privacy|tracking|personali[sz]ed|partners|terms)\b", re.I)
+_DECLINE = re.compile(r"^\W*(reject|decline|refuse|deny|disagree|only necessary|necessary|essential|use (only )?necessary|"
+                      r"continue without|no,? thanks)\b", re.I)
 _SEARCH = re.compile(r"\b(search|find|look ?up)\b", re.I)
 _POINTS_AT = re.compile(r"\b(label|element|text|row|item|box|field)s?\b[^.\d]{0,12}\d+", re.I)
 _AMOUNT = re.compile(r"\D{0,2}(\d[\d,]*\.\d\d)")
@@ -288,6 +294,7 @@ class Progress:
         self._tried: list[tuple[set[str], set[str], set[str]]] = []
         self._bottom_reached = False
         self._start_title = ""
+        self._bottom_reached_with = ""  # the item clicked once the whole list of prices was read
         self._items: dict[str, tuple[str, float]] = {}  # cards with a price read on this page
         self._seen: dict[str, str] = {}  # value with digits -> the line it stood in
 
@@ -330,6 +337,18 @@ class Progress:
         self._warned.add(_key(_name(el)))
         return (f"not clicked: you chose {_name(el)!r}, but the task says {hit[1]!r}, which is [{hit[0]}]. "
                 f"These are different things. Click [{hit[0]}], or repeat your click if you are sure.")
+
+    def check_consent(self, el: dict | None) -> str | None:
+        """Always: accepting cookies, tracking or terms. "Accept additional cookies" was clicked on
+        GOV.UK (real sites, R1) for a task that only looks something up."""
+        els = self._prev or []
+        if not el or not _CONSENT.search(_name(el)) or not _CONSENT_ABOUT.search(" ".join(_name(e) for e in _real(els))):
+            return None
+        no = next(((i, _name(e)) for i, e in enumerate(els, 1) if _DECLINE.search(_name(e))
+                   and e.get("role") != "TextLabel"), None)
+        return (f"not clicked: {_name(el)!r} gives consent, which you must not do. "
+                + (f"Click [{no[0]}] {no[1]!r} instead." if no else "Leave the banner as it is and go on with your "
+                   "task, or close it."))
 
     def check_dead_end(self, el: dict | None) -> str | None:
         """Once per label: the click repeats one that led from this screen to where nothing worked."""
@@ -459,6 +478,9 @@ class Progress:
             changes = label_changes(prev, els) if still >= 0.5 else []
             messages = new_messages(prev, els) if still >= 0.5 else []
             action, label, status, amount = acts[-1]
+            if action == "click" and self._bottom_reached and self._items and still < 0.5:
+                best = min(self._items.values(), key=lambda x: x[1])[0]
+                self._bottom_reached_with = f"{label} {best}"
             if still < 0.5 and action != "scroll":
                 if (self._came and not self._useful and action == "click" and _LEAVE.search(label)
                         and not self._asked_by_name(self._came[1])):
@@ -596,7 +618,9 @@ class Progress:
         if not _ASKS.search(self._task) and self._title != self._start_title:
             # it stood on the right page and went on clicking (real sites, GitHub and python.org)
             shared = (set(_stems(self._title)) - set(_stems(self._start_title))) & set(_stems(self._task))
-            if shared:
+            # "I am on a product page and must return": the cheapest book was open (real sites, books)
+            picked = (self._bottom_reached_with and set(_stems(self._title)) & set(_stems(self._bottom_reached_with)))
+            if shared or picked:
                 self.next_line = self.next_line or (
                     f"you are now on the page {self._title.rsplit(' — ', 1)[0]!r}. If your task only asks to open this "
                     "page, reply done now. If it asks for another page, go on.")

@@ -3094,11 +3094,28 @@ fn stacked_caption_line_distance(
     let (scx, _) = span.center();
     let (icx, _) = icon.center();
     let horiz_offset = (scx - icx).abs();
-    let horiz_tol = (icon.width * 0.75).max(last_line.width * 0.55).min(110.0);
+    let horiz_tol = caption_offset(icon)
+        .max(if icon.width < 32.0 {
+            0.0
+        } else {
+            last_line.width * 0.55
+        })
+        .min(110.0);
     if horiz_offset <= horiz_tol {
         Some(gap.abs() + horiz_offset * 0.5)
     } else {
         None
+    }
+}
+
+/// How far from the middle of an icon the middle of its caption may be. The heading "j" of an index,
+/// read as an icon, took the link "json" of the row under it: a caption stands centred under a
+/// small icon, a list starts at its left edge.
+fn caption_offset(icon: &BoundingBox) -> f32 {
+    if icon.width < 32.0 {
+        (icon.width * 0.3).max(6.0)
+    } else {
+        icon.width * 0.75
     }
 }
 
@@ -3114,7 +3131,7 @@ fn caption_below_icon_distance(span: &BoundingBox, text: &str, icon: &BoundingBo
     let (scx, _) = span.center();
     let (icx, _) = icon.center();
     let horiz_offset = (scx - icx).abs();
-    if horiz_offset <= icon.width * 0.75 {
+    if horiz_offset <= caption_offset(icon) {
         Some(vertical_gap + horiz_offset * 0.5)
     } else {
         None
@@ -3829,5 +3846,16 @@ mod list_role_tests {
             (ink.x, ink.y, ink.width, ink.height),
             (18.0, 18.0, 12.0, 11.0)
         );
+    }
+
+    #[test]
+    fn a_row_under_a_heading_letter_is_no_caption() {
+        let at = |x, y, w, h| BoundingBox::new(x, y, w, h).unwrap();
+        let (j, json) = (at(342.0, 399.0, 23.0, 26.0), at(335.0, 431.0, 59.0, 19.0));
+        let own = [(at(349.0, 404.0, 17.0, 16.0), "j".to_string(), 0.9)];
+        assert!(caption_below_icon_distance(&json, "json", &j).is_none());
+        assert!(stacked_caption_line_distance(&json, "json", &j, &own).is_none());
+        let centred = at(326.0, 431.0, 55.0, 14.0);
+        assert!(caption_below_icon_distance(&centred, "Home", &j).is_some());
     }
 }

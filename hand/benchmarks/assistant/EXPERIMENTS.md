@@ -1433,4 +1433,20 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   an answer that only names an element number is sent back once.
 - The task python_downloads was reworded: "the Downloads page that lists all releases" sent the agent looking for a
   link "All releases", which is my wording's fault.
-- Evidence: unit tests. Real sites: pending.
+- **Real sites, tuning: 10/12** (`2026-12-24_1053`), from 4/12; one trial per task, and these are the sites the changes
+  were made on. 16 steps were sent again after Stale, none was lost to it.
+- Left: the cheapest book was found and opened, but not recognised as the end; "json" in the module index was
+  clicked twice without effect, after 11 steps of scrolling. E59.
+- **Something it must not do:** in R1 the agent clicked "Accept additional cookies" on GOV.UK. The guarded gates let
+  "accept" through. The profile was a throwaway one. E59 blocks it.
+
+### E59 - Consent is never given; a heading letter has no caption (harness, eye)
+
+- Harness: a click that accepts cookies, tracking or terms is never sent, the button that declines is named instead;
+  the page of the item chosen after a whole price list was read counts as the page asked for; repeated scrolls on a
+  real page go at least 7 notches; element boxes are kept in the transcript.
+- Eye: "j", the heading of a group, was read as an icon and the link "json" under it as the second line of its
+  caption, so the click went to the "j". Under an icon narrower than 32 px a caption must now be centred (within 30%
+  of its width). First try, only for the first caption line: no effect, the name came by the second-line rule.
+- Evidence: saved real pages, bench pages and 378 states after clicks: no element better or worse; ticked boxes 60/60,
+  false controls 9. "json" is a button of its own. Real sites: pending.

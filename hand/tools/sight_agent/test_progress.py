@@ -491,3 +491,27 @@ def test_an_answer_that_only_points_at_an_element_is_sent_back_once():
     assert "itself" in p.check_done("The symbol is visible in text label 38.")
     assert p.check_done("The symbol is visible in text label 38.") is None
     assert Progress("Find out the chemical symbol of tungsten.").check_done("The symbol is W.") is None
+
+
+def test_consent_is_never_given():
+    page = [el("TextLabel", "Cookies on GOV.UK", 110, 100), el("Button", "Accept additional cookies", 110, 340),
+            el("Button", "Reject additional cookies", 360, 340), el("Button", "Search", 700, 90)]
+    p = Progress("Open the page that lists the UK bank holidays.")
+    p.look(page)
+    for _ in range(3):
+        assert "[3] 'Reject additional cookies'" in p.check_consent(page[1])
+    assert p.check_consent(page[2]) is None and p.check_consent(page[3]) is None
+    q = Progress("Accept the invitation.")
+    q.look([el("Button", "Accept", 0, 0), el("TextLabel", "Dana invites you", 0, 50)])
+    assert q.check_consent(el("Button", "Accept")) is None
+
+
+def test_the_page_of_the_cheapest_item_is_recognised():
+    p = Progress("Open the page of the cheapest book.")
+    page = shelf([("The Road to Little", "23.21"), ("Full Moon", "49.43"), ("Vagabonding", "36.94")])
+    p.look(page, title="Travel | Books")
+    p.acted("scroll", "", "Done", -5)
+    p.look(page, title="Travel | Books")
+    p.acted("click", "BILL BRYSON", "Done")
+    p.look(EVENT, title="The Road to Little Dribbling | Books")
+    assert "reply done now" in p.next_line
