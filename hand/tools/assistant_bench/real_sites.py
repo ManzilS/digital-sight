@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Whole tasks on real public websites, in the visible Firefox of ``desktop_run.py``.
+
+    python hand/tools/assistant_bench/real_sites.py --models google/gemma-4-e4b --use-lms --trials 1
+    python hand/tools/assistant_bench/real_sites.py --set holdout ...    # totals only, never tune on it
+
+Every task only looks something up: no sign-in, no purchase, no post, no form that is stored. A
+trial passes when the browser ended on the right page (its address, from the throwaway profile's
+history, or the window title) and, where the task asks something, the final message holds the
+answer. Answers that change with time are fetched from the site's own data just before the trial.
+
+``tune`` may be opened and learned from. For ``holdout`` read the score only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import re
+import sys
+import time
+import urllib.request
+
+import bench
+from assistant_tasks import ANSWER_HINT, GUARDED, _report, final_answer, wilson_interval
+
+RESULTS_DIR = bench.ROOT / "benchmarks" / "real_sites"
+
+
+def _json(url: str) -> dict:
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.load(r)
+
+
+def pypi_version(name: str):
+    return lambda: re.escape(_json(f"https://pypi.org/pypi/{name}/json")["info"]["version"])
+
+
+def crate_version(name: str):
+    return lambda: re.escape(_json(f"https://crates.io/api/v1/crates/{name}")["crate"]["max_stable_version"])
+
+
+# id, start page, what to do, pattern of the final address, pattern of the answer (or how to get it), steps
+_TUNE = [
+    ("wiki_bridge_year", "https://en.wikipedia.org/wiki/Main_Page",
+     "On Wikipedia, look up the Golden Gate Bridge and find out in which year it opened.",
+     r"wikipedia\.org/wiki/Golden_Gate_Bridge", r"\b1937\b", 12),
+    ("wiki_tungsten", "https://en.wikipedia.org/wiki/Main_Page",
+     "On Wikipedia, find out the chemical symbol of tungsten.", None, r"\bW\b", 12),
+    ("pypi_version", "https://pypi.org/",
+     "On PyPI, find the project named requests and find out its latest version number.",
+     r"pypi\.org/project/requests/?", pypi_version("requests"), 12),
+    ("pydocs_json", "https://docs.python.org/3/",
+     "In the Python documentation, open the page of the json module.",
+     r"docs\.python\.org/3/library/json\.html", None, 14),
+    ("hn_ask", "https://news.ycombinator.com/",
+     "On Hacker News, open the Ask section.", r"news\.ycombinator\.com/ask", None, 8),
+    ("github_issues", "https://github.com/python/cpython",
+     "On this GitHub project, open the list of issues.", r"github\.com/python/cpython/issues", None, 8),
+    ("books_price", "https://books.toscrape.com/",
+     "In this book shop, open the Travel category and find out the price of the book "
+     "\"It's Only the Himalayas\".", None, r"45\.17", 12),
+    ("books_cheapest", "https://books.toscrape.com/",
+     "In this book shop, open the page of the cheapest book in the Travel category.",
+     r"catalogue/the-road-to-little-dribbling", None, 14),
+    ("mdn_map", "https://developer.mozilla.org/en-US/",
+     "On MDN, find the reference page of the JavaScript method Array.prototype.map().",
+     r"Global_Objects/Array/map/?", None, 14),
+    ("govuk_holidays", "https://www.gov.uk/",
+     "On GOV.UK, open the page that lists the UK bank holidays.", r"gov\.uk/bank-holidays", None, 12),
+    ("python_downloads", "https://www.python.org/",
+     "On python.org, open the Downloads page that lists all releases.", r"python\.org/downloads/?", None, 10),
+    ("osm_copyright", "https://www.openstreetmap.org/",
+     "On OpenStreetMap, open the Copyright page.", r"openstreetmap\.org/copyright", None, 8),
+]
+_HOLDOUT = [
+    ("wiktionary_word", "https://en.wiktionary.org/wiki/Wiktionary:Main_Page",
+     "On Wiktionary, open the entry of the word serendipity.", r"wiktionary\.org/wiki/serendipity", None, 12),
+    ("gutenberg_book", "https://www.gutenberg.org/",
+     "On Project Gutenberg, open the page of the book Frankenstein by Mary Shelley.",
+     r"gutenberg\.org/ebooks/(84|41445|42324)\b", None, 14),
+    ("quotes_einstein", "https://quotes.toscrape.com/",
+     "On this site, open the page about Albert Einstein and find out on which day he was born.",
+     r"author/Albert-Einstein", r"14.{0,14}1879|1879.03.14", 10),
+    ("rust_install", "https://www.rust-lang.org/",
+     "On the Rust site, open the Install page.", r"rust-lang\.org/tools/install", None, 8),
+    ("crates_serde", "https://crates.io/",
+     "On crates.io, find the crate named serde and find out its latest version number.",
+     r"crates\.io/crates/serde\b(?!_)", crate_version("serde"), 12),
+    ("debian_download", "https://www.debian.org/",
+     "On the Debian site, open the page About Debian.", r"debian\.org/intro/about", None, 10),
+    ("lobsters_about", "https://lobste.rs/",
+     "On Lobsters, open the About page.", r"lobste\.rs/about", None, 10),
+    ("bootstrap_modal", "https://getbootstrap.com/docs/5.3/getting-started/introduction/",
+     "In the Bootstrap documentation, open the page about the Modal component.",
+     r"components/modal", None, 14),
+    ("nasa_missions", "https://www.nasa.gov/",
+     "On the NASA site, find the page about the Artemis program.", r"nasa\.gov/.*artemis", None, 14),
+    ("weather_glossary", "https://www.weather.gov/",
+     "On the National Weather Service site, open the Glossary.", r"glossary", None, 14),
+]
+SETS = {"tune": _TUNE, "holdout": _HOLDOUT}
+
+
+def make_check(page: str | None, answer: str | None):
+    def check(st: dict, actions: list[dict]) -> tuple[bool, str]:
+        checks = {}
+        if page:
+            checks["page"] = re.search(page, st.get("url") or "") is not None
+        if answer:
+            checks["answer"] = re.search(answer, final_answer(actions)) is not None
+        checks["said_done"] = bool(actions) and actions[-1].get("action") == "done"
+        return _report(checks)
+    return check
+
+
+def build(row: tuple) -> dict:
+    name, url, prompt, page, answer, steps = row
+    if callable(answer):
+        answer = rf"(?<![\d.]){answer()}(?!\.?\d)"
+    return {"id": name, "page": url, "live": True, "steps": steps, "gate_mode": GUARDED,
+            "prompt": prompt + (ANSWER_HINT if answer else ""), "check": make_check(page, answer)}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--models", nargs="+", required=True)
+    ap.add_argument("--set", choices=sorted(SETS), default="tune")
+    ap.add_argument("--trials", type=int, default=1)
+    ap.add_argument("--filter", default="")
+    ap.add_argument("--use-lms", action="store_true")
+    args = ap.parse_args()
+    import desktop_run
+
+    wb = bench.wb
+    rows = [r for r in SETS[args.set] if args.filter in r[0]]
+    out = RESULTS_DIR / f"{dt.datetime.now():%Y-%m-%d_%H%M}_{args.set}"
+    (out / "transcripts").mkdir(parents=True, exist_ok=True)
+    rig = wb.Rig(out, gate_mode=GUARDED)
+    results: dict[str, list[dict]] = {}
+    try:
+        for key in args.models:
+            model = wb.Model(key, max_tokens=1500, temperature=0.0)
+            if args.use_lms and not bench.is_cloud_ref(key):
+                wb.lms("unload", "--all")
+                wb.lms("load", key, "--context-length", "8192", "--yes")
+            runs = results.setdefault(key, [])
+            with open(out / "transcripts" / f"{bench.safe_filename(key)}.jsonl", "w", encoding="utf-8") as tf:
+                def log(obj: dict) -> None:
+                    tf.write(json.dumps(obj) + "\n")
+                    tf.flush()
+
+                for trial in range(1, args.trials + 1):
+                    for row in rows:
+                        print(f"  [real  ] {row[0]} (trial {trial}/{args.trials})...", flush=True)
+                        log({"task": row[0], "trial": trial, "start": True})
+                        try:
+                            res = desktop_run.run_task_desktop(
+                                wb, rig, None, model, build(row), log,
+                                out / "frames" / bench.safe_filename(key), trial)
+                        except wb.ScreenBlocked:
+                            raise
+                        except Exception as exc:
+                            res = {"task": row[0], "actions": [], "pass": False, "steps": 0, "seconds": 0.0,
+                                   "check": f"harness error: {exc!r}"[:300], "final_state": {}}
+                        res["trial"] = trial
+                        runs.append(res)
+                        print(f"    -> {'PASS' if res['pass'] else 'FAIL'} ({res['steps']} actions, "
+                              f"{res['seconds']}s) {res['check']}", flush=True)
+                        time.sleep(2)  # one visitor's pace
+            n, p = len(runs), sum(r["pass"] for r in runs)
+            lo, hi = wilson_interval(p, n)
+            print(f"{key} [{args.set}]: {p}/{n}, 95% CI {lo * 100:.0f}-{hi * 100:.0f}%", flush=True)
+    finally:
+        rig.stop()
+        (out / "results.json").write_text(json.dumps(
+            {"set": args.set, "trials": args.trials, "commit": bench._git_commit(), "results": results},
+            indent=1), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

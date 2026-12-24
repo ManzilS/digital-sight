@@ -306,7 +306,9 @@ class Rig:
             if r.status != 200:
                 raise RuntimeError(f"push frame failed: HTTP {r.status}")
 
-    def attach_window(self, title_substr: str, origin: tuple[int, int], gate_mode: str | None = None) -> dict:
+    def attach_window(self, title_substr: str, origin: tuple[int, int], gate_mode: str | None = None,
+                      guard: str | None = None) -> dict:
+        """`guard`: what the title of the window in front must hold before any input (default: title_substr)."""
         self.detach_window()
         st, s = http_req("POST", f"{EYE}/sessions", {"mode": "window", "target": title_substr}, self.eye_tok)
         if st not in (200, 201) or not isinstance(s, dict) or "id" not in s:
@@ -321,7 +323,7 @@ class Rig:
             "HAND_BACKEND": "win32",
             "HAND_EYE_SESSION": self.session,
             "HAND_ORIGIN": f"{origin[0]},{origin[1]}",
-            "HAND_WINDOW": title_substr,
+            "HAND_WINDOW": guard or title_substr,
             "HAND_GATE_MODE": mode,
             "HAND_AUDIT_LOG": str(self.logdir / "hand_audit.jsonl"),
         }

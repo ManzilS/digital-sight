@@ -19,6 +19,7 @@ from __future__ import annotations
 import ctypes
 import pathlib
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -177,6 +178,45 @@ def drop_browser_chrome(obs: dict, top: float = BROWSER_CHROME_H) -> dict:
     return {**obs, "elements": els}
 
 
+# Every page of a real site has its own title, so the hand's window guard goes by the browser's
+# name there. `require_front` checks before each step that it is this trial's own Firefox.
+LIVE_WINDOW = "Mozilla Firefox"
+
+
+def settle(wb, rig, hwnd: int, limit: float = 10.0) -> dict:
+    """A real page loads in pieces: observe until two looks in a row show the same page."""
+    end = time.time() + limit
+    seen, title = drop_browser_chrome(rig.observe()), window_title(hwnd)
+    while time.time() < end:
+        time.sleep(0.7)
+        now, name = drop_browser_chrome(rig.observe()), window_title(hwnd)
+        a, b = seen["elements"], now["elements"]
+        if name == title and len(b) >= 3 and min(wb.same_place_share(a, b), wb.same_place_share(b, a)) >= 0.9:
+            return now
+        seen, title = now, name
+    return seen
+
+
+def last_address(profile: str) -> str:
+    """The page visited last, from the throwaway profile's history ('' when it cannot be read)."""
+    copy = tempfile.mkdtemp(prefix="sight_places_")
+    try:
+        for name in ("places.sqlite", "places.sqlite-wal"):
+            if pathlib.Path(profile, name).exists():
+                shutil.copy(pathlib.Path(profile, name), copy)
+        db = sqlite3.connect(str(pathlib.Path(copy, "places.sqlite")))
+        try:
+            row = db.execute("select p.url from moz_historyvisits v join moz_places p on p.id = v.place_id "
+                             "order by v.visit_date desc, v.id desc limit 1").fetchone()
+        finally:
+            db.close()
+        return row[0] if row else ""
+    except (OSError, sqlite3.Error):
+        return ""
+    finally:
+        shutil.rmtree(copy, ignore_errors=True)
+
+
 def _save_frame(wb, rig, path: pathlib.Path) -> None:
     url = f"{wb.EYE}/sessions/{rig.session}/frame.jpg"
     req = urllib.request.Request(url)
@@ -250,8 +290,10 @@ _REOBSERVE_WORDS = ("close", "dismiss", "review", "submit", "confirm", "tab", "k
 def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathlib.Path,
                      trial: int) -> dict:
     """One trial in visible Firefox with real input. Same prompt, scene text and checks as headless."""
-    server.reset_state()
-    url = f"http://127.0.0.1:{server.port}/{task['page']}"
+    live = bool(task.get("live"))  # a real website (real_sites.py), not one of our pages
+    if not live:
+        server.reset_state()
+    url = task["page"] if live else f"http://127.0.0.1:{server.port}/{task['page']}"
     run = {"task": task["id"], "actions": [], "invalid": 0, "gate_hits": 0}
     history: list[str] = []
     thoughts: list[str] = []
@@ -278,19 +320,25 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
         title = window_title(hwnd)
         r0 = wb.window_rect(hwnd)
         window_bottom = r0.b - r0.t - 8  # less the window's invisible border
-        health = rig.attach_window(title, (r0.l, r0.t), gate_mode=task.get("gate_mode"))
+        guard = LIVE_WINDOW if live else title
+        health = rig.attach_window(f"hwnd:{hwnd:x}" if live else title, (r0.l, r0.t),
+                                   gate_mode=task.get("gate_mode"), guard=guard)
         active_gate_mode = str(health.get("gate_mode") or rig.gate_mode)
         for step in range(1, task["steps"] + 1):
             wb.require_front(hwnd)
             time.sleep(0.3)
-            obs = drop_browser_chrome(rig.observe())
+            if live:
+                obs = settle(wb, rig, hwnd)
+                title = window_title(hwnd)
+            else:
+                obs = drop_browser_chrome(rig.observe())
             els, formatted = wb.select_and_format_scene(obs, prev_obs=prev_obs)
             openers.look(clicked, prev_els, els)
             to_choose = ""
             want = (wb.wanted_option(clicked, els, thoughts[-1] if thoughts else "", task["prompt"])
                     if openers.knows(clicked) else None)
             if want:
-                obs, els, found = scroll_list_to(wb, rig, hwnd, title, obs, els, clicked, want)
+                obs, els, found = scroll_list_to(wb, rig, hwnd, guard, obs, els, clicked, want)
                 els, formatted = wb.select_and_format_scene(obs, prev_obs=prev_obs)
                 if found:
                     last = f"Done: the list is open and was scrolled to {want!r}, which is not chosen yet."
@@ -336,7 +384,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 f"{wb.notes_line(thoughts)}"
                 f"{(hint + chr(10)) if hint else ''}{news}{openers.left_open_line(els)}{confirmed}"
                 f"{wb.task_words(task['prompt'], els)}\n"
-                f"Webpage (SightBench):\n{formatted}"
+                f"Webpage ({title.rsplit(' — ', 1)[0] if live else 'SightBench'}):\n{formatted}"
                 f"{(chr(10) * 2 + 'Now: ' + (to_choose or progress.next_line)) if to_choose or progress.next_line else ''}"
             )
             (frames_dir / f"{stem}_s{step:02d}.txt").write_text(prompt, encoding="utf-8")
@@ -386,7 +434,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     finished = True
                     break
                 # Real input, checked by the hand: clicks expect a visible change (its default).
-                req: dict = {"do": a, "timeout_ms": 3000, "window": title}
+                req: dict = {"do": a, "timeout_ms": 3000, "window": guard}
                 n = act_item.get("element")
                 e = None
                 if a == "click" and n in gone_rows:
@@ -395,7 +443,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         hit = obs, els, next(i for i, x in enumerate(els, 1)
                                              if str(x.get("group") or "").startswith("table-row"))
                     else:
-                        hit = scroll_to_row(wb, rig, hwnd, title, obs, els, gone_rows[n])
+                        hit = scroll_to_row(wb, rig, hwnd, guard, obs, els, gone_rows[n])
                     if hit is None:
                         run["invalid"] += 1
                         last = f"the row {gone_rows[n]!r} was not found again; scroll up to it"
@@ -552,7 +600,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 break
     finally:
         time.sleep(0.5)  # let the page post its last state
-        final_state = server.state()
+        final_state = ({"url": last_address(profile), "title": window_title(hwnd)} if live else server.state())
         rig.detach_window()
         close_firefox(proc, profile, hwnd)
 
