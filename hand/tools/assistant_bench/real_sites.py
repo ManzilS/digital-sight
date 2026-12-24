@@ -75,6 +75,35 @@ _TUNE = [
     ("osm_copyright", "https://www.openstreetmap.org/",
      "On OpenStreetMap, open the Copyright page.", r"openstreetmap\.org/copyright", None, 8),
 ]
+# Added on 2026-12-24, after the first held-out score (3/10) showed that the first 12 were too few.
+_TUNE2 = [
+    ("go_downloads", "https://go.dev/", "On the Go website, open the page with all releases to download.",
+     r"go\.dev/dl", None, 10),
+    ("node_about", "https://nodejs.org/en", "On the Node.js site, open the About page.", r"nodejs\.org/en/about/?$", None, 10),
+    ("sqlite_docs", "https://www.sqlite.org/", "On the SQLite site, open the Documentation page.",
+     r"sqlite\.org/docs\.html", None, 8),
+    ("postgres_download", "https://www.postgresql.org/", "On the PostgreSQL site, open the Download page.",
+     r"postgresql\.org/download/?", None, 8),
+    ("kernel_stable", "https://www.kernel.org/",
+     "On kernel.org, find out the version number of the latest stable Linux kernel.", None,
+     lambda: re.escape(_json("https://www.kernel.org/releases.json")["latest_stable"]["version"]), 8),
+    ("gems_rails", "https://rubygems.org/",
+     "On RubyGems, find the gem named rails and find out its latest version number.",
+     r"rubygems\.org/gems/rails/?$",
+     lambda: re.escape(_json("https://rubygems.org/api/v1/gems/rails.json")["version"]), 12),
+    ("countries_bhutan", "https://www.scrapethissite.com/pages/simple/",
+     "On this page with countries, find out the capital of Bhutan.", None, r"Thimphu", 12),
+    ("iana_domains", "https://www.iana.org/", "On the IANA site, open the page about domain names.",
+     r"iana\.org/domains/?$", None, 8),
+    ("heroku_checkboxes", "https://the-internet.herokuapp.com/", "On this test site, open the Checkboxes example.",
+     r"/checkboxes", None, 8),
+    ("ubuntu_download", "https://ubuntu.com/", "On the Ubuntu site, open the page to download Ubuntu Desktop.",
+     r"ubuntu\.com/download/desktop", None, 12),
+    ("voyage_lisbon", "https://en.wikivoyage.org/wiki/Main_Page",
+     "On Wikivoyage, open the travel guide of Lisbon.", r"wikivoyage\.org/wiki/Lisbon", None, 12),
+    ("rfc_2616", "https://www.rfc-editor.org/", "On the RFC Editor site, open the page of RFC 2616.",
+     r"rfc-editor\.org/(info|rfc)/rfc2616", None, 14),
+]
 _HOLDOUT = [
     ("wiktionary_word", "https://en.wiktionary.org/wiki/Wiktionary:Main_Page",
      "On Wiktionary, open the entry of the word serendipity.", r"wiktionary\.org/wiki/serendipity", None, 12),
@@ -101,7 +130,7 @@ _HOLDOUT = [
     ("weather_glossary", "https://www.weather.gov/",
      "On the National Weather Service site, open the Glossary.", r"glossary", None, 14),
 ]
-SETS = {"tune": _TUNE, "holdout": _HOLDOUT}
+SETS = {"tune": _TUNE, "tune2": _TUNE2, "holdout": _HOLDOUT}
 
 
 def make_check(page: str | None, answer: str | None):

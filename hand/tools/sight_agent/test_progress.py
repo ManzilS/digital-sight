@@ -515,3 +515,22 @@ def test_the_page_of_the_cheapest_item_is_recognised():
     p.acted("click", "BILL BRYSON", "Done")
     p.look(EVENT, title="The Road to Little Dribbling | Books")
     assert "reply done now" in p.next_line
+
+
+def test_the_words_decide_which_way_to_scroll():
+    from progress import scroll_amount
+    assert scroll_amount(5, "I need to scroll down further to find the year.") == -5
+    assert scroll_amount(-5, "I will scroll up to look for the menu.") == 5
+    assert scroll_amount(4, "Look at the rest of the list.") == 4 and scroll_amount(None, "") == -5
+    assert scroll_amount(-3, "Scroll up or down.") == -3
+
+
+def test_a_line_read_on_the_way_down_is_kept_for_the_answer():
+    p = Progress("On Wikipedia, look up the Golden Gate Bridge and find out in which year it opened.")
+    p.look(EVENT, title="Wikipedia")
+    p.acted("click", "Search", "Done")
+    p.look([el("TextLabel", "Opened", 606, 400, 60), el("TextLabel", "May 27, 1937", 736, 400, 90),
+            el("TextLabel", "The Golden Gate Bridge, 2017", 606, 500, 200)], title="Golden Gate Bridge - Wikipedia")
+    p.acted("scroll", "", "Done", -5)
+    text, _ = p.look(flights(1), title="Golden Gate Bridge - Wikipedia")
+    assert "'Opened May 27, 1937'" in text and "2017" not in text

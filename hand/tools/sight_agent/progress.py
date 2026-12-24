@@ -220,6 +220,33 @@ def _counter_change(prev: list[dict], cur: list[dict]) -> list[tuple[str, str]]:
     return [(_name(a[0]), _name(b[0]))] if touch else []
 
 
+def scroll_amount(amount: int | None, thought: str, default: int = -5) -> int:
+    """Notches to scroll, negative is down. The words count when they name one direction: "I need to
+    scroll down further" came with a positive amount ten times in a row (real sites, Wikipedia)."""
+    n = amount or default
+    down = bool(re.search(r"\bscroll\w*(?: \w+){0,3} down|\b(down|further|below|bottom)\b", thought, re.I))
+    up = bool(re.search(r"\b(up|upwards?|above|top)\b", thought, re.I))
+    return n if down == up else (-abs(n) if down else abs(n))
+
+
+def facts_for(task: str, title: str, els: list[dict]) -> list[str]:
+    """Lines of the page that hold a word of the task the page is not named after, with what stands
+    right of it: "Opened" and "May 27, 1937" are two elements of one line."""
+    want = set(_stems(task)) - set(_stems(title)) - {"answe", "reply", "thoug", "actio", "write", "numbe"}
+    out = []
+    for e in _real(els):
+        if len(_name(e)) > 160 or not want & set(_stems(_name(e))):
+            continue
+        b = e["bounds"]
+        mid = b["y"] + b["height"] / 2
+        right = sorted((x for x in _real(els) if x is not e and 0 <= x["bounds"]["x"] - b["x"] - b["width"] <= 160
+                        and abs(x["bounds"]["y"] + x["bounds"]["height"] / 2 - mid) <= 8), key=lambda x: x["bounds"]["x"])
+        line = " ".join([_name(e)] + [_name(x) for x in right[:1]])
+        if re.search(r"\d", line) and line not in out:
+            out.append(line)
+    return out
+
+
 def priced_items(els: list[dict]) -> list[tuple[str, float, dict]]:
     """(name, price, price element) of the cards of a shop page: the text right above each price."""
     out = []
@@ -294,6 +321,9 @@ class Progress:
         self._tried: list[tuple[set[str], set[str], set[str]]] = []
         self._bottom_reached = False
         self._start_title = ""
+        self._facts: list[str] = []
+        self._facts_title = ""
+        self._cheapest_named = ""
         self._bottom_reached_with = ""  # the item clicked once the whole list of prices was read
         self._items: dict[str, tuple[str, float]] = {}  # cards with a price read on this page
         self._seen: dict[str, str] = {}  # value with digits -> the line it stood in
@@ -480,7 +510,7 @@ class Progress:
             action, label, status, amount = acts[-1]
             if action == "click" and self._bottom_reached and self._items and still < 0.5:
                 best = min(self._items.values(), key=lambda x: x[1])[0]
-                self._bottom_reached_with = f"{label} {best}"
+                self._bottom_reached_with, self._cheapest_named = best, repr(best)
             if still < 0.5 and action != "scroll":
                 if (self._came and not self._useful and action == "click" and _LEAVE.search(label)
                         and not self._asked_by_name(self._came[1])):
@@ -615,12 +645,23 @@ class Progress:
                                 if self._surveyed else "."))
             self._rows = gone + rows
         lines += self._priced(els, acts, prev)
+        if _ASKS.search(self._task) and self._title != self._start_title:
+            if self._title != self._facts_title:
+                self._facts, self._facts_title = [], self._title
+            self._facts += [f for f in facts_for(self._task, self._title, els) if f not in self._facts]
+            if self._facts:
+                lines.append("Lines of this page with words of your task, also those scrolled away: "
+                             + " | ".join(repr(f) for f in self._facts[-6:])
+                             + ". If one of them is the answer, reply done and write it down.")
         if not _ASKS.search(self._task) and self._title != self._start_title:
             # it stood on the right page and went on clicking (real sites, GitHub and python.org)
             shared = (set(_stems(self._title)) - set(_stems(self._start_title))) & set(_stems(self._task))
             # "I am on a product page and must return": the cheapest book was open (real sites, books)
             picked = (self._bottom_reached_with and set(_stems(self._title)) & set(_stems(self._bottom_reached_with)))
-            if shared or picked:
+            if picked and self._cheapest_named:
+                self.next_line = (f"this is the page of the item you chose, and {self._cheapest_named} was the cheapest "
+                                  "of the whole list. Your task is finished: reply done now.")
+            elif shared:
                 self.next_line = self.next_line or (
                     f"you are now on the page {self._title.rsplit(' — ', 1)[0]!r}. If your task only asks to open this "
                     "page, reply done now. If it asks for another page, go on.")

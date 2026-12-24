@@ -1449,4 +1449,19 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   caption, so the click went to the "j". Under an icon narrower than 32 px a caption must now be centred (within 30%
   of its width). First try, only for the first caption line: no effect, the name came by the second-line rule.
 - Evidence: saved real pages, bench pages and 378 states after clicks: no element better or worse; ticked boxes 60/60,
-  false controls 9. "json" is a button of its own. Real sites: pending.
+  false controls 9. "json" is a button of its own. **Real sites, one trial each: tuning 9/12**
+  (`2026-12-24_1118`; 10/12 before, the difference is chance and the scroll fault below), **held out 3/10** (CI 11-60%,
+  `2026-12-24_1130`). No consent was clicked.
+- **The held-out score is the one to believe:** most of 4 -> 10 on the tuning sites came from fixing those very sites.
+  Its failures are not looked at. 12 more tuning tasks on 12 other sites were added instead (`--set tune2`).
+- Tuning failures: Wikipedia, "I need to scroll down further" sent with a positive amount, which is up, ten times;
+  PyPI, its own word in the search field clicked five times as if it were a result; books, the right page was open
+  and named in the hint, but the hint said "if".
+
+### E60 - Scroll the way the words say, send the search, keep what was read (harness)
+
+- Changes: when the thought names one direction only, it decides the sign of a scroll; a click on the search field
+  that holds the words just typed becomes Enter; for a question, lines of the page that hold a word of the task and a
+  number are kept while scrolling; on the page of the item that was cheapest in a list read to its end, the hint says
+  the task is finished.
+- Evidence: unit tests. Real sites: pending.

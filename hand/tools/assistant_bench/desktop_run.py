@@ -197,6 +197,15 @@ def target_of(e: dict, rev: dict) -> dict:
             "region": e.get("region"), "rev": rev}
 
 
+def is_field(e: dict, typed: tuple[str, dict]) -> bool:
+    """`e` is the field that the words were typed into, now named after them."""
+    words, box = typed
+    b = e["bounds"]
+    x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+    return ((e.get("label") or "").strip().lower() == words.strip().lower()
+            and box["x"] - 10 <= x <= box["x"] + box["width"] + 10 and box["y"] - 10 <= y <= box["y"] + box["height"] + 10)
+
+
 def act_again_when_stale(wb, rig, req: dict, res: dict, e: dict | None, els: list[dict]) -> tuple[dict, int]:
     """A page that never stands still (a clock, an advert) outdates what was seen: look again and
     send the same step while the page and the element are where they were. (result, tries)"""
@@ -348,6 +357,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     kept_values = 0  # clicks held back because the value was chosen already
     early_choice = False  # the newest note chose a row before the whole list was read
     acted_on_thought = False  # the newest note belongs to the step just taken
+    typed: tuple[str, dict] | None = None  # words in a search field that were not sent yet, and where
     dead: dict[str, int] = {}  # label -> clicks in a row that had no effect, for mark_dead_clicks
     try:
         wb.require_front(hwnd)  # also moves it to 140,60 at 1180x860 on the primary monitor
@@ -492,6 +502,14 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     prev_els = els
                     progress.scrolled_back(els)
                 rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
+                if a == "click" and typed and isinstance(n, int) and 1 <= n <= len(els) and is_field(els[n - 1], typed):
+                    # its own words in the search field were taken for a result and clicked five times
+                    # (real sites, PyPI): the field has the focus, so send them
+                    a, n = "key", None
+                    act_item = {**act_item, "keys": "enter"}
+                    req = {"do": "key", "timeout_ms": 3000, "window": guard}
+                    entry["sent_the_search"] = typed[0]
+                    typed = None
                 if isinstance(n, int) and 1 <= n <= len(els):
                     e = els[n - 1]
                     entry["label"] = e.get("label")
@@ -560,7 +578,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     act_item = {**act_item, "amount": None}
                     entry["reclick_scrolled"] = True
                 if a == "scroll":
-                    req["scroll"] = act_item.get("amount") or -5
+                    req["scroll"] = wb.scroll_amount(act_item.get("amount"), "" if entry.get("held") else thought)
                     if live and history and history[-1].startswith("scroll ") and history[-1].endswith("-> Done"):
                         # a long page: 11 of 14 steps went into scrolling the module index (real sites)
                         req["scroll"] = max(abs(req["scroll"]), 7) * (1 if req["scroll"] > 0 else -1)
@@ -625,6 +643,10 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         dead.clear()  # the screen changed: what did nothing before may work now
                     elif st == "NoEffect":
                         dead[e["label"]] = dead.get(e["label"], 0) + 1
+                if a == "key" or a == "click" and st == "Done":
+                    typed = None
+                if a == "type" and st == "Done" and e and live and wb.is_search(e, title):
+                    typed = (req.get("text") or "", e["bounds"])
                 if a == "type":
                     target_lbl = (e.get("label") if e else None) or "focused"
                     history.append(f"type {req.get('text')!r} into {target_lbl!r} -> {st}")
