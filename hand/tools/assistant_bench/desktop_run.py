@@ -515,6 +515,14 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     req = {"do": "key", "timeout_ms": 3000, "window": guard}
                     entry["sent_the_search"] = typed[0]
                     typed = None
+                if a == "type" and live and "@" not in (act_item.get("text") or ""):
+                    field = wb.search_field(els, title)
+                    aimed = els[n - 1] if isinstance(n, int) and 1 <= n <= len(els) else None
+                    if field and (aimed is None or aimed.get("role") != "TextBox"
+                                  and not wb.is_search_field(aimed, els, title)):
+                        # typed into a headline, a button "Search" or nothing, with the field on screen
+                        entry["typed_into_search_field"] = n
+                        n = field
                 if isinstance(n, int) and 1 <= n <= len(els):
                     e = els[n - 1]
                     entry["label"] = e.get("label")
@@ -658,7 +666,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     went_in = wb.holds_words(now, words)
                     searching = wb.is_search_field(e, els, title) or not e and any(
                         wb.is_search_field(x, els, title) for x in els)
-                    if searching and (went_in or e and e.get("role") == "TextBox"):
+                    if searching and (went_in or e and e.get("role") == "TextBox") and "@" not in words:
                         res = rig.act({"do": "key", "keys": "enter", "timeout_ms": 3000, "window": guard}) or {}
                         entry["search_sent"] = res.get("status")
                         last = f"Done: {words!r} was typed into the search field and sent with enter"

@@ -1485,4 +1485,21 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - Eye: three even bars with nothing else in their box are "Menu", also where the detector sees nothing; an icon is no
   caption of the icon above it (the page's menu sign was dropped under the browser's own).
 - Evidence: saved pages: no element better or worse, false controls 9, ticked boxes 60/60; the menu sign of nodejs.org
-  found in 3 of 3 frames (before: 2, without a name). Real sites: pending.
+  found in 3 of 3 frames (before: 2, without a name). **Real sites, one trial each (`87fbf1e`): tuning 19/24** (10/12 new,
+  9/12 first), **held out 5/10** (CI 24-76%), after 3/10.
+- All 5 tuning failures are searches. The eye had no search field on Wikipedia's front page and put the one of GOV.UK
+  270 px too far right; my hint sent "rails" into the headline "Find, install, and publish"; a filter ticked by an
+  earlier click hid RFC 2616 ("0 results") and nothing said so.
+
+### E62 - Fields cut by the detector's tiles (eye); aim at the search field (harness)
+
+- Eye, found through GOV.UK and Wikipedia: a window wider than 960 px is read in tiles of 800, the last one starting
+  at 380 here, and **a field that crosses that line was cut there** (x 377 on both sites). A box that ends on the side
+  of its tile now follows its own upper and lower edge beyond it. Tried first: the outlines found by `rects.rs`; there
+  was none for either field in its empty state.
+- Eye: the whole field was then dropped as a double of the magnifier inside it, as both are named "Search". A sign
+  inside a field stays a second element.
+- Harness: words aimed at something that is no field go into the page's search field when there is one; a headline with
+  "find" in it is no field; "0 results" together with ticked filters is pointed out.
+- Evidence: real pages, tuning: named 429 -> 431/512, nothing worse, false controls 9 -> 8; held-out pages, bench
+  pages and 378 states after clicks unchanged; ticked boxes 60/60. Real sites: pending.

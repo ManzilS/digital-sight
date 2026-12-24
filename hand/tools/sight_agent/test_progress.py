@@ -544,7 +544,8 @@ def test_a_search_field_is_known_by_what_stands_next_to_it():
     assert is_search_field(box, page) and not is_search_field(other, [*page, other])
     wiki = el("TextBox", None, 377, 98, 400, 30)
     assert is_search_field(wiki, [wiki, el("Button", "Search", 700, 98, 70, 30)])
-    assert is_search_field(el("Button", "Type '/' to search projects."), [])
+    assert is_search_field(el("Button", "Type '/' to search projects.", 0, 0, 300), [])
+    assert is_search_field(el("TextBox", "Searchikipedia", 274, 97, 411), [])
     assert holds_words([el("Button", "UK bank holidays")], "UK bank holidays") and not holds_words(page, "rails")
 
 
@@ -564,3 +565,23 @@ def test_the_menu_sign_is_pointed_out_when_the_page_has_no_such_link():
     p.acted("scroll", "", "Done", -5)
     p.look([page[0], el("TextLabel", "Partners", 80, 300)], title="Node.js")
     assert "[1] 'Menu'" in p.next_line
+
+
+def test_the_search_field_is_found_and_a_headline_is_none():
+    from progress import search_field
+    head, field = el("TextBox", "Find, install, and publish", 167, 283, 845, 63), el("TextBox", "Search Gems...", 247, 472, 558, 63)
+    small = el("Button", "Search", 700, 100, 69, 32)
+    assert search_field([small, head, field]) == 3 and search_field([small, head]) is None
+    p = Progress("On RubyGems, find the gem named rails and find out its latest version number.")
+    p.look([small, head, field], title="RubyGems")
+    p.acted("click", "Search Gems...", "NoEffect")
+    p.look([small, head, field], title="RubyGems")
+    assert "element 3 " in p.next_line and '"type"' in p.next_line
+
+
+def test_a_filter_that_hides_the_result_is_named():
+    page = [{**el("Checkbox", "Internet Standard", 60, 300), "state": {"checked": True}}, el("TextLabel", "O results", 400, 280),
+            el("Checkbox", "Search only Metadata", 60, 260)]
+    p = Progress("On the RFC Editor site, open the page of RFC 2616.")
+    p.look(page, title="Search | RFC Editor")
+    assert "[1] 'Internet Standard'" in p.next_line and "[3]" not in p.next_line

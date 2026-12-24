@@ -45,6 +45,10 @@ _CONSENT_ABOUT = re.compile(r"\b(cookies?|consent|privacy|tracking|personali[sz]
 _DECLINE = re.compile(r"^\W*(reject|decline|refuse|deny|disagree|only necessary|necessary|essential|use (only )?necessary|"
                       r"continue without|no,? thanks)\b", re.I)
 _SEARCH = re.compile(r"\b(search|find|look ?up)\b", re.I)
+# What a search field says, not a headline such as "Find, install, and publish" (rubygems.org).
+_FIELD_NAME = re.compile(r"^\W*\w?\W*search|\bto search\b|^\W*(find an?|look up)\b", re.I)
+_NOTHING_FOUND = re.compile(r"\bno (\w+ ){0,3}(match|results?|found)|\b[0O] results\b|\bnothing (was )?found\b"
+                            r"|\bdid not match\b", re.I)
 _POINTS_AT = re.compile(r"\b(label|element|text|row|item|box|field)s?\b[^.\d]{0,12}\d+", re.I)
 _AMOUNT = re.compile(r"\D{0,2}(\d[\d,]*\.\d\d)")
 
@@ -220,6 +224,13 @@ def _counter_change(prev: list[dict], cur: list[dict]) -> list[tuple[str, str]]:
     return [(_name(a[0]), _name(b[0]))] if touch else []
 
 
+def search_field(els: list[dict], title: str = "") -> int | None:
+    """Number of the page's search field, the widest when there are several."""
+    hits = [(e["bounds"]["width"], i) for i, e in enumerate(els, 1)
+            if not e.get("_synthetic") and is_search_field(e, els, title)]
+    return max(hits)[1] if hits else None
+
+
 def holds_words(els: list[dict], words: str) -> bool:
     """Words just typed can be read somewhere on the screen."""
     k = _key(words)[:14]
@@ -230,7 +241,7 @@ def is_search_field(e: dict | None, els: list[dict], title: str = "") -> bool:
     """A field for searching: named so, on a page of results, or with "Search" beside or above it."""
     if not e:
         return False
-    if _SEARCH.search(_name(e)):
+    if _FIELD_NAME.search(_name(e)) and e.get("role") != "TextLabel" and e["bounds"]["width"] >= 100:
         return True
     if e.get("role") != "TextBox" or _name(e) == "(document body)":
         return False
@@ -594,9 +605,8 @@ class Progress:
                 self._opened = label if mine and mine <= set(_stems(self._task)) else ""
             if action == "click" and _SEARCH.search(label) and len(label) <= 40 and not self.next_line:
                 # the search field was open and "Search" was clicked two more times (real sites, MDN)
-                box = next((i for i, e in enumerate(els, 1) if _SEARCH.search(_name(e)) or
-                            e.get("role") == "TextBox" and not _name(e)), None)
-                if box and self._title == self._start_title:
+                box = search_field(els, self._title)
+                if box:
                     self.next_line = (f'if a search field is open now, do not click it again: use action "type" with '
                                       f"element {box} and the words to look for, then key enter.")
             lines += [w for a, b in changes for w in [self._wrong_shape(a, b)] if w]
@@ -687,6 +697,14 @@ class Progress:
                 lines.append("Lines of this page with words of your task, also those scrolled away: "
                              + " | ".join(repr(f) for f in self._facts[-6:])
                              + ". If one of them is the answer, reply done and write it down.")
+        none = next((_name(e) for e in _real(els) if _NOTHING_FOUND.search(_name(e))), None)
+        ticked = [(i, _name(e)) for i, e in enumerate(els, 1)
+                  if e.get("role") == "Checkbox" and (e.get("state") or {}).get("checked") and _name(e)]
+        if none and ticked:
+            # a filter from an earlier click hid the only result (real sites, RFC Editor)
+            self.next_line = (f"the page says {none!r}, and these filters are on: "
+                              + ", ".join(f"[{i}] {n!r}" for i, n in ticked[:4])
+                              + ". They may hide what you look for: untick the one your task does not ask for.")
         menu = next((i for i, e in enumerate(els, 1) if _name(e) == "Menu" and e.get("role") in ("Icon", "Button")), None)
         if (menu and acts and acts[-1][0] == "scroll" and not self.next_line and not self._task_controls(els)
                 and _key("Menu") not in self._screen(els)[1]):

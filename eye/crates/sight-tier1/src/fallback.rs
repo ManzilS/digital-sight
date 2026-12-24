@@ -1419,6 +1419,18 @@ pub(crate) fn analyze_structural_and_fuse(
                 continue;
             }
 
+            // The magnifier in a search field is named "Search" like the field: the field was dropped
+            // for it (wikipedia.org), and nothing was left to type into.
+            let sign_in_field = |icon: &UiElement, field: &UiElement| {
+                icon.role == ElementRole::Icon
+                    && field.role == ElementRole::TextBox
+                    && icon.bounds.width <= field.bounds.width * 0.3
+            };
+            if sign_in_field(kept, &cand) || sign_in_field(&cand, kept) {
+                i += 1;
+                continue;
+            }
+
             // Suppress overlap-band TextLabel/TextBox twins with equal/contained normalized text.
             let max_cont = containment_ratio(&cand.bounds, &kept.bounds)
                 .max(containment_ratio(&kept.bounds, &cand.bounds));

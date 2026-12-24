@@ -205,7 +205,14 @@ impl OnnxUiDetector {
                 (dets, pre.map(|h| h.join()))
             });
             match dets {
-                Ok(mut d) => combined.append(&mut d),
+                Ok(mut d) => {
+                    if tiles.len() > 1 || tiles[i].width < frame.width as f32 {
+                        for det in &mut d {
+                            mend_seam_cut(frame, &tiles[i], &mut det.bounds);
+                        }
+                    }
+                    combined.append(&mut d);
+                }
                 Err(err) => {
                     result = Err(err);
                     break;
@@ -305,6 +312,78 @@ fn compute_tile_starts(origin: f32, total: f32, tile: f32, overlap: f32) -> Vec<
         starts.push(last);
     }
     starts
+}
+
+/// A wide field that runs past the side of its tile is seen up to that side only: the search field
+/// of gov.uk, 580 px wide, began at x 377 in a window of 1180 (the last tile starts at 380), so its
+/// caption and its text were not inside it. Follows the upper and lower edge of such a box beyond
+/// the seam, for as long as the columns look the same there.
+fn mend_seam_cut(frame: RawFrameView<'_>, tile: &BoundingBox, b: &mut BoundingBox) {
+    const NEAR: f32 = 5.0;
+    const RIM: i32 = 6;
+    let (fw, fh) = (frame.width as i32, frame.height as i32);
+    if b.width < 90.0 || !(20.0..=72.0).contains(&b.height) {
+        return;
+    }
+    let (top, bottom) = (b.y.round() as i32, b.bottom().round() as i32);
+    if top - RIM < 0 || bottom + RIM >= fh {
+        return;
+    }
+    let rim = |x: i32| -> Vec<i32> {
+        (top - RIM..top + RIM)
+            .chain(bottom - RIM..bottom + RIM)
+            .map(|y| {
+                let [r, g, b, _] = frame.rgba_at(x as u32, y as u32);
+                (299 * r as i32 + 587 * g as i32 + 114 * b as i32) / 1000
+            })
+            .collect()
+    };
+    let follow = |from: i32, step: i32| -> Option<i32> {
+        let model = rim(from);
+        let half = model.len() / 2;
+        // Both edges must be there to be followed.
+        let has_edge = |v: &[i32]| {
+            v.iter().max().copied().unwrap_or(0) - v.iter().min().copied().unwrap_or(0) >= 14
+        };
+        if !has_edge(&model[..half]) || !has_edge(&model[half..]) {
+            return None;
+        }
+        let same = |x: i32| {
+            let off: i32 = rim(x).iter().zip(&model).map(|(a, b)| (a - b).abs()).sum();
+            off <= 5 * model.len() as i32
+        };
+        let (mut x, mut last, mut missed) = (from, from, 0);
+        while missed < 3 {
+            x += step;
+            if x < 2 || x > fw - 3 {
+                return None; // runs to the window's edge: a bar of the page, not a field
+            }
+            if same(x) {
+                last = x;
+                missed = 0;
+            } else {
+                missed += 1;
+            }
+        }
+        Some(last)
+    };
+    if tile.x > 1.0 && (b.x - tile.x).abs() <= NEAR {
+        if let Some(left) = follow(tile.x as i32 + 8, -1) {
+            let left = left as f32 - 1.0;
+            if b.x - left >= 12.0 {
+                b.width += b.x - left;
+                b.x = left;
+            }
+        }
+    }
+    if tile.right() < frame.width as f32 - 1.0 && (b.right() - tile.right()).abs() <= NEAR {
+        if let Some(right) = follow(tile.right() as i32 - 8, 1) {
+            let right = right as f32 + 2.0;
+            if right - b.right() >= 12.0 {
+                b.width = right - b.x;
+            }
+        }
+    }
 }
 
 /// Merges detections from global + overlapping SAHI tiles:
@@ -886,5 +965,25 @@ mod tests {
             0.45,
         );
         assert_eq!(merged.len(), 3);
+    }
+
+    #[test]
+    fn a_field_cut_by_the_side_of_its_tile_is_whole_again() {
+        let mut frame = sight_core::RawFrame::solid(1180, 200, [29, 112, 184, 255], 1);
+        for y in 60..110 {
+            for x in 110..690 {
+                let off = (y * 1180 + x) * 4;
+                frame.rgba[off..off + 3].copy_from_slice(&[255, 255, 255]);
+            }
+        }
+        let tile = BoundingBox::new(380.0, 0.0, 800.0, 200.0).unwrap();
+        let mut cut = BoundingBox::new(377.0, 59.0, 313.0, 52.0).unwrap();
+        mend_seam_cut(frame.as_view(), &tile, &mut cut);
+        assert!((cut.x - 109.0).abs() <= 2.0 && (cut.right() - 690.0).abs() <= 2.0);
+        // one that only begins near the seam keeps its place
+        let tile = BoundingBox::new(108.0, 0.0, 800.0, 200.0).unwrap();
+        let mut whole = BoundingBox::new(110.0, 59.0, 580.0, 52.0).unwrap();
+        mend_seam_cut(frame.as_view(), &tile, &mut whole);
+        assert_eq!(whole.x, 110.0);
     }
 }
