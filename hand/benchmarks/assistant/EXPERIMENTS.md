@@ -1409,3 +1409,28 @@ The 7 failures:
   silences the "you repeated" advice; when a task asks for the cheapest, the rows of a list read to its end are shown
   sorted by price, with a line that says so.
 - Evidence: unit tests. Bench: pending.
+
+## Whole tasks on real websites (`real_sites.py`)
+
+12 lookup tasks on tuning sites, 10 on held-out sites (score only). A trial passes when the browser ended on the right
+page, the answer is right where one is asked, and the agent said it was done. Visible Firefox, gemma-4-e4b.
+
+### R1 - First run (`real_sites.py` new)
+
+- **4/12** (CI 14-61%): Golden Gate Bridge, one book's price, bank holidays, OpenStreetMap copyright.
+- Failures: the top bar of Hacker News was cut off by the harness as "browser controls"; 18 of 98 actions were refused
+  as Stale because something on the page moved; words typed into PyPI's search were never sent; MDN's open search
+  field was clicked again instead of typed into; the cheapest of the 4 books on screen was taken, 7 stood below; the
+  right page was reached but not recognised (GitHub, python.org); "visible in text label 38" given as the answer
+  (Wikipedia); the module index of the Python docs was scrolled the wrong way.
+
+### E58 - What R1 showed (harness)
+
+- Changes: on real sites the page starts at 84 px, right under the address bar; a Stale step is sent again (3 times
+  at most) while the page and the element stand where they were; after typing into a search field "key enter" is
+  asked for, after clicking one "type" is; prices of a shop page are listed cheapest first and a click on a card waits
+  until the page was scrolled to its end; the page's title is held against the task's words, and "done" suggested;
+  an answer that only names an element number is sent back once.
+- The task python_downloads was reworded: "the Downloads page that lists all releases" sent the agent looking for a
+  link "All releases", which is my wording's fault.
+- Evidence: unit tests. Real sites: pending.

@@ -38,6 +38,16 @@ _FILLER = set("""about after again another because before being could every firs
 _LOOKALIKE = str.maketrans({"o": "0", "l": "1", "i": "1", "|": "1", "s": "5"})
 
 
+_SEARCH = re.compile(r"\b(search|find|look ?up)\b", re.I)
+_POINTS_AT = re.compile(r"\b(label|element|text|row|item|box|field)s?\b[^.\d]{0,12}\d+", re.I)
+_AMOUNT = re.compile(r"\D{0,2}(\d[\d,]*\.\d\d)")
+
+
+def _stems(text: str) -> dict[str, str]:
+    """First letters of each word that carries meaning -> the word ("Downloads" is "Download")."""
+    return {w[:5]: w for w in re.findall(r"[a-z][a-z']{3,}", text.lower()) if w not in _FILLER}
+
+
 def _name(e: dict) -> str:
     return " ".join((e.get("label") or "").split())
 
@@ -204,6 +214,28 @@ def _counter_change(prev: list[dict], cur: list[dict]) -> list[tuple[str, str]]:
     return [(_name(a[0]), _name(b[0]))] if touch else []
 
 
+def priced_items(els: list[dict]) -> list[tuple[str, float, dict]]:
+    """(name, price, price element) of the cards of a shop page: the text right above each price."""
+    out = []
+    real = _real(els)
+    for e in real:
+        m = _AMOUNT.fullmatch(_name(e))
+        if not m:
+            continue
+        b, lines = e["bounds"], []
+        mid, top = b["x"] + b["width"] / 2, b["y"]
+        for x in sorted(real, key=lambda x: -x["bounds"]["y"]):
+            c = x["bounds"]
+            gap = top - (c["y"] + c["height"])
+            if (abs(c["x"] + c["width"] / 2 - mid) <= 90 and -4 <= gap <= (60 if not lines else 14)
+                    and c["y"] < top and re.search(r"[A-Za-z]{3}", _name(x))):
+                lines.insert(0, _name(x))
+                top = c["y"]
+        if lines:
+            out.append((" ".join(lines)[:80], float(m[1].replace(",", "")), e))
+    return out if len(out) >= 3 else []
+
+
 def new_messages(prev: list[dict], cur: list[dict]) -> list[str]:
     """Sentences that were not on screen before. A framed error reads as a TextBox."""
     before = [_key(_name(e)) for e in _real(prev)]
@@ -255,6 +287,8 @@ class Progress:
         # (labels of a screen, labels used on it, labels that led from it to a dead end)
         self._tried: list[tuple[set[str], set[str], set[str]]] = []
         self._bottom_reached = False
+        self._start_title = ""
+        self._items: dict[str, tuple[str, float]] = {}  # cards with a price read on this page
         self._seen: dict[str, str] = {}  # value with digits -> the line it stood in
 
     def acted(self, action: str, label: str | None, status: str, amount: int | None = None) -> None:
@@ -270,11 +304,23 @@ class Progress:
         """True when a click should wait: the task compares items, the list goes on below the window
         and the click picks a row of it. The caller scrolls the list instead: told to scroll, the
         model repeated its click until the hold ran out (flights, development seeds 6 and 10)."""
+        if el and self._a_card_too_early(el):
+            self._holds += 1
+            return True
         if not (el and self.list_goes_on()
                 and str(el.get("group") or "").startswith("table-row")):
             return False
         self._holds += 1
         return True
+
+    def _a_card_too_early(self, el: dict) -> bool:
+        """The cheapest of the 4 books on screen was opened, 7 more stood below (real sites, books)."""
+        if not _CHEAPEST.search(self._task) or self._bottom_reached or self._holds >= self.MAX_HOLDS:
+            return False
+        b = el["bounds"]
+        mid = b["x"] + b["width"] / 2
+        return any(abs(p["bounds"]["x"] + p["bounds"]["width"] / 2 - mid) <= 90
+                   and 0 <= p["bounds"]["y"] - b["y"] <= 400 for _, _, p in priced_items(self._prev or []))
 
     def check_name(self, el: dict | None) -> str | None:
         """Once per label: the click goes to a name that only resembles the one in the task."""
@@ -303,12 +349,10 @@ class Progress:
         if not el or el.get("role") not in ("Checkbox", "Radio") or "choice again" in self._warned:
             return None
 
-        def stems(text: str) -> dict[str, str]:
-            return {w[:5]: w for w in re.findall(r"[a-z][a-z']{3,}", text.lower()) if w not in _FILLER}
-        task = stems(self._task)
-        if not stems(_name(el)) or set(stems(_name(el))) & set(task):
+        task = _stems(self._task)
+        if not _stems(_name(el)) or set(_stems(_name(el))) & set(task):
             return None
-        shown = stems(" ".join(_name(e) for e in self._prev or []))
+        shown = _stems(" ".join(_name(e) for e in self._prev or []))
         gone = [w for s, w in task.items() if s not in shown and len(w) >= 5]
         if not gone:
             return None
@@ -331,6 +375,10 @@ class Progress:
                                 "result is what the task asks for, then finish.")
         elif _ASKS_TIME.search(self._task) and not _TIME.search(answer):
             why = ("time", "the task asks for a time and your answer has none. Open the item that tells it.")
+        elif _ASKS.search(self._task) and _POINTS_AT.search(answer):
+            # "The chemical symbol for tungsten is visible in text label 38." (real sites, Wikipedia)
+            why = ("points", "nobody but you sees the element numbers. Reply done again and write the answer "
+                             "itself in your thought, in words or figures, without an element number.")
         if not why or why[0] in self._done_held:
             return None
         self._done_held.add(why[0])
@@ -398,6 +446,7 @@ class Progress:
              title: str = "") -> tuple[str, str | None]:
         """(lines for the prompt, replacement for "Last result" or None)."""
         self._title = title or self._title
+        self._start_title = self._start_title or self._title
         prev, acts = self._prev, self._acts
         self._prev, self._acts = els, []
         lines: list[str] = []
@@ -453,6 +502,17 @@ class Progress:
             self._follow_final(acts, still, messages, self._idle == 0)
             if action == "type" and status == "Done" and still >= 0.5:
                 self.next_line = self._button_beside(label, prev, els)
+                if not self.next_line and _SEARCH.search(label):
+                    # it typed, then looked for the results on the page it was still on (real sites, PyPI)
+                    self.next_line = ('your words stand in the search field but were not sent yet. Send them with '
+                                      'action "key" and keys "enter".')
+            if action == "click" and _SEARCH.search(label) and len(label) <= 40 and still < 0.999 and not self.next_line:
+                # the search field was open and "Search" was clicked two more times (real sites, MDN)
+                box = next((i for i, e in enumerate(els, 1) if _SEARCH.search(_name(e)) or
+                            e.get("role") == "TextBox" and not _name(e)), None)
+                if box and self._title == self._start_title:
+                    self.next_line = (f'if a search field is open now, do not click it again: use action "type" with '
+                                      f"element {box} and the words to look for, then key enter.")
             lines += [w for a, b in changes for w in [self._wrong_shape(a, b)] if w]
             if changes:
                 lines.append("Changed by your last action: "
@@ -532,6 +592,14 @@ class Progress:
                              + (", you have now seen the whole list; scroll back up if you choose one of these."
                                 if self._surveyed else "."))
             self._rows = gone + rows
+        lines += self._priced(els, acts, prev)
+        if not _ASKS.search(self._task) and self._title != self._start_title:
+            # it stood on the right page and went on clicking (real sites, GitHub and python.org)
+            shared = (set(_stems(self._title)) - set(_stems(self._start_title))) & set(_stems(self._task))
+            if shared:
+                self.next_line = self.next_line or (
+                    f"you are now on the page {self._title.rsplit(' — ', 1)[0]!r}. If your task only asks to open this "
+                    "page, reply done now. If it asks for another page, go on.")
         recalled = self._recall(els)
         lines += recalled
         if len(recalled) == 1 and recalled[0].count(" (in ") == 1 and not self.next_line:
@@ -547,6 +615,20 @@ class Progress:
             lines.append("The page goes on below the window. Scroll down before you compare items or "
                          "decide that something is missing.")
         return "".join(line + "\n" for line in lines), last
+
+    def _priced(self, els: list[dict], acts: list, prev: list[dict] | None) -> list[str]:
+        if not _CHEAPEST.search(self._task):
+            return []
+        if prev is not None and any(a[0] != "scroll" for a in acts) and same_place_share(prev, els) < 0.5:
+            self._items = {}
+        for name, price, _ in priced_items(els):
+            self._items.setdefault(f"{_key(name)[:24]} {price}", (name, price))
+        if len(self._items) < 3:
+            return []
+        best = sorted(self._items.values(), key=lambda x: x[1])[:8]
+        return [("The whole list was read." if self._bottom_reached else "The list may go on below: scroll down to its "
+                 "end before you choose.") + " Items read so far, cheapest first: "
+                + " | ".join(f"{n!r} {p:.2f}" for n, p in best) + "."]
 
     def compared_rows(self, formatted: str, els: list[dict]) -> tuple[str, dict[int, str]]:
         """For a task that compares the rows of a list: the page text with each row on one line,

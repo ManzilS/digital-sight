@@ -71,7 +71,7 @@ _TUNE = [
     ("govuk_holidays", "https://www.gov.uk/",
      "On GOV.UK, open the page that lists the UK bank holidays.", r"gov\.uk/bank-holidays", None, 12),
     ("python_downloads", "https://www.python.org/",
-     "On python.org, open the Downloads page that lists all releases.", r"python\.org/downloads/?", None, 10),
+     "On python.org, open the Downloads page.", r"python\.org/downloads/?", None, 10),
     ("osm_copyright", "https://www.openstreetmap.org/",
      "On OpenStreetMap, open the Copyright page.", r"openstreetmap\.org/copyright", None, 8),
 ]

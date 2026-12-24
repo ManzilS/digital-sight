@@ -181,15 +181,49 @@ def drop_browser_chrome(obs: dict, top: float = BROWSER_CHROME_H) -> dict:
 # Every page of a real site has its own title, so the hand's window guard goes by the browser's
 # name there. `require_front` checks before each step that it is this trial's own Firefox.
 LIVE_WINDOW = "Mozilla Firefox"
+# A real page starts right under the address bar: the menu of Hacker News (new, ask, show) ends
+# above BROWSER_CHROME_H and was never shown to the model.
+LIVE_CHROME_H = 84
+
+
+def look_at(rig) -> dict:
+    return drop_browser_chrome(rig.observe(), getattr(rig, "chrome_h", BROWSER_CHROME_H))
+
+
+def target_of(e: dict, rev: dict) -> dict:
+    if e.get("_synthetic") or not e.get("id"):
+        return {"bounds": e["bounds"], "rev": rev}
+    return {"id": e["id"], "label": e.get("label"), "role": e.get("role"), "bounds": e["bounds"],
+            "region": e.get("region"), "rev": rev}
+
+
+def act_again_when_stale(wb, rig, req: dict, res: dict, e: dict | None, els: list[dict]) -> tuple[dict, int]:
+    """A page that never stands still (a clock, an advert) outdates what was seen: look again and
+    send the same step while the page and the element are where they were. (result, tries)"""
+    tries = 0
+    while res.get("status") == "Stale" and e and tries < 3:
+        obs = look_at(rig)
+        now, _ = wb.select_and_format_scene(obs, prev_obs=None)
+        if wb.same_place_share(els, now) < 0.6:
+            break
+        b = e["bounds"]
+        same = next((x for x in now if x.get("role") == e.get("role") and (x.get("label") or "") == (e.get("label") or "")
+                     and all(abs(x["bounds"][k] - b[k]) <= 8 for k in ("x", "y", "width", "height"))), None)
+        if not same:
+            break
+        tries += 1
+        rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
+        res = rig.act({**req, "target": target_of(same, rev)}) or {}
+    return res, tries
 
 
 def settle(wb, rig, hwnd: int, limit: float = 10.0) -> dict:
     """A real page loads in pieces: observe until two looks in a row show the same page."""
     end = time.time() + limit
-    seen, title = drop_browser_chrome(rig.observe()), window_title(hwnd)
+    seen, title = look_at(rig), window_title(hwnd)
     while time.time() < end:
         time.sleep(0.7)
-        now, name = drop_browser_chrome(rig.observe()), window_title(hwnd)
+        now, name = look_at(rig), window_title(hwnd)
         a, b = seen["elements"], now["elements"]
         if name == title and len(b) >= 3 and min(wb.same_place_share(a, b), wb.same_place_share(b, a)) >= 0.9:
             return now
@@ -244,7 +278,7 @@ def scroll_to_row(wb, rig, hwnd: int, title: str, obs: dict, els: list[dict],
             "id": hold["id"], "label": hold["label"], "role": hold["role"], "bounds": hold["bounds"],
             "region": hold.get("region"), "rev": rev}})
         time.sleep(0.5)
-        obs = drop_browser_chrome(rig.observe())
+        obs = look_at(rig)
         els, _ = wb.select_and_format_scene(obs, prev_obs=None)
         button = wb.find_row(els, row)
         if button is not None:
@@ -272,7 +306,7 @@ def scroll_list_to(wb, rig, hwnd: int, title: str, obs: dict, els: list[dict], c
             {"id": o["id"], "label": o.get("label"), "role": o.get("role"), "bounds": o["bounds"],
              "region": o.get("region"), "rev": rev})})
         time.sleep(0.4)
-        obs = drop_browser_chrome(rig.observe())
+        obs = look_at(rig)
         els, _ = wb.select_and_format_scene(obs, prev_obs=None)
         if names(wb.open_list_options(control, els)) == names(options):
             if turned:
@@ -321,6 +355,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
         r0 = wb.window_rect(hwnd)
         window_bottom = r0.b - r0.t - 8  # less the window's invisible border
         guard = LIVE_WINDOW if live else title
+        rig.chrome_h = LIVE_CHROME_H if live else BROWSER_CHROME_H
         health = rig.attach_window(f"hwnd:{hwnd:x}" if live else title, (r0.l, r0.t),
                                    gate_mode=task.get("gate_mode"), guard=guard)
         active_gate_mode = str(health.get("gate_mode") or rig.gate_mode)
@@ -331,7 +366,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 obs = settle(wb, rig, hwnd)
                 title = window_title(hwnd)
             else:
-                obs = drop_browser_chrome(rig.observe())
+                obs = look_at(rig)
             els, formatted = wb.select_and_format_scene(obs, prev_obs=prev_obs)
             openers.look(clicked, prev_els, els)
             to_choose = ""
@@ -545,7 +580,10 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                                           "bounds": opt["bounds"], "region": opt.get("region"), "rev": rev})
                         entry["scrolled_list_of"] = e.get("label")
                 wb.focus_window(hwnd)
-                res = rig.act(req) or {}
+                res, tries = act_again_when_stale(wb, rig, req, rig.act(req) or {},
+                                                  e if not entry.get("scrolled_list_of") else None, els)
+                if tries:
+                    entry["stale_retries"] = tries
                 st = res.get("status", "Error")
                 detail_txt = (res.get("detail") or "")[:180]
                 if res.get("bypassed_gate"):
@@ -592,7 +630,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 if a == "click" and not bail_batch and b_idx + 1 < len(batch):
                     # the next number was read off this screen: "Archive" in the batch that opened the email
                     # meant the email's button and hit the folder (archive, development seed 11)
-                    now = wb.select_and_format_scene(drop_browser_chrome(rig.observe()), prev_obs=prev_obs)[0]
+                    now = wb.select_and_format_scene(look_at(rig), prev_obs=prev_obs)[0]
                     bail_batch = wb.same_place_share(els, now) < 0.5
                 if bail_batch:
                     break

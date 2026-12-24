@@ -443,3 +443,51 @@ def test_the_rows_of_a_list_read_to_its_end_are_sorted_by_price():
     assert p.by_price(scene) == scene
     assert Progress("Select the earliest flight.").by_price(scene) == scene
     assert Progress("Select the cheapest flight.").by_price(scene.replace("B, $219", "B, $400 $219")).count("sorted") == 0
+
+
+def shelf(names, y=730):
+    out = [el("TextLabel", "Travel", 329, 305)]
+    for i, (n, p) in enumerate(names):
+        out += [el("Button", n.upper(), 376 + 200 * i, y - 200, 108, 150), el("TextLabel", n, 376 + 200 * i, y, 108, 16),
+                el("TextLabel", p, 400 + 200 * i, y + 40, 50, 16)]
+    return out
+
+
+def test_the_cheapest_card_of_a_shop_waits_for_the_end_of_the_page():
+    p = Progress("Open the page of the cheapest book.")
+    first = shelf([("Only Himalayas", "£45.17"), ("Full Moon", "49.43"), ("Vagabonding", "36.94")])
+    p.look(first)
+    assert p.hold(first[7]) and p.hold(first[8]) and not p.hold(first[0])
+    p.acted("scroll", "", "Done", -5)
+    last = shelf([("Dribbling", "23.21"), ("Neither Here", "38.95"), ("Places", "26.08")])
+    text, _ = p.look(last)
+    assert text.index("'Dribbling' 23.21") < text.index("'Places' 26.08") < text.index("'Vagabonding' 36.94")
+    p.acted("scroll", "", "Done", -5)
+    text, _ = p.look(last)
+    assert "whole list was read" in text and not p.hold(last[2])
+
+
+def test_words_typed_into_a_search_field_are_still_to_be_sent():
+    page = [el("Button", "Type '/' to search projects.", 300, 300, 400), el("Button", "Help", 20, 90), el("Button", "Docs", 20, 150)]
+    now = [{**page[0], "label": "requests"}, *page[1:]]
+    p = Progress("Find out the version of requests.")
+    p.look(page, title="PyPI")
+    p.acted("type", "Type '/' to search projects.", "Done")
+    p.look(now, title="PyPI")
+    assert 'keys "enter"' in p.next_line
+
+
+def test_the_page_asked_for_is_recognised_by_its_title():
+    p = Progress("On this GitHub project, open the list of issues.")
+    p.look(EVENT, title="GitHub - python/cpython — Mozilla Firefox")
+    assert not p.next_line
+    p.acted("click", "Issues", "Done")
+    p.look(flights(1), title="Issues · python/cpython · GitHub — Mozilla Firefox")
+    assert "'Issues · python/cpython · GitHub'" in p.next_line and "reply done" in p.next_line
+
+
+def test_an_answer_that_only_points_at_an_element_is_sent_back_once():
+    p = Progress("Find out the chemical symbol of tungsten.")
+    assert "itself" in p.check_done("The symbol is visible in text label 38.")
+    assert p.check_done("The symbol is visible in text label 38.") is None
+    assert Progress("Find out the chemical symbol of tungsten.").check_done("The symbol is W.") is None
