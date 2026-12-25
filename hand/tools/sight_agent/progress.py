@@ -56,6 +56,11 @@ _NOTHING_FOUND = re.compile(r"\bno (\w+ ){0,3}(match|results?|found)|\b[0O] resu
                             r"|\bdid not match\b", re.I)
 _POINTS_AT = re.compile(r"\b(label|element|text|row|item|box|field|button|icon|link)s?\b[^.\d]{0,12}\d+", re.I)
 _ASKS_PRICE = re.compile(r"\b(price|cost|costs|how much)\b", re.I)
+_ENGINE = re.compile(r"\bGoogle Search\b|\b(at DuckDuckGo|- Bing|- Search with|Yahoo Search)\b", re.I)
+_ENGINE_HOST = re.compile(r"^(www\.)?(google|bing|duckduckgo|search\.yahoo)\.[a-z.]+(?=/|$)", re.I)
+_ADDRESS_BAR = re.compile(r"\s*(ctrl ?\+ ?[lk]|alt ?\+ ?d|f6)\b", re.I)
+_NEWEST_FIRST = re.compile(r"\b(newest|latest|most recent) first\b", re.I)
+_ON_SITE = re.compile(r"^\s*(on|in|at) [^,]*,\s*", re.I)
 _AMOUNT = re.compile(r"\D{0,2}(\d[\d,]*\.\d\d)")
 
 
@@ -493,6 +498,7 @@ class Progress:
         self._clicked: set[str] = set()  # labels of everything clicked so far
         self._scrolled_here = 0  # scrolls since the address changed
         self._way_in = ""  # the control whose click opened this address
+        self._same_search = 0  # looks at results that lack the wanted title, with nothing added to it
         self._found = ""  # words that were just looked for in the page and found
         self.find_offered = ""  # the words the model was told to look for in the page
         self._ends_seen: set[str] = set()  # addresses whose very end was jumped to
@@ -606,6 +612,43 @@ class Progress:
                 f"{self._address!r}. Clicking it again only opens the same page. If this is the page your task asks for, "
                 "reply done now. If it asks for another one, use another control.")
 
+    def check_keys(self, keys: str) -> str | None:
+        """Always: the address bar sends words to a search engine. The year the Golden Gate Bridge opened was
+        read off Google, not Wikipedia (real sites)."""
+        if not _ADDRESS_BAR.match(keys or "") or not self._start_address:
+            return None
+        els = self._prev or []
+        field = search_field(els, self._title)
+        sign = next((i for i, e in enumerate(els, 1) if re.match(r"\W*(q )?search\W*$", _name(e), re.I)
+                     and e.get("role") in ("Button", "Icon", "Radio")), None)
+        return ("not pressed: the address bar searches the whole web and leaves this site. " + (
+            f"Type the words into this site's own search field [{field}]." if field else
+            f"Click this site's own search [{sign}] and type the words there." if sign else
+            "Use the links of this site."))
+
+    def _on_engine(self) -> bool:
+        """This is the result page of a search engine, and the task began elsewhere."""
+        return bool(self._start_address and not _ENGINE_HOST.match(self._start_address)
+                    and (_ENGINE_HOST.match(self._address) or _ENGINE.search(self._title)))
+
+    def _one_step_further(self) -> tuple[int, str, str] | None:
+        """(number, label, word): the task asks to open a page, a capitalised word of its name is neither in
+        this page's title nor in its address, and one control is named by it. "Download Ubuntu Desktop" was
+        called done on the page before it, which has "Desktop >" (real sites, Ubuntu)."""
+        if _ASKS.search(self._task) or not re.search(r"\bopen\b", self._task, re.I) or not self._address:
+            return None
+        rest = _ON_SITE.sub("", self._task)
+        asked = _stems(rest)
+        here = " ".join((self._title, re.sub(r"[-_/.]+", " ", self._address)))
+        away = {w.lower() for w in re.findall(r"(?<=[a-z,] )[A-Z][a-z]{3,}", rest)} - set(re.findall(r"[a-z]+", here.lower()))
+        for i, e in enumerate(self._prev or [], 1):
+            own = _stems(_name(e))
+            if e.get("role") in ("Button", "Link", "Tab") and own and set(own) <= set(asked):
+                word = next((w for w in away if w[:5] in own and w[:5] not in _stems(here)), None)
+                if word:
+                    return i, _name(e), word
+        return None
+
     def check_dead_end(self, el: dict | None) -> str | None:
         """Once per label: the click repeats one that led from this screen to where nothing worked."""
         key = _key(_name(el)) if el else ""
@@ -654,6 +697,14 @@ class Progress:
             # "The chemical symbol for tungsten is visible in text label 38." (real sites, Wikipedia)
             why = ("points", "nobody but you sees the element numbers. Reply done again and write the answer "
                              "itself in your thought, in words or figures, without an element number.")
+        elif self._on_engine():
+            why = ("engine", "this is a search engine, not the site your task names. Go back to the site with action "
+                             '"key" and keys "alt+left", and find it there.')
+        elif further := self._one_step_further():
+            i, name, word = further
+            why = ("further", f"your task says {word.capitalize()!r}, but this page's title and address do not. "
+                              f"[{i}] {name!r} may lead to the page that is meant: click it. If you are sure that this "
+                              "is the page, reply done again.")
         if not why or why[0] in self._done_held:
             return None
         self._done_held.add(why[0])
@@ -1015,9 +1066,15 @@ class Progress:
                 _key(sought) in _key(_name(e)) and len(_key(_name(e))) <= len(_key(sought)) + 4 and e.get("role") != "TextBox"
                 and not re.search(r"\bresults?\b", _name(e), re.I) for e in _real(els)):
             # five times the first result, "Linear Attention Is Not All You Need", was opened (arXiv)
+            added = len(_key(self._searched)) > len(_key(sought)) + 2
+            self._same_search += not added and not (acts and acts[-1][0] == "scroll")
+            order = next(((i, _name(e)) for i, e in enumerate(els, 1) if _NEWEST_FIRST.search(_name(e))), None)
             self.next_line = (f"no result on this screen has the title {sought!r}; do not open one with a similar title. "
-                              "Search again" + (" with other words, or scroll down." if len(_key(self._searched)) > len(_key(sought)) + 2
-                                                else f": type {sought!r} and after it the last name of its first author."))
+                              + (f"The results are sorted by [{order[0]}] {order[1]!r}, so an older one is at the very end. Click [{order[0]}], "
+                                 "choose the oldest first, and click the button beside it."
+                                 if order and self._same_search >= 3 else
+                                 "Search again" + (" with other words, or scroll down." if added
+                                                else f": type {sought!r} and after it the last name of its first author.")))
         # on the first page after three looks: two more went into the menu "Docs" (go.dev)
         place = usual_place(self._task, self._start_names) if len(self._looks) >= (
             3 if self._address and self._address == self._start_address else 5) else None

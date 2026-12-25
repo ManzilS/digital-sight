@@ -1568,6 +1568,15 @@ pub(crate) fn analyze_structural_and_fuse(
     trim_wide_list_items(&mut deduped, &text_lines);
     drop_plain_words(&mut deduped, frame, &rects);
     crate::links::add_links(&mut deduped, frame, &text_lines, &rects);
+    if let Some(ocr) = onnx_ocr {
+        complete_letter_grid(&mut deduped, frame, |b| {
+            ocr.recognize_boxes(frame, std::slice::from_ref(&b))
+                .ok()?
+                .into_iter()
+                .next()
+                .map(|s| (s.text, s.confidence))
+        });
+    }
     for (n, b) in find_menu_signs(frame).into_iter().enumerate() {
         let (cx, cy) = b.center();
         // Anything of a button's size over it already stands for it.
@@ -1605,6 +1614,167 @@ pub(crate) fn analyze_structural_and_fuse(
     deduped.truncate(MAX_OUTPUT_ELEMENTS);
 
     deduped
+}
+
+/// The one capital letter a label consists of, stray marks aside ("A-").
+fn lone_capital(label: Option<&str>) -> Option<char> {
+    let mut letters = label?.chars().filter(|c| c.is_alphanumeric());
+    let c = letters.next()?;
+    (letters.next().is_none() && c.is_uppercase()).then_some(c)
+}
+
+/// Where values lie close together: the mean of each run whose steps are at most `tol`, and its size.
+fn clusters(mut v: Vec<f32>, tol: f32) -> Vec<(f32, usize)> {
+    v.sort_by(f32::total_cmp);
+    let mut out: Vec<(f32, usize)> = Vec::new();
+    for x in v {
+        match out.last_mut() {
+            Some((mean, n)) if x - *mean <= tol => {
+                *mean = (*mean * *n as f32 + x) / (*n as f32 + 1.0);
+                *n += 1;
+            }
+            _ => out.push((x, 1)),
+        }
+    }
+    out
+}
+
+/// Fills in an index of single letters laid out in columns. The detectors find some of its
+/// letters and miss others ("P" on mathworld.wolfram.com/letters, so the entry could not be
+/// reached), and box others across two columns. The letters found give the columns and rows; each
+/// cell without a letter is read, and a box across columns is cut back to its letter.
+fn complete_letter_grid(
+    elements: &mut Vec<UiElement>,
+    frame: RawFrameView<'_>,
+    read: impl Fn(BoundingBox) -> Option<(String, f32)>,
+) {
+    const SMALL: f32 = 48.0;
+    let small = |b: &BoundingBox| b.width <= SMALL && b.height <= SMALL;
+    let found: Vec<(BoundingBox, char)> = elements
+        .iter()
+        .filter_map(|e| lone_capital(e.label.as_deref()).map(|c| (e.bounds, c)))
+        .filter(|(b, _)| b.height <= SMALL)
+        .collect();
+    let distinct: std::collections::BTreeSet<char> = found.iter().map(|f| f.1).collect();
+    if distinct.len() < 6 {
+        return;
+    }
+    let xs = found
+        .iter()
+        .filter(|(b, _)| small(b))
+        .map(|(b, _)| b.center().0);
+    let columns: Vec<f32> = clusters(xs.collect(), 10.0)
+        .into_iter()
+        .filter(|c| c.1 >= 2)
+        .map(|c| c.0)
+        .collect();
+    if columns.len() < 2 || columns.windows(2).any(|w| w[1] - w[0] < SMALL) {
+        return;
+    }
+    let near = |x: f32| columns.iter().any(|c| (c - x).abs() <= 10.0);
+    let ys = elements
+        .iter()
+        .filter(|e| {
+            let letter = lone_capital(e.label.as_deref()).is_some();
+            (letter && e.bounds.height <= SMALL)
+                || (e.label.is_none() && small(&e.bounds) && near(e.bounds.center().0))
+        })
+        .map(|e| e.bounds.center().1);
+    let rows: Vec<f32> = clusters(ys.collect(), 7.0).iter().map(|r| r.0).collect();
+    if rows.len() < 3 || rows.windows(2).any(|w| w[1] - w[0] < 14.0) {
+        return;
+    }
+    let half = rows
+        .windows(2)
+        .map(|w| (w[1] - w[0]) / 2.0)
+        .fold(17.0, f32::min);
+
+    let mut cells: Vec<(BoundingBox, char, f32)> = Vec::new();
+    for &y in &rows {
+        for &x in &columns {
+            let Some(ink) = BoundingBox::new(x - 17.0, y - half, 34.0, half * 2.0)
+                .ok()
+                .and_then(|b| first_ink_line(frame, b))
+            else {
+                continue;
+            };
+            let mut reads = Vec::new();
+            for (px, py) in [(3.0, 2.0), (5.0, 4.0)] {
+                if let Ok(v) = BoundingBox::new(
+                    ink.x - px,
+                    ink.y - py,
+                    ink.width + 2.0 * px,
+                    ink.height + 2.0 * py,
+                ) {
+                    reads.extend(read(v));
+                }
+            }
+            let known = found
+                .iter()
+                .find(|(b, _)| small(b) && b.contains(x, y))
+                .map(|f| f.1);
+            // Among capitals an upright stroke is an I and a ring is an O.
+            let as_capital = |t: &str| match t.trim_matches(|c: char| ".-_ ".contains(c)) {
+                "l" | "1" | "|" | "I" => Some('I'),
+                "0" | "o" | "O" => Some('O'),
+                t => lone_capital(Some(&t.to_uppercase())).filter(|c| c.is_alphabetic()),
+            };
+            let agreed = match reads.as_slice() {
+                [a, b] if as_capital(&a.0) == as_capital(&b.0) => as_capital(&a.0),
+                _ => None,
+            };
+            let conf = reads.iter().map(|r| r.1).fold(0.0, f32::max);
+            // A lone upright stroke is too little for the reader.
+            let stroke = (ink.width <= ink.height * 0.3).then_some('I');
+            // What two crops of the letter itself say goes before the name it had: "T" was "U".
+            if let Some(c) = agreed.filter(|_| conf >= 0.50).or(stroke).or(known) {
+                cells.push((ink, c, conf.clamp(0.5, 0.95)));
+            }
+        }
+    }
+
+    let columns_in = |b: &BoundingBox| {
+        columns
+            .iter()
+            .filter(|c| b.x < **c && **c < b.right())
+            .count()
+    };
+    let in_rows = |b: &BoundingBox| rows.iter().any(|y| (y - b.center().1).abs() <= 7.0);
+    // Out go the boxes the cells replace: on one letter, or across columns with nothing else on them.
+    elements.retain(|e| {
+        let b = &e.bounds;
+        let bare = e
+            .label
+            .as_deref()
+            .is_none_or(|l| l.chars().filter(|c| c.is_alphanumeric()).count() <= 1);
+        let replaced = cells.iter().any(|(ink, _, _)| {
+            let (x, y) = ink.center();
+            b.contains(x, y) && (small(b) || columns_in(b) >= 2)
+        });
+        !(bare && b.height <= SMALL && in_rows(b) && replaced)
+    });
+    for (n, (ink, c, conf)) in cells.into_iter().enumerate() {
+        let Some(b) = BoundingBox::new(ink.x - 3.0, ink.y - 3.0, ink.width + 6.0, ink.height + 6.0)
+            .ok()
+            .and_then(|b| b.clamp_to_frame(frame.width, frame.height))
+        else {
+            continue;
+        };
+        elements.push(UiElement {
+            id: format!("t1:letter{n}"),
+            role: ElementRole::Button,
+            label: Some(c.to_string()),
+            bounds: b,
+            safe_point: b.safe_interior_point(1.0),
+            calibrated: None,
+            confidence: conf,
+            provenance: TierLevel::T1Onnx,
+            state: None,
+            parts: Vec::new(),
+            group: None,
+            region: None,
+        });
+    }
 }
 
 /// The first line of ink in a box: the bounds of its topmost small marks that do not touch the
@@ -3914,6 +4084,62 @@ mod list_role_tests {
         trim_wide_list_items(&mut els, &lines);
         assert!((els[2].bounds.right() - 416.0).abs() <= 2.0);
         assert_eq!(els[1].bounds.width, 149.0);
+    }
+
+    #[test]
+    fn missing_letters_of_an_index_are_filled_in_and_wide_boxes_are_cut_back() {
+        let (w, h) = (400u32, 200u32);
+        let mut px: Vec<u8> = [20, 20, 20, 255].repeat((w * h) as usize);
+        let at = |c: usize, r: usize| (50 + 200 * c as u32, 40 + 40 * r as u32);
+        for c in 0..2 {
+            for r in 0..4 {
+                let (x, y) = at(c, r);
+                for d in 0..10 {
+                    for x in x - 4..x + 4 {
+                        let i = (((y - 5 + d) * w + x) * 4) as usize;
+                        px[i..i + 3].fill(230);
+                    }
+                }
+            }
+        }
+        let view = RawFrameView::new(w, h, &px).unwrap();
+        let lone = |l: &str, c: usize, r: usize| {
+            let (x, y) = at(c, r);
+            el(
+                ElementRole::Button,
+                l,
+                [x as f32 - 8.0, y as f32 - 8.0, 16.0, 16.0],
+            )
+        };
+        // A and E..: column 0 is A B C D, column 1 is E F G H; D and G are missed, B spans both
+        let mut els = vec![
+            lone("A", 0, 0),
+            el(ElementRole::Button, "B", [40.0, 64.0, 220.0, 32.0]),
+            lone("C", 0, 2),
+            lone("E", 1, 0),
+            lone("F", 1, 1),
+            lone("H", 1, 3),
+        ];
+        let read = |b: BoundingBox| {
+            let (x, y) = b.center();
+            let c = usize::from(x > 150.0) * 4 + ((y - 20.0) / 40.0) as usize;
+            Some((["A", "B", "C", "D", "E", "F", "G", "H"][c].to_string(), 0.9))
+        };
+        complete_letter_grid(&mut els, view, read);
+        let mut got: Vec<&str> = els.iter().filter_map(|e| e.label.as_deref()).collect();
+        got.sort_unstable();
+        assert_eq!(got, ["A", "B", "C", "D", "E", "F", "G", "H"]);
+        assert!(els.iter().all(|e| e.bounds.width < 40.0));
+
+        // five letters are no index
+        let mut few = vec![
+            lone("A", 0, 0),
+            lone("C", 0, 2),
+            lone("E", 1, 0),
+            lone("F", 1, 1),
+        ];
+        complete_letter_grid(&mut few, view, read);
+        assert_eq!(few.len(), 4);
     }
 
     #[test]

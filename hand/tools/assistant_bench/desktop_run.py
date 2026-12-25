@@ -731,6 +731,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     # selected the whole page and scrolled away from the search sign (MathWorld, 14 times)
                     wait, why = ("not typed: '(document body)' is the page itself and no field. Click the search sign or a "
                                  "field first; if there is none, look for a link or a heading that leads there."), "no field"
+                if not wait and live and a == "key":
+                    wait, why = progress.check_keys(req["keys"]), "the address bar"
                 if not wait and a == "click":
                     wait, why = progress.check_name(e), "similar name"
                 if not wait and a == "click" and live:
@@ -748,7 +750,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     last = wait
                     entry["held"] = True
                     entry["hand_status"] = "NotSent"
-                    history.append(f"click {(e or {}).get('label')!r} -> not sent, {why}")
+                    history.append(f"{a} {(e or {}).get('label') or req.get('keys')!r} -> not sent, {why}")
                     run["actions"].append(entry)
                     log(entry)
                     break

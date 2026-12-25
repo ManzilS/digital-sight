@@ -1710,4 +1710,26 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
     Now each price is told with the text right above it when the task asks for a price.
   - Simple Wikipedia: "the capital city in element 77" was accepted because the line has "city" too. Now only names and
     figures count as the answer.
-- With these two: real sites pending.
+- **Result (`ed9f31d`, with these two), real sites, two trials each: practice 122/126 (97%)**: tune 23/24, tune2 23/24,
+  tune3 39/40, tune4 37/38 (E72: 117/126). Eight of the nine failures of E72 were on the five sites fixed here; these now
+  pass 9/10. **Held out 15/20 (75%, CI 53-89)**; the runs before it had 16, 13, 14 and 13: no change shown.
+  - The practice sites are ahead of the held-out ones by 22 points: they were fixed one by one. New ones are needed (E74).
+  - Failed: Wikipedia (bridge): `ctrl+l` and the words went to Google, the year was read there. Ubuntu: "done" on
+    `/download`, one page before `/download/desktop`. arXiv: the same search again and again, newest first, the paper of
+    2017 is not among the first 50. MathWorld: no "P" in the list of letters.
+
+### E74 - Letters of an index (eye); address bar, one page early, order of results (harness); 20 new practice sites
+
+- Eye, `complete_letter_grid` (`fallback.rs`): six or more different single capitals in columns make a grid; each cell is
+  read on its own, boxes across two columns are cut back to their letter. MathWorld's index: 26 of 26 letters, before 16
+  with one wrong. Saved pages: the same in all four sets, none worse, none better. False controls 8, as before.
+- `check_keys`: ctrl+l, ctrl+k, alt+d and F6 are not pressed on live sites; the site's own search is named instead.
+- `check_done`: held once on a search engine's page, and once when a capitalised word of the page asked for is in neither
+  title nor address while a control in sight is named by it. On 792 saved finishes of the practice sets both flag only the
+  two real failures.
+- arXiv: from the third look at the same search on, the order "newest first" is named as the cause. Sorting by relevance does
+  not help (checked: not among the first 50); oldest first puts the paper first, the author's name leaves only that one.
+- New set `tune5`: 20 sites, addresses checked beforehand, none in another set. Its first run is a first-try score.
+- **Slip:** a count of the keys pressed (`ctrl+l` 19 times and so on) also read the held-out transcripts of 12-24 and
+  12-25. Only totals per key were printed, and the change to `ctrl+l` had been decided from the Wikipedia failure.
+- Unit tests pass. Real sites pending.

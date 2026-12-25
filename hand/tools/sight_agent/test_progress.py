@@ -882,3 +882,51 @@ def test_each_price_is_told_with_its_item():
     said = Progress("Find out the price of the book It's Only the Himalayas.").look(page)[0]
     assert "\"It's Only the Himalayas\" 45.17" in said and "'Full Moon' 49.43" in said
     assert "Prices on this screen" not in Progress("Open the Travel category.").look(page)[0]
+
+
+def test_the_address_bar_is_no_search_field():
+    page = [el("Button", "Wikipedia", 40, 100), el("TextBox", "Search Wikipedia", 300, 100, 300)]
+    p = Progress("On Wikipedia, look up the Golden Gate Bridge and find out in which year it opened.")
+    p.look(page, title="Wikipedia", address="en.wikipedia.org/wiki/Main_Page")
+    assert "[2]" in p.check_keys("ctrl+l")
+    assert p.check_keys("ctrl+l A") and p.check_keys("alt+left") is None and p.check_keys("enter") is None
+
+
+def test_an_answer_from_a_search_engine_is_held_once():
+    p = Progress("On Wikipedia, look up the Golden Gate Bridge and find out in which year it opened.")
+    p.look([el("Button", "Menu", 40, 100)], title="Wikipedia", address="en.wikipedia.org/wiki/Main_Page")
+    p.look([el("Button", "Images", 40, 100)], title="golden gate bridge facts - Google Search")
+    assert "alt+left" in p.check_done("It opened in 1937.")
+    assert p.check_done("It opened in 1937.") is None
+
+
+def test_done_one_page_early_is_held_when_the_next_step_is_in_sight():
+    p = Progress("On the Ubuntu site, open the page to download Ubuntu Desktop.")
+    page = [el("Button", "Downloads", 40, 100), el("Button", "Desktop >", 40, 300)]
+    p.look(page, title="Get Ubuntu | Download | Ubuntu", address="ubuntu.com/download")
+    assert "[2]" in p.check_done("This is the page.")
+    p.look(page, title="Download Ubuntu Desktop | Ubuntu", address="ubuntu.com/download/desktop")
+    p._done_held.clear()
+    assert p.check_done("This is the page.") is None
+
+
+def test_the_right_page_is_not_held_for_other_controls():
+    for task, title, address, label in (
+            ("In the Python documentation, open the page of the json module.", "json - JSON encoder", "docs.python.org/3/library/json.html", "modules"),
+            ("On the RFC Editor site, open the page of RFC 2616.", "RFC 2616", "rfc-editor.org/info/rfc2616", "RFC Editor"),
+            ("On the EFF site, open the About page.", "About EFF", "eff.org/about", "About")):
+        p = Progress(task)
+        p.look([el("Button", label, 40, 100)], title=title, address=address)
+        assert p.check_done("This is the page.") is None, task
+
+
+def test_the_order_of_the_results_is_named_when_the_same_search_brings_nothing():
+    page = [el("TextBox", "Attention Is All You Need", 130, 263, 600), el("TextBox", "Announcement date (newest first)", 130, 320),
+            el("Button", "Linear Attention Is Not All You Need: Rethinking", 130, 500)]
+    p = Progress('On arXiv, find the paper "Attention Is All You Need" and open its page.')
+    p.look([], title="arXiv", address="arxiv.org")
+    for k in range(3):
+        p.acted("type", "Attention Is All You Need", "Done")
+        p.sent_search("Attention Is All You Need")
+        p.look(page, title="Search | arXiv", address="arxiv.org/search/?query=Attention")
+        assert ("oldest" in p.next_line) == (k == 2)

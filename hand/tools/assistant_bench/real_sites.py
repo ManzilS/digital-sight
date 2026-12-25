@@ -182,6 +182,42 @@ _TUNE4 = [
     ("r_about", "https://www.r-project.org/", "On the site of the R project, open the page About R.",
      r"r-project\.org/about\.html", None, 8),
 ]
+_TUNE5 = [  # added on 2026-12-25, when the four sets above stood at 97% and the held-out sites at 75%
+    ("sklearn_kmeans", "https://scikit-learn.org/stable/", "In the scikit-learn documentation, open the page of the class KMeans.",
+     r"scikit-learn\.org/stable/modules/generated/sklearn\.cluster\.KMeans\.html", None, 14),
+    ("pandas_guide", "https://pandas.pydata.org/", "On the pandas site, open the User Guide.",
+     r"pandas\.pydata\.org/(pandas-)?docs/(stable/)?user_guide/(index\.html)?$", None, 12),
+    ("julia_download", "https://julialang.org/", "On the Julia site, open the download page.",
+     r"julialang\.org/(downloads|install)/?$", None, 8),
+    ("matplotlib_examples", "https://matplotlib.org/", "On the Matplotlib site, open the page with the Examples.",
+     r"matplotlib\.org/stable/gallery/(index(\.html)?)?$", None, 10),
+    ("packagist_monolog", "https://packagist.org/", "On Packagist, open the page of the package monolog/monolog.",
+     r"packagist\.org/packages/monolog/monolog/?$", None, 12),
+    ("usgs_about", "https://www.usgs.gov/", "On the USGS site, open the page About Us.", r"usgs\.gov/about/about-us/?$", None, 12),
+    ("nist_about", "https://www.nist.gov/", "On the NIST site, open the page About Us.", r"nist\.gov/about-nist/?$", None, 12),
+    ("cern_about", "https://home.cern/", "On the CERN site, open the page About CERN.", r"home\.cern/about/?$", None, 12),
+    ("krita_download", "https://krita.org/en/", "On the Krita site, open the download page.", r"krita\.org/en/download/?$", None, 8),
+    ("wikibooks_cookbook", "https://en.wikibooks.org/wiki/Main_Page", "On Wikibooks, open the Cookbook.",
+     r"wikibooks\.org/wiki/Cookbook(:Table_of_Contents)?$", None, 12),
+    ("wikidata_adams", "https://www.wikidata.org/wiki/Wikidata:Main_Page",
+     "On Wikidata, find the item of the English writer Douglas Adams and find out its identifier, a Q with a number.",
+     None, r"\bQ42\b", 12),
+    ("wikispecies_lion", "https://species.wikimedia.org/wiki/Main_Page",
+     "On Wikispecies, open the page of Panthera leo.", r"species\.wikimedia\.org/wiki/Panthera_leo$", None, 12),
+    ("freebsd_get", "https://www.freebsd.org/", "On the FreeBSD site, open the page Get FreeBSD.", r"freebsd\.org/where/?$", None, 10),
+    ("erlang_download", "https://www.erlang.org/", "On the Erlang site, open the download page.",
+     r"erlang\.org/downloads(\.html)?/?$", None, 8),
+    ("ocaml_install", "https://ocaml.org/", "On the OCaml site, open the Install page.", r"ocaml\.org/install", None, 8),
+    ("elixir_install", "https://elixir-lang.org/", "On the Elixir site, open the Install page.",
+     r"elixir-lang\.org/install", None, 8),
+    ("scala_older", "https://www.scala-lang.org/", "On the Scala site, open the page with all older releases.",
+     r"scala-lang\.org/download/all\.html", None, 12),
+    ("latex_get", "https://www.latex-project.org/", "On the site of the LaTeX project, open the page Getting LaTeX.",
+     r"latex-project\.org/get/?$", None, 8),
+    ("sevenzip_faq", "https://www.7-zip.org/", "On the 7-Zip site, open the FAQ.", r"7-zip\.org/faq\.html", None, 8),
+    ("sqlalchemy_features", "https://www.sqlalchemy.org/", "On the SQLAlchemy site, open the page about its key features.",
+     r"sqlalchemy\.org/features\.html", None, 10),
+]
 _HOLDOUT = [
     ("wiktionary_word", "https://en.wiktionary.org/wiki/Wiktionary:Main_Page",
      "On Wiktionary, open the entry of the word serendipity.", r"wiktionary\.org/wiki/serendipity", None, 12),
@@ -208,7 +244,7 @@ _HOLDOUT = [
     ("weather_glossary", "https://www.weather.gov/",
      "On the National Weather Service site, open the Glossary.", r"glossary", None, 14),
 ]
-SETS = {"tune": _TUNE, "tune2": _TUNE2, "tune3": _TUNE3, "tune4": _TUNE4, "holdout": _HOLDOUT}
+SETS = {"tune": _TUNE, "tune2": _TUNE2, "tune3": _TUNE3, "tune4": _TUNE4, "tune5": _TUNE5, "holdout": _HOLDOUT}
 
 
 def make_check(page: str | None, answer: str | None):
