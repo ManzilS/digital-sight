@@ -1096,6 +1096,34 @@ def test_the_letter_of_an_index_is_searched_at_once():
     assert "'Pythagorean Theorem' may be much further down" in p.next_line, p.next_line
 
 
+def test_words_that_went_into_no_field_are_typed_again():
+    p = Progress("On CRAN, open the page of the package named ggplot2.")
+    p.look([el("Button", "search.r-project.org", 200, 200)], title="CRAN", address="cran.r-project.org")
+    p.acted("type", "search.r-project.org", "Done")
+    p.typed_nowhere("ggplot2")
+    p.look([el("TextBox", "", 430, 86, 480), el("Button", "Search", 920, 86, 60)], title="CRAN", address="cran.r-project.org")
+    assert "stands in no field" in p.next_line and "element 1" in p.next_line
+
+
+def test_a_list_by_name_is_named_and_searched():
+    body = {**el("TextBox", "(document body)", 0, 0), "_synthetic": True}
+    p = Progress("On CRAN, open the page of the package named ggplot2.")
+    p.look([body, el("Button", "Packages", 10, 400)], title="CRAN", address="cran.r-project.org")
+    p.acted("click", "Packages", "Done")
+    p.look([body, el("Button", "Table of available packages, sorted by date", 200, 200),
+            el("Button", "Table of available packages, sorted by name", 200, 240)], title="CRAN", address="cran.r-project.org")
+    assert "[3]" in p.next_line and "list by name" in p.next_line
+    p.acted("click", "Table of available packages, sorted by name", "Done")
+    p.look([body, el("Button", "A3", 200, 200), el("Button", "AalenJohansen", 200, 220)], title="CRAN", address="cran.r-project.org")
+    assert 'element 1 and text "ggplot2"' in p.next_line and p.find_offered == "ggplot2"
+
+
+def test_the_docs_are_under_devs():
+    from progress import usual_place
+    assert usual_place("On the Redis site, open the Docs.", ["Platform", "Devs", "Resources"]) == "Devs"
+    assert usual_place("On the Redis site, open the Docs.", ["Devs", "Docs"]) == "Docs"
+
+
 def test_the_order_is_chosen_step_by_step():
     p = Progress('On arXiv, find the paper "Attention Is All You Need" and open its page.')
     p.look([], title="arXiv", address="arxiv.org")

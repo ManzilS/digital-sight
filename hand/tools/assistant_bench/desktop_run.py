@@ -378,7 +378,25 @@ def settle(wb, rig, hwnd: int, limit: float = 10.0, leaving: str = "") -> dict:
     return seen
 
 
-def last_address(profile: str) -> str:
+def went_back_last(actions: list[dict]) -> bool:
+    """The last action that can change the page was the browser's way back."""
+    moved = [x for x in actions if x.get("action") not in ("done", "give_up", "scroll", None) and not x.get("held")]
+    return bool(moved) and bool(re.search(r"alt ?\+ ?left", moved[-1].get("keys") or "", re.I))
+
+
+def pick_page(visits: list[tuple[str, str]], shown: str, title: str) -> str:
+    """The address the browser stands on after going back, which the history does not note: the newest
+    visit with the address read off the screen and the window's title. The right article was scored as
+    the page left before it (simple Wikipedia, 2026-12-25)."""
+    def plain(url: str) -> str:
+        return re.sub(r"^https?://", "", url).rstrip(".#/").lower()
+    for url, name in visits:
+        if shown and plain(url) == plain(shown) and name and name in title:
+            return url
+    return visits[0][0] if visits else ""
+
+
+def last_address(profile: str, went_back: bool = False, shown: str = "", title: str = "") -> str:
     """The page visited last, from the throwaway profile's history ('' when it cannot be read)."""
     copy = tempfile.mkdtemp(prefix="sight_places_")
     try:
@@ -387,11 +405,11 @@ def last_address(profile: str) -> str:
                 shutil.copy(pathlib.Path(profile, name), copy)
         db = sqlite3.connect(str(pathlib.Path(copy, "places.sqlite")))
         try:
-            row = db.execute("select p.url from moz_historyvisits v join moz_places p on p.id = v.place_id "
-                             "order by v.visit_date desc, v.id desc limit 1").fetchone()
+            visits = db.execute("select p.url, p.title from moz_historyvisits v join moz_places p on p.id = v.place_id "
+                                "order by v.visit_date desc, v.id desc").fetchall()
         finally:
             db.close()
-        return row[0] if row else ""
+        return pick_page(visits if went_back else visits[:1], shown if went_back else "", title)
     except (OSError, sqlite3.Error):
         return ""
     finally:
@@ -497,6 +515,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     early_choice = False  # the newest note chose a row before the whole list was read
     acted_on_thought = False  # the newest note belongs to the step just taken
     leaving = ""  # title of the page a search was just sent from
+    address = ""  # what the address bar said at the last look
     typed: tuple[str, dict] | None = None  # words in a search field that were not sent yet, and where
     finds: dict[tuple[str, str], int] = {}  # (address, words) -> how often they were looked for in the page
     dead: dict[str, int] = {}  # label -> clicks in a row that had no effect, for mark_dead_clicks
@@ -900,6 +919,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         last = (f"NoEffect: {words!r} is nowhere on the screen: {e.get('label')!r} is not a field. "
                                 "Click the search sign or another field first, or type into a TextBox")
                         st, bail_batch = "NoEffect", True
+                        progress.typed_nowhere(words)
                     elif e and searching:
                         typed = (words, e["bounds"])
                 if a == "type":
@@ -920,7 +940,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 break
     finally:
         time.sleep(0.5)  # let the page post its last state
-        final_state = ({"url": last_address(profile), "title": window_title(hwnd)} if live else server.state())
+        final_state = ({"url": last_address(profile, went_back_last(run["actions"]), address, window_title(hwnd)),
+                        "title": window_title(hwnd)} if live else server.state())
         rig.detach_window()
         close_firefox(proc, profile, hwnd)
 

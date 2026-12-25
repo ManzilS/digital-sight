@@ -1793,4 +1793,23 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   wrong case 9 of 273 before, 2 after; other random lines, not looked at before: 10 of 275 before, 0 after.
 - New set `tune6`: 20 sites, addresses checked beforehand, none in another set. Its first run is a first-try score.
 - Saved pages: nothing better or worse in any set (held-real 393/446), false controls 8, tick boxes 60/60. Unit tests pass.
+- **Result (`738a19a`), the 20 new sites on their first try: 35/40 (88%, CI 74-95)** (tune5 on its first try: 32/40; the two sets
+  are different sites, so part of the difference may be the sites). 17 of 20 sites 2/2; Library of Congress 1/2, Redis 0/2,
+  CRAN 0/2.
+- The seven sites that failed in E75: 13/14 as scored, 14/14 as corrected (E77): Wikidata, SQLAlchemy, tungsten, fsf.org, Hex and
+  MathWorld 2/2; simple Wikipedia 1/2 scored. These causes were fixed for these sites, so this is no score for new ones.
+
+### E77 - The page after going back is scored rightly; lists by name; "Docs" under "Devs" (harness)
+
+- **Scoring error found:** the address at the end came from Firefox's history, which does not note "back". A run that went back to
+  the right article was scored as the page it had left (simple Wikipedia). When the last action that can change the page was
+  "alt+left", the newest visit with the address on screen and the window's title now counts. Of 21 practice runs that ever went
+  back, this one was scored wrongly, so earlier practice totals stand. For the held-out runs it is not known: they are not opened.
+- Redis: the docs are behind "Devs" in the menu; "Resources" was opened. "Devs" is now a usual place for docs.
+- CRAN: words typed at a link went into no field, and the hint said they only had to be sent. Now it says to type them again,
+  and into which field. A list "sorted by name" is named for a package that is not on screen, and searched at once.
+- Library of Congress: one trial ended at the site's "are you human" check. The task stops there by design and counts as failed.
+- Left out on purpose: typing addresses such as "package=ggplot2" into the address bar. Real use could allow it, but the score would
+  then no longer say how well pages are seen and used.
+- Unit tests pass.
 - Real sites with these: pending.

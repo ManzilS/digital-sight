@@ -3,7 +3,7 @@ import pathlib
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from desktop_run import address_of, field_box, start_of_line
+from desktop_run import address_of, field_box, pick_page, start_of_line, went_back_last
 
 
 def el(role, label, x, y, w, h):
@@ -17,6 +17,18 @@ def test_a_word_in_a_line_leads_to_the_link_at_its_start():
     assert start_of_line(word, els)["x"] == 374
     assert start_of_line(line, els)["width"] == 20
     assert start_of_line(other, els) is None  # that line starts with another word
+
+
+def test_after_going_back_the_page_on_screen_counts():
+    back = [{"action": "click"}, {"action": "done", "held": True}, {"action": "key", "keys": "alt+left"}, {"action": "done"}]
+    assert went_back_last(back) and not went_back_last(back[:2])
+    assert not went_back_last([*back, {"action": "click"}, {"action": "done"}])
+    seen = [("https://simple.wikipedia.org/wiki/Ulaanbaatar", "Ulaanbaatar - Wikipedia"),
+            ("https://simple.wikipedia.org/wiki/Mongolia", "Mongolia - Wikipedia")]
+    title = "Mongolia - Wikipedia \u2014 Mozilla Firefox"
+    assert pick_page(seen, "simple.wikipedia.org/wiki/Mongolia", title) == seen[1][0]
+    assert pick_page(seen, "simple.wikipedia.org/wiki/Mongolia", "Ulaanbaatar - Wikipedia") == seen[0][0]  # not back yet
+    assert pick_page(seen, "", title) == seen[0][0] and pick_page([], "", "") == ""
 
 
 def test_the_magnifier_is_not_the_field():

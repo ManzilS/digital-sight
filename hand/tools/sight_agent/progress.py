@@ -287,7 +287,10 @@ def opened_field(prev: list[dict], els: list[dict]) -> int | None:
 # lower part of "Download", and was looked for in the notes of each release.
 _USUAL_PLACE = ((r"releases?|versions?|install\w*|binar\w+", (r"downloads?", r"get started")),
                 (r"team|history|mission|contact\w*|who we are", (r"about\b.*",)),
-                (r"manual|tutorials?|reference|guides?", (r"docs|documentation", r"learn|resources")))
+                (r"manual|tutorials?|reference|guides?|docs|documentation",
+                 (r"docs|documentation", r"dev(eloper)?s?", r"learn|resources")))
+# "Table of available packages, sorted by name" (CRAN), "Alphabetical Index" (MathWorld)
+_BY_NAME = re.compile(r"\b(sorted by name|alphabetical(ly)?( (index|list|listing|order))?|a ?[-\u2013] ?z( (index|list))?)\b", re.I)
 _NO_NAME = re.compile(r"^(minimi[sz]e|maximi[sz]e|close|okay?|(learn |read |see )?more|menu|search|log ?in|sign (in|up))$", re.I)
 
 
@@ -551,6 +554,7 @@ class Progress:
         self._same_names = True  # the address was read, or half of the names of the screen before are still there
         self._way_in = ""  # the control whose click opened this address
         self._same_search = 0  # looks at results that lack the wanted title, with nothing added to it
+        self._nowhere = ""  # words typed last that went into no field
         self._found = ""  # words that were just looked for in the page and found
         self._nearest: set[str] = set()  # controls named to the model as nearest to the page's name
         self._found_link = ""  # address of the link these words stand in
@@ -602,6 +606,13 @@ class Progress:
     def sent_search(self, words: str) -> None:
         """The words just typed were sent: they stay in the field, and are neither a result nor unsent."""
         self._sent_search, self._searched = True, words
+
+    def typed_nowhere(self, words: str) -> None:
+        """The words just typed are in no field. The hint said they only had to be sent, and enter sent an
+        empty search four times (CRAN)."""
+        self._nowhere = words
+        if self._acts and self._acts[-1][0] == "type":
+            self._acts[-1] = ("type", self._acts[-1][1], "NoEffect", self._acts[-1][3])
 
     def _words_left(self, els: list[dict]) -> list[tuple[int, str]]:
         return self._task_controls(els)
@@ -1275,6 +1286,25 @@ class Progress:
                 self.find_offered = name[-1].strip()
                 self.next_line = (f"{self.find_offered!r} may be much further down. Look for it in the whole page: action "
                                   f'"type" with element {body} and text "{self.find_offered}".')
+        list_name = _CALLED.search(self._task)
+        if list_name and not self._searched and re.search(r"\bopen\b", self._task, re.I) and not any(
+                re.match(rf"\W*{re.escape(list_name[1])}\b", _name(e), re.I) for e in _real(els)):
+            by_name = next(((i, _name(e)) for i, e in enumerate(els, 1) if _BY_NAME.search(_name(e))
+                            and e.get("role") != "TextLabel" and _key(_name(e)) not in {_key(w) for w in self._clicked}), None)
+            body = next((i for i, e in enumerate(els, 1) if _name(e) == "(document body)"), None)
+            if acts and acts[-1][0] == "click" and _BY_NAME.search(acts[-1][1]) and body:
+                self.find_offered = list_name[1]
+                self.next_line = (f"this list is long. Look for {list_name[1]!r} in the whole page: action \"type\" with "
+                                  f'element {body} and text "{list_name[1]}".')
+            elif by_name:
+                self.next_line = f"[{by_name[0]}] {by_name[1]!r} is a list by name, where you find {list_name[1]!r}: click it."
+        if self._nowhere:
+            field = search_field(els, self._title) or next(
+                (i for i, e in enumerate(els, 1) if e.get("role") == "TextBox" and _name(e) != "(document body)"), None)
+            if field and not holds_words(els, self._nowhere):
+                self.next_line = (f"{self._nowhere!r} stands in no field, so there is nothing to send yet. Type it again: action "
+                                  f'"type" with element {field}.')
+            self._nowhere = ""
         if self._found:
             hits = [(e.get("role") == "TextLabel", i, _name(e)) for i, e in enumerate(els, 1)
                     if not e.get("_synthetic") and re.search(rf"\b{re.escape(self._found)}\b", _name(e), re.I)]
