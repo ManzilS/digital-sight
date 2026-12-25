@@ -1004,3 +1004,40 @@ def test_the_logo_is_the_sites_name_and_no_field():
     from progress import is_site_name
     assert is_site_name(el("TextBox", "WIKIDATA"), "www.wikidata.org/wiki/Main_Page")
     assert not is_site_name(el("TextBox", "Search Wikidata"), "www.wikidata.org/wiki/Main_Page")
+
+
+def test_a_page_with_the_name_as_its_heading_is_the_end():
+    p = Progress("On the site of the LaTeX project, open the page Getting LaTeX.")
+    p.look([el("Icon", "Get", 480, 400), el("Button", "Help", 700, 400)], title="LaTeX", address="www.latex-project.org")
+    p.acted("click", "Get", "Done")
+    page = [el("Icon", "Get", 480, 400), el("TextLabel", "Getting LaTeX", 130, 500), el("TextLabel", "LaTeX is free", 130, 560)]
+    p.look(page, title="Get LaTeX", address="www.latex-project.org/get")
+    assert "finished: reply done now" in p.next_line
+    p = Progress("On the site of the LaTeX project, open the page Getting LaTeX.")
+    p.look([el("Button", "Help", 700, 400)], title="LaTeX", address="www.latex-project.org")
+    p.acted("click", "Help", "Done")
+    p.look(page, title="Help", address="www.latex-project.org/help")
+    assert "finished" not in p.next_line
+    p.acted("click", "Getting LaTeX", "NoEffect")
+    p.look(page, title="Help", address="www.latex-project.org/help")
+    assert "finished: reply done now" in p.next_line
+
+
+def test_the_logo_is_not_named_as_the_search_field():
+    from progress import search_field
+    page = [el("TextBox", "WIKIDATA", 86, 97, 200, 40), el("Icon", "Search", 302, 105, 23), el("Button", "Search", 710, 102, 68)]
+    assert search_field(page) == 1 and search_field(page, "Wikidata") is None
+    assert search_field([el("TextBox", "Douglas Adams", 86, 97, 600), page[2]], "Douglas Adams - Search results - Wikidata") == 1
+
+
+def test_the_order_is_chosen_step_by_step():
+    p = Progress('On arXiv, find the paper "Attention Is All You Need" and open its page.')
+    p.look([], title="arXiv", address="arxiv.org")
+    field, go = el("TextBox", "Attention Is All You Need", 130, 263, 600), el("Button", "Go", 800, 320, 40)
+    new, old = el("Button", "Announcement date (newest first)", 560, 320), el("Button", "Announcement date (oldest first)", 560, 350)
+    for page, said in (([field, new, go], "Search again"), ([field, new, go], "Search again"), ([field, new, go], "Click [2]"),
+                       ([field, new, old, go], "click [3]"), ([field, {**old, "bounds": new["bounds"]}, go], "click [3] to sort")):
+        p.acted("type", "Attention Is All You Need", "Done")
+        p.sent_search("Attention Is All You Need")
+        p.look(page, title="Search | arXiv", address="arxiv.org/search/?query=Attention")
+        assert said in p.next_line, p.next_line

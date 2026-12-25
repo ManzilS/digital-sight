@@ -1760,4 +1760,12 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   practice runs it would have come 308 times, each time on the right page (9 of them read as "iquery.com").
 - `check_done`: names such as "KMeans" count, and a place on a page ("#k-means") is not the page of that name.
 - Saved pages: none worse in any set, more found on real pages (held-real 393/446, E74 385). False controls 8, as before.
-- All come from failures on practice sites. Unit tests pass. Real sites pending.
+- All come from failures on practice sites. Unit tests pass.
+- First try (`6208a89`), the eight failing sites, two trials each: **13/16** (E74: 4/16). FreeBSD, scikit-learn, CERN, Creative Commons
+  and MathWorld 2/2; Wikidata and arXiv 1/2; LaTeX 0/2. On arXiv "oldest first" was chosen from the open list.
+  - **Two failures had help from the hints:** arXiv was told to open the list again after the order was chosen; Wikidata's
+    logo was named as the search field. Now the list is followed step by step (open, choose, "Go"), and the site's own name
+    is no search field.
+  - LaTeX: "Get" opened the page, whose heading "Getting LaTeX" was then clicked seven times. A page with the wanted name as
+    its heading is now the end, when the nearest name led there or a click on that heading did nothing.
+- Real sites with these: pending.

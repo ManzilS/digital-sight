@@ -60,6 +60,7 @@ _ENGINE = re.compile(r"\bGoogle Search\b|\b(at DuckDuckGo|- Bing|- Search with|Y
 _ENGINE_HOST = re.compile(r"^(www\.)?(google|bing|duckduckgo|search\.yahoo)\.[a-z.]+(?=/|$)", re.I)
 _ADDRESS_BAR = re.compile(r"\s*(ctrl ?\+ ?[lk]|alt ?\+ ?d|f6)\b", re.I)
 _NEWEST_FIRST = re.compile(r"\b(newest|latest|most recent) first\b", re.I)
+_OLDEST_FIRST = re.compile(r"\b(oldest|earliest) first\b", re.I)
 _ON_SITE = re.compile(r"^\s*(on|in|at) [^,]*,\s*", re.I)
 # "open the page Get FreeBSD", "open the Install page", "open the page of the class KMeans"
 _PAGE_NAME = re.compile(r"\bopen (?:the |its )?(?:page |section |entry )?(?:(?-i:of|about|called|named|with) )?(?:the |its )?"
@@ -375,6 +376,9 @@ def is_search_field(e: dict | None, els: list[dict], title: str = "") -> bool:
     """A field for searching: named so, on a page of results, or with "Search" beside or above it."""
     if not e:
         return False
+    site = re.split(r"\s[-|\u2013\u2014]\s", re.sub(r"\s[-\u2013\u2014] Mozilla Firefox$", "", title))[-1]
+    if _key(_name(e)) and _key(_name(e)) == _key(site):
+        return False  # the logo, left of the field: "WIKIDATA" was named as the place to type (Wikidata)
     if _FIELD_NAME.search(_name(e)) and e.get("role") != "TextLabel" and e["bounds"]["width"] >= 100:
         return True
     if e.get("role") != "TextBox" or _name(e) == "(document body)":
@@ -535,6 +539,7 @@ class Progress:
         self._way_in = ""  # the control whose click opened this address
         self._same_search = 0  # looks at results that lack the wanted title, with nothing added to it
         self._found = ""  # words that were just looked for in the page and found
+        self._nearest: set[str] = set()  # controls named to the model as nearest to the page's name
         self._found_link = ""  # address of the link these words stand in
         self._arrived: tuple[str, str] | None = None  # (address, control) when the page asked for was opened by its name
         self.find_offered = ""  # the words the model was told to look for in the page
@@ -1115,8 +1120,14 @@ class Progress:
             added = len(_key(self._searched)) > len(_key(sought)) + 2
             self._same_search += not added and not (acts and acts[-1][0] == "scroll")
             order = next(((i, _name(e)) for i, e in enumerate(els, 1) if _NEWEST_FIRST.search(_name(e))), None)
+            oldest = next(((i, _name(e)) for i, e in enumerate(els, 1) if _OLDEST_FIRST.search(_name(e))), None)
+            go = next((i for i, e in enumerate(els, 1) if re.fullmatch(r"\W*(go|apply|sort|update)\W*", _name(e), re.I)), None)
             self.next_line = (f"no result on this screen has the title {sought!r}; do not open one with a similar title. "
-                              + (f"The results are sorted by [{order[0]}] {order[1]!r}, so an older one is at the very end. Click [{order[0]}], "
+                              + (f"The list is open: click [{oldest[0]}] {oldest[1]!r}." if order and oldest else
+                                 # chosen and not sent: the hint to open the list came again (arXiv)
+                                 f"{oldest[1]!r} is chosen: now click [{go}] to sort the results." if oldest and go
+                                 and "order=" not in self._address.replace("order=-", "") else
+                                 f"The results are sorted by [{order[0]}] {order[1]!r}, so an older one is at the very end. Click [{order[0]}], "
                                  "choose the oldest first, and click the button beside it."
                                  if order and self._same_search >= 3 else
                                  "Search again" + (" with other words, or scroll down." if added
@@ -1158,9 +1169,16 @@ class Progress:
             if rest:
                 self.next_line = ("you did not find it so far. You have not tried " + ", ".join(f"[{i}] {n!r}" for i, n in rest)
                                   + ". One of them may lead there or open a menu with it.")
+        if (self._way_in and not self._arrived and acts and acts[-1][0] == "click" and not _ASKS.search(self._task)
+                and self._address != self._start_address):
+            name = _words(wanted_page(self._task))
+            head = next((_name(e) for e in _real(els) if e.get("role") == "TextLabel" and _words(_name(e)) == name), None)
+            # "Get" opened the page with the heading "Getting LaTeX", which was clicked seven times (latex-project.org)
+            if head and " " in name and (_key(self._way_in) in self._nearest or acts[-1][1:3] == (head, "NoEffect")):
+                self._arrived = (self._address, self._way_in)
         if self._arrived and self._address == self._arrived[0]:
             # "the goal is 'About CERN', the current page is 'About'": it clicked eight more times (CERN)
-            self.next_line = (f"you clicked {self._arrived[1]!r}, the name your task gives, and it opened this page: "
+            self.next_line = (f"your click on {self._arrived[1]!r} opened the page your task names, {wanted_page(self._task)!r}: "
                               f"{self._address!r}. Your task is finished: reply done now.")
         elif (not self._searched and not self.next_line and re.search(r"\bopen\b", self._task, re.I)
               and self._address and self._address == self._start_address and not _named_in(self._task, [
@@ -1168,6 +1186,7 @@ class Progress:
                   and set(_words(wanted_page(self._task)).split()) <= set(_words(_name(e)).split())])):
             near = [(i, n) for i, n in nearest_names(self._task, self._address, els)
                     if _key(n) not in {_key(w) for w in self._clicked}]
+            self._nearest |= {_key(n) for _, n in near}
             if near:
                 # "Get" leads to "Getting LaTeX"; it went to "About" (latex-project.org)
                 self.next_line = (f"nothing here is called {wanted_page(self._task)!r}. The nearest name is "
