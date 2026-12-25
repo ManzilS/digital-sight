@@ -65,6 +65,11 @@ _ON_SITE = re.compile(r"^\s*(on|in|at) [^,]*,\s*", re.I)
 # "open the page Get FreeBSD", "open the Install page", "open the page of the class KMeans"
 _PAGE_NAME = re.compile(r"\bopen (?:the |its )?(?:page |section |entry )?(?:(?-i:of|about|called|named|with) )?(?:the |its )?"
                         r"(.{3,60}?)(?: (?:page|section|entry))?\s*\.?\s*$", re.I)
+# "the package named phoenix": one word, not the first of several ("the page called All releases")
+_CALLED = re.compile(r"\b(?:named|called) ([A-Za-z][\w.-]*\w)(?= and\b|[.,]? *$|[.,] )")
+# "the English writer Douglas Adams": what tells one of two with the same name from the other
+_KIND_OF = re.compile(r"\bthe (?:[A-Z][a-z]+ )?((?!page|site|box|section|entry|item|class)[a-z]{4,}) ([A-Z]\w+(?: [A-Z]\w+)+)")
+_ARTICLE = re.compile(r"\bopen the (?:article|page|entry) (?:about|of|on|for) (?:the )?([A-Z][\w' -]+?)(?= and\b|[.,])")
 _ENDING = re.compile(r"[a-z]?(ing|s|es|ed|er|ers|ation|ations)")
 _AMOUNT = re.compile(r"\D{0,2}(\d[\d,]*\.\d\d)")
 
@@ -155,6 +160,13 @@ def near_miss(task: str, el: dict | None, els: list[dict]) -> tuple[int, str] | 
         if not inside and (f" {h} " in f" {key} " or f" {key} " in f" {h} "):
             return i, n
     return None
+
+
+def longer_name(task: str, text: str) -> str:
+    """The name the task gives, when `text` starts with a longer one made from it: "phoenix_live_view"
+    for the package named phoenix (Hex)."""
+    m = _CALLED.search(task)
+    return m[1] if m and re.match(rf"\W*{re.escape(m[1])}[_-][A-Za-z]", text, re.I) else ""
 
 
 def task_words(task: str, els: list[dict]) -> str:
@@ -536,6 +548,7 @@ class Progress:
         self._start_names: list[str] = []  # controls of the first page that were not used
         self._clicked: set[str] = set()  # labels of everything clicked so far
         self._scrolled_here = 0  # scrolls since the address changed
+        self._same_names = True  # the address was read, or half of the names of the screen before are still there
         self._way_in = ""  # the control whose click opened this address
         self._same_search = 0  # looks at results that lack the wanted title, with nothing added to it
         self._found = ""  # words that were just looked for in the page and found
@@ -613,6 +626,14 @@ class Progress:
     def check_name(self, el: dict | None) -> str | None:
         """Once per label: the click goes to a name that only resembles the one in the task."""
         hit = near_miss(self._task, el, self._prev or [])
+        name = longer_name(self._task, _name(el)) if el else ""
+        if name and not hit:
+            hit = next(((i, _name(e)) for i, e in enumerate(self._prev or [], 1) if e.get("role") != "TextBox"
+                        and re.match(rf"\W*{re.escape(name)}(?= *v?\d|\W*$)", _name(e), re.I)), None)
+            if hit and _key(_name(el)) not in self._warned:
+                self._warned.add(_key(_name(el)))
+                return (f"not clicked: you chose {_name(el)!r}, but the task says {name!r}, which is [{hit[0]}] {hit[1]!r}. "
+                        f"These are different things. Click [{hit[0]}], or repeat your click if you are sure.")
         if hit and self._searched and _key(hit[1]) == _key(self._searched):
             return None  # that is the search field with the words in it (real sites, PHP)
         if not hit or _key(_name(el)) in self._warned:
@@ -744,6 +765,26 @@ class Progress:
         elif self._on_engine():
             why = ("engine", "this is a search engine, not the site your task names. Go back to the site with action "
                              '"key" and keys "alt+left", and find it there.')
+        elif self._not_left():
+            fits = [(i, n) for i, n in self.untried(self._prev or [], limit=40)
+                    if len(n) <= 40 and _page_stems(n) & _page_stems(_ON_SITE.sub("", self._task))][:3]
+            why = ("start", "the title and address are still those of the page you started on, so no page was opened. "
+                            + ("Your click may have opened a menu, or the page is still loading. " if self._clicked else "")
+                            + ("Try " + " or ".join(f"[{i}] {n!r}" for i, n in fits) + ". " if fits else "")
+                            + "If you are sure that this is the page, reply done again.")
+        elif longer_name(self._task, self._title):
+            name = longer_name(self._task, self._title)
+            why = ("longer", f"this is the page {self._title.rsplit(' — ', 1)[0]!r}, but your task says {name!r}, which is "
+                             'something else. Go back with action "key" and keys "alt+left", and open the one with exactly '
+                             "that name.")
+        elif kind := self._other_kind():
+            why = ("kind", f"your task means the {kind[0]} {kind[1]}, but the word {kind[0]!r} is nowhere on this screen. Others "
+                           f"may have the same name. Read what this page says about it. If it is not the {kind[0]}, search "
+                           f"for {kind[1] + ' ' + kind[0]!r} and open the right one. If it is, reply done again.")
+        elif article := self._left_article():
+            why = ("article", f"your task asks to open the page about {article!r}, and this is another one: "
+                              f"{self._title.rsplit(' — ', 1)[0]!r}. Go back to it with action \"key\" and keys \"alt+left\", "
+                              "then reply done with your answer.")
         elif further := self._one_step_further():
             i, name, word = further
             why = ("further", f"your task says {word.capitalize()!r}, but this page's title and address do not. "
@@ -753,6 +794,27 @@ class Progress:
             return None
         self._done_held.add(why[0])
         return "not done yet: " + why[1]
+
+    def _not_left(self) -> bool:
+        """The task asks to open a page, and title and address are those of the first one. The menu
+        "features" was open, or the page still loading, and it was called done (SQLAlchemy, fsf.org)."""
+        return bool(not _ASKS.search(self._task) and re.search(r"\bopen\b", self._task, re.I) and self._title
+                    and self._title == self._start_title and self._address == self._start_address and self._same_names)
+
+    def _other_kind(self) -> tuple[str, str] | None:
+        """(word, name): the task says what kind of thing the name stands for, and this page has the name
+        but not that word. An American engineer was taken for the writer Douglas Adams (Wikidata)."""
+        m = _KIND_OF.search(self._task)
+        shown = " ".join([self._title] + [_name(e) for e in self._prev or []] + self._facts).lower()
+        return (m[1], m[2]) if m and m[2].lower() in shown and m[1] not in shown else None
+
+    def _left_article(self) -> str:
+        """The article the task names, when the answer was found one page further (Wikipedia)."""
+        m = _ARTICLE.search(self._task)
+        if not m or not _ASKS.search(self._task) or not self._title:
+            return ""
+        here = _stems(self._title) | dict.fromkeys(path_words(self._address), "")
+        return "" if set(_stems(m[1])) & set(here) else m[1]
 
     def _says_it(self, answer: str) -> bool:
         """The answer has the words of the element it points at: "visible as '45.17' at element 10". Held
@@ -860,6 +922,9 @@ class Progress:
         self._address = address or self._address
         prev, acts = self._prev, self._acts
         self._prev, self._acts = els, []
+        # without an address the names have to tell: "Checkboxes" opened a page of the same title (herokuapp)
+        was, now = ({_key(_name(e)) for e in _real(x or [])} - {""} for x in (prev, els))
+        self._same_names = bool(address) or not acts or len(was & now) >= 0.5 * min(len(was), len(now))
         lines: list[str] = []
         last = None
         self.leave_now = None
@@ -1191,7 +1256,18 @@ class Progress:
                 # "Get" leads to "Getting LaTeX"; it went to "About" (latex-project.org)
                 self.next_line = (f"nothing here is called {wanted_page(self._task)!r}. The nearest name is "
                                   + " or ".join(f"[{i}] {n!r}" for i, n in near) + ".")
-        if self._scrolled_here == 2 and not self.next_line and not self._bottom_reached and not self._searched:
+        kind = _KIND_OF.search(self._task)
+        if (kind and self._searched and _key(self._searched) == _key(kind[2])
+                and _SEARCH.search(self._title) and kind[1] not in " ".join(_name(e) for e in _real(els)).lower()):
+            # the first of two with this name was an engineer (Wikidata)
+            self.next_line = (f"none of these says {kind[1]!r}, and several can have the name {kind[2]!r}. Search again for "
+                              f"{kind[2] + ' ' + kind[1]!r}, or scroll down.")
+        letter = self._way_in.strip()
+        at_letter = (moved and len(letter) == 1 and letter.isalpha() and not self._searched
+                     and wanted_page(self._task)[:1].upper() == letter.upper())
+        if at_letter:
+            self.next_line = ""  # "P" of an index is the way to the entry, never the end of it
+        if (self._scrolled_here == 2 or at_letter) and not self.next_line and not self._bottom_reached and not self._searched:
             # the entry stood 14 screens down an index; it gave up after three (MathWorld)
             name = re.findall(r"(?:[A-Z][\w'-]{3,}(?: (?=[A-Z]))?)+", _ON_SITE.sub("", self._task))
             body = next((i for i, e in enumerate(els, 1) if _name(e) == "(document body)"), None)

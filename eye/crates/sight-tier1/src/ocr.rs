@@ -296,10 +296,15 @@ impl OnnxOcrEngine {
                     else {
                         return;
                     };
-                    let span = self.span_from_steps(slice, steps, classes, it.2);
+                    let item = &batch_buf[row * item_elems..(row + 1) * item_elems];
+                    let line = LinePixels {
+                        green: &item[REC_HEIGHT * bucket_w..2 * REC_HEIGHT * bucket_w],
+                        row_w: bucket_w,
+                        content_w: it.3.min(bucket_w),
+                    };
+                    let span = self.span_from_steps(slice, steps, classes, it.2, &line);
                     fresh.push((it.4, span.as_ref().map(|s| (s.text.clone(), s.confidence))));
                     if let Some(dir) = rec_dump_dir() {
-                        let item = &batch_buf[row * item_elems..(row + 1) * item_elems];
                         dump_rec_crop(dir, item, bucket_w, it.3, span.as_ref());
                     }
                     if let Some(span) = span {
@@ -356,8 +361,10 @@ impl OnnxOcrEngine {
         time_steps: usize,
         num_classes: usize,
         bounds: BoundingBox,
+        line: &LinePixels<'_>,
     ) -> Option<TextSpan> {
-        let (text, conf) = decode_ctc_greedy(slice, time_steps, num_classes, &self.charset);
+        let (mut text, conf, at) = decode_ctc_greedy(slice, time_steps, num_classes, &self.charset);
+        fix_lone_case(&mut text, &at, time_steps, line);
         let cleaned = text.trim();
         if cleaned.is_empty() || conf < 0.45 {
             None
@@ -1239,12 +1246,13 @@ pub(crate) fn decode_ctc_greedy(
     time_steps: usize,
     num_classes: usize,
     charset: &[char],
-) -> (String, f32) {
+) -> (String, f32, Vec<usize>) {
     if time_steps == 0 || num_classes < 2 || values.len() < time_steps * num_classes {
-        return (String::new(), 0.0);
+        return (String::new(), 0.0, Vec::new());
     }
 
     let mut out = String::new();
+    let mut at = Vec::new();
     let mut prev_idx = 0usize;
     let mut conf_sum = 0.0_f32;
     let mut conf_count = 0usize;
@@ -1291,6 +1299,7 @@ pub(crate) fn decode_ctc_greedy(
             };
             if let Some(ch) = ch_opt {
                 out.push(ch);
+                at.push(t);
                 conf_sum += prob;
                 conf_count += 1;
             }
@@ -1303,7 +1312,125 @@ pub(crate) fn decode_ctc_greedy(
     } else {
         0.0
     };
-    (out, mean_conf)
+    (out, mean_conf, at)
+}
+
+/// One line as the recognizer sees it: `REC_HEIGHT` rows of `row_w` values, text in the first
+/// `content_w` columns.
+struct LinePixels<'a> {
+    green: &'a [f32],
+    row_w: usize,
+    content_w: usize,
+}
+
+/// A letter standing alone whose capital has the same shape gets its case from its height: "has
+/// symbol W" was read "has symbol w" now and then. Inside a word the reader has its neighbours to
+/// go by; alone it only has the size. Nothing is changed unless the line has both tall and small
+/// letters to compare with and the letter stands on their baseline.
+fn fix_lone_case(text: &mut String, at: &[usize], time_steps: usize, line: &LinePixels<'_>) {
+    const SAME_SHAPE: &str = "cosvwxz";
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() != at.len() || time_steps == 0 || line.content_w < 8 {
+        return;
+    }
+    let joined = |i: Option<usize>| {
+        i.and_then(|i| chars.get(i))
+            .is_some_and(|c| c.is_alphanumeric() || matches!(c, '\'' | '-' | '_' | '.'))
+    };
+    let lone: Vec<usize> = (0..chars.len())
+        .filter(|&i| {
+            SAME_SHAPE.contains(chars[i].to_ascii_lowercase())
+                && !joined(i.checked_sub(1))
+                && !joined(Some(i + 1))
+        })
+        .collect();
+    if lone.is_empty() {
+        return;
+    }
+    let value = |x: usize, y: usize| line.green[y * line.row_w + x];
+    let mut all: Vec<f32> = (0..REC_HEIGHT)
+        .flat_map(|y| (0..line.content_w).map(move |x| (x, y)))
+        .map(|(x, y)| value(x, y))
+        .collect();
+    all.sort_by(f32::total_cmp);
+    let ground = all[all.len() / 2];
+    let strongest = (all[all.len() - 1] - ground).max(ground - all[0]);
+    if strongest < 0.3 {
+        return;
+    }
+    let ink = |x: usize, y: usize| (value(x, y) - ground).abs() > strongest * 0.45;
+    // First and last row with ink in the columns `x0..x1`.
+    let extent = |x0: usize, x1: usize| {
+        let has = |y: &usize| (x0..x1).any(|x| ink(x, *y));
+        Some(((0..REC_HEIGHT).find(has)?, (0..REC_HEIGHT).rev().find(has)?))
+    };
+    let step = line.row_w as f32 / time_steps as f32;
+    let centre = |i: usize| ((at[i] as f32 + 0.5) * step) as usize;
+    let around = |i: usize, reach: f32| {
+        let (c, r) = (centre(i), (step * reach).round().max(1.0) as usize);
+        extent(
+            c.saturating_sub(r).min(line.content_w),
+            (c + r).min(line.content_w),
+        )
+    };
+    let median = |mut v: Vec<usize>| {
+        v.sort_unstable();
+        (v.len() >= 2).then(|| v[v.len() / 2] as f32)
+    };
+    let of = |set: &str, reach: f32| -> Vec<(usize, usize)> {
+        (0..chars.len())
+            .filter(|i| !lone.contains(i) && set.contains(chars[*i]))
+            .filter_map(|i| around(i, reach))
+            .collect()
+    };
+    let small = of("acemnorsuvwxz", 0.5);
+    let tall = of("bdfhklABDEFHKLMNPRTU", 1.0);
+    let (Some(small_top), Some(base), Some(tall_top)) = (
+        median(small.iter().map(|e| e.0).collect()),
+        median(small.iter().map(|e| e.1).collect()),
+        median(tall.iter().map(|e| e.0).collect()),
+    ) else {
+        return;
+    };
+    let rise = small_top - tall_top;
+    if rise < 4.0 {
+        return;
+    }
+    let mut fixed = chars.clone();
+    for i in lone {
+        // The letter's own columns: from the ink next to its place to the gaps on both sides.
+        let filled = |x: usize| (0..REC_HEIGHT).any(|y| ink(x, y));
+        let c = centre(i);
+        let reach = step.ceil() as usize;
+        let Some(start) = (0..=reach)
+            .flat_map(|d| [c.saturating_sub(d), c + d])
+            .find(|&x| x < line.content_w && filled(x))
+        else {
+            continue;
+        };
+        let (mut x0, mut x1) = (start, start + 1);
+        while x0 > 0 && filled(x0 - 1) {
+            x0 -= 1;
+        }
+        while x1 < line.content_w && filled(x1) {
+            x1 += 1;
+        }
+        let Some((top, bottom)) = extent(x0, x1) else {
+            continue;
+        };
+        if x1 - x0 > REC_HEIGHT || (bottom as f32 - base).abs() > 3.0 {
+            continue; // grown together with a neighbour, or raised or lowered
+        }
+        let share = (small_top - top as f32) / rise;
+        if (0.65..=1.25).contains(&share) {
+            fixed[i] = chars[i].to_ascii_uppercase();
+        } else if (-0.25..=0.25).contains(&share) {
+            fixed[i] = chars[i].to_ascii_lowercase();
+        }
+    }
+    if fixed != chars {
+        *text = fixed.into_iter().collect();
+    }
 }
 
 // ============================================================================
@@ -2298,6 +2425,42 @@ mod tests {
     }
 
     #[test]
+    fn a_lone_letter_gets_its_case_from_its_height() {
+        // Every character is a block of 5 columns in a step of 8: tall ones start at row 8, small
+        // ones at row 18, all end at row 38.
+        let read = |text: &str, tall: &[usize], bottom: usize| {
+            let n = text.chars().count();
+            let row_w = n * 8;
+            let mut green = vec![1.0_f32; REC_HEIGHT * row_w];
+            for (i, c) in text.chars().enumerate().filter(|(_, c)| *c != ' ') {
+                let lone = c == 'w' || c == 'W';
+                let is_tall = "hbl".contains(c) || lone && tall.contains(&i);
+                let last = if lone { bottom } else { 38 };
+                for y in (if is_tall { 8 } else { 18 })..=last {
+                    for x in i * 8 + 1..i * 8 + 6 {
+                        green[y * row_w + x] = -1.0;
+                    }
+                }
+            }
+            let line = LinePixels {
+                green: &green,
+                row_w,
+                content_w: row_w,
+            };
+            let mut out = text.to_string();
+            fix_lone_case(&mut out, &(0..n).collect::<Vec<_>>(), n, &line);
+            out
+        };
+        assert_eq!(read("has symbol w (nn", &[11], 38), "has symbol W (nn");
+        assert_eq!(read("has symbol W (nn", &[], 38), "has symbol w (nn");
+        assert_eq!(read("has symbol W (nn", &[11], 38), "has symbol W (nn");
+        // raised above the line: a footnote, not a letter of it
+        assert_eq!(read("has symbol w (nn", &[11], 28), "has symbol w (nn");
+        // nothing tall to compare with
+        assert_eq!(read("nun w nn", &[4], 38), "nun w nn");
+    }
+
+    #[test]
     fn ctc_greedy_decoder_handles_both_logits_and_post_softmax_probs_with_space_token() {
         let charset = vec!['A', 'B', 'C', 'S', 'V', 'E'];
         // Raw logits test: [S, S, blank, A, V, E, E] -> "SAVE"
@@ -2308,8 +2471,9 @@ mod tests {
             logits[t * num_classes + cls] = 5.0;
         }
 
-        let (text, conf) = decode_ctc_greedy(&logits, seq.len(), num_classes, &charset);
+        let (text, conf, at) = decode_ctc_greedy(&logits, seq.len(), num_classes, &charset);
         assert_eq!(text, "SAVE");
+        assert_eq!(at, [0, 3, 4, 5]);
         assert!(conf > 0.95, "expected >0.95, got {conf}");
 
         // Post-softmax probabilities test including PaddleOCR trailing space class (charset.len() + 1 = 7):
@@ -2320,7 +2484,7 @@ mod tests {
         for (t, &cls) in prob_seq.iter().enumerate() {
             probs[t * prob_classes + cls] = 0.99;
         }
-        let (p_text, p_conf) = decode_ctc_greedy(&probs, prob_seq.len(), prob_classes, &charset);
+        let (p_text, p_conf, _) = decode_ctc_greedy(&probs, prob_seq.len(), prob_classes, &charset);
         assert_eq!(p_text, "SAVE A");
         assert!(p_conf > 0.98, "expected >0.98, got {p_conf}");
     }

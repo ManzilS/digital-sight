@@ -916,6 +916,7 @@ def test_the_right_page_is_not_held_for_other_controls():
             ("On the RFC Editor site, open the page of RFC 2616.", "RFC 2616", "rfc-editor.org/info/rfc2616", "RFC Editor"),
             ("On the EFF site, open the About page.", "About EFF", "eff.org/about", "About")):
         p = Progress(task)
+        p.look([], title="Start", address="start.org")
         p.look([el("Button", label, 40, 100)], title=title, address=address)
         assert p.check_done("This is the page.") is None, task
 
@@ -967,10 +968,12 @@ def test_the_page_opened_by_its_own_name_is_the_end():
 
 def test_a_place_on_a_page_is_not_the_page_of_that_name():
     p = Progress("In the scikit-learn documentation, open the page of the class KMeans.")
+    p.look([], title="Start", address="start.org")
     p.look([el("Button", "User Guide", 40, 100), el("Button", "kMeans", 300, 300)], title="2.3. Clustering - scikit-learn",
            address="scikit-learn.org/stable/modules/clustering.html#k-means")
     assert "[2] 'kMeans'" in p.check_done("This is the page.")
     p = Progress("In the scikit-learn documentation, open the page of the class KMeans.")
+    p.look([], title="Start", address="start.org")
     p.look([el("Button", "KMeans", 300, 300)], title="KMeans - scikit-learn",
            address="scikit-learn.org/stable/modules/generated/sklearn.cluster.KMeans.html")
     assert p.check_done("This is the page.") is None
@@ -979,8 +982,8 @@ def test_a_place_on_a_page_is_not_the_page_of_that_name():
 def test_a_long_index_is_searched_after_two_scrolls():
     body = {**el("TextBox", "(document body)", 0, 0), "_synthetic": True}
     p = Progress("On MathWorld, open the entry about the Pythagorean Theorem.")
-    p.look([body, el("Button", "P", 40, 100)], title="Letters", address="mathworld.com/letters")
-    p.acted("click", "P", "Done")
+    p.look([body, el("Button", "Entries", 40, 100)], title="Letters", address="mathworld.com/letters")
+    p.acted("click", "Entries", "Done")
     for k in range(3):
         p.look([body, *(el("Button", f"Permutation {k} {n}", 40, 100 + 40 * n) for n in range(5))], title="P",
                address="mathworld.com/letters/P.html")
@@ -1028,6 +1031,69 @@ def test_the_logo_is_not_named_as_the_search_field():
     page = [el("TextBox", "WIKIDATA", 86, 97, 200, 40), el("Icon", "Search", 302, 105, 23), el("Button", "Search", 710, 102, 68)]
     assert search_field(page) == 1 and search_field(page, "Wikidata") is None
     assert search_field([el("TextBox", "Douglas Adams", 86, 97, 600), page[2]], "Douglas Adams - Search results - Wikidata") == 1
+
+
+def test_done_on_the_first_page_is_held_once():
+    p = Progress("On the SQLAlchemy site, open the page about its key features.")
+    p.look([el("Button", "homefeatures", 80, 150)], title="SQLAlchemy")
+    p.acted("click", "homefeatures", "Done")
+    p.look([el("Button", "features", 80, 150), el("Button", "Feature Overview", 95, 240)], title="SQLAlchemy",
+           address="www.sqlalchemy.org")
+    why = p.check_done("The features page is open.")
+    assert "still those of the page you started on" in why and "'Feature Overview'" in why
+    assert p.check_done("The features page is open.") is None
+    p.acted("click", "Feature Overview", "Done")
+    p = Progress("On the SQLAlchemy site, open the page about its key features.")
+    p.look([], title="SQLAlchemy", address="www.sqlalchemy.org")
+    p.look([], title="Key Features - SQLAlchemy", address="www.sqlalchemy.org/features.html")
+    assert p.check_done("Open.") is None
+
+
+def test_a_longer_name_is_another_package():
+    p = Progress("On Hex, open the page of the package named phoenix.")
+    rows = [el("TextLabel", "phoenixv1.8.19", 210, 160), el("Button", "phoenix_live_viewv1.2.18", 210, 450)]
+    p.look([el("TextBox", "Q phoenix", 200, 110), *rows], title="Hex", address="hex.pm")
+    assert "[2] 'phoenixv1.8.19'" in p.check_name(rows[1])
+    assert p.check_name(rows[1]) is None and p.check_name(rows[0]) is None
+    p.look([el("Button", "phoenix_live_view", 100, 200)], title="phoenix_live_view | Hex", address="hex.pm/packages/phoenix_live_view")
+    assert "'phoenix'" in p.check_done("Open.")
+    p.look([el("Button", "phoenix", 100, 200)], title="phoenix | Hex", address="hex.pm/packages/phoenix")
+    assert Progress("On the Go website, open the page called All releases.").check_name(el("Button", "All-in-one")) is None
+
+
+def test_another_one_of_the_same_name_is_not_the_answer():
+    task = ("On Wikidata, find the item of the English writer Douglas Adams and find out its identifier, a Q with a number.")
+    p = Progress(task)
+    p.look([], title="Wikidata", address="www.wikidata.org")
+    p.acted("type", "search field", "Done")
+    p.sent_search("Douglas Adams")
+    p.look([el("Button", "Douglas Adams (Q28421831"), el("TextLabel", "American environmental engineer", 0, 40)],
+           title='Search results for "Douglas Adams" - Wikidata', address="www.wikidata.org/w/index.php?search=Douglas")
+    assert "'Douglas Adams writer'" in p.next_line
+    p.look([el("TextLabel", "Douglas Adams"), el("TextLabel", "American environmental engineer", 0, 40)],
+           title="Douglas Adams - Wikidata", address="www.wikidata.org/wiki/Q28421831")
+    assert "nowhere on this screen" in p.check_done("It is Q28421831.")
+    q = Progress(task)
+    q.look([el("TextLabel", "Douglas Adams"), el("TextLabel", "English science fiction writer", 0, 40)],
+           title="Douglas Adams - Wikidata", address="www.wikidata.org/wiki/Q42")
+    assert q.check_done("It is Q42.") is None
+
+
+def test_the_answer_is_given_on_the_article_the_task_names():
+    p = Progress("On this Wikipedia, open the article about Mongolia and find out the name of its capital.")
+    p.look([], title="Ulaanbaatar - Simple English Wikipedia", address="simple.wikipedia.org/wiki/Ulaanbaatar")
+    assert "'Mongolia'" in p.check_done("The capital is Ulaanbaatar.")
+    p.look([], title="Mongolia - Simple English Wikipedia", address="simple.wikipedia.org/wiki/Mongolia")
+    assert p.check_done("The capital is Ulaanbaatar.") is None
+
+
+def test_the_letter_of_an_index_is_searched_at_once():
+    p = Progress("On MathWorld, open the entry about the Pythagorean Theorem.")
+    p.look([el("Button", "P", 100, 100)], title="Alphabetical Listing", address="mathworld.wolfram.com/letters")
+    p.acted("click", "P", "Done")
+    p.look([el("Button", "(document body)", 0, 0), el("Button", "Permutation Pattern", 100, 300)],
+           title="P -- from Wolfram MathWorld", address="mathworld.wolfram.com/letters/P.html")
+    assert "'Pythagorean Theorem' may be much further down" in p.next_line, p.next_line
 
 
 def test_the_order_is_chosen_step_by_step():

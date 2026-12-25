@@ -218,6 +218,43 @@ _TUNE5 = [  # added on 2026-12-25, when the four sets above stood at 97% and the
     ("sqlalchemy_features", "https://www.sqlalchemy.org/", "On the SQLAlchemy site, open the page about its key features.",
      r"sqlalchemy\.org/features\.html", None, 10),
 ]
+_TUNE6 = [  # added on 2026-12-25, when the five sets above stood at 95% and the held-out sites at 75%
+    ("typescript_download", "https://www.typescriptlang.org/", "On the TypeScript site, open the download page.",
+     r"typescriptlang\.org/download/?$", None, 10),
+    ("archlinux_download", "https://archlinux.org/", "On the Arch Linux site, open the download page.",
+     r"archlinux\.org/download/?$", None, 10),
+    ("redis_docs", "https://redis.io/", "On the Redis site, open the Docs.", r"redis\.io/docs/(latest/?)?$", None, 10),
+    ("mariadb_about", "https://mariadb.org/", "On the site of the MariaDB Foundation, open the page About MariaDB Server.",
+     r"mariadb\.org/about/?$", None, 10),
+    ("tcl_about", "https://www.tcl-lang.org/", "On the Tcl site, open the page About Tcl/Tk.", r"tcl-lang\.org/about/?(index\.html)?$", None, 10),
+    ("vlc_features", "https://www.videolan.org/", "On the VideoLAN site, open the page about the features of VLC.",
+     r"videolan\.org/vlc/features(\.\w+)?\.html", None, 12),
+    ("audacity_download", "https://www.audacityteam.org/", "On the Audacity site, open the download page.",
+     r"audacityteam\.org/download/?", None, 10),
+    ("commons_eiffel", "https://commons.wikimedia.org/wiki/Main_Page", "On Wikimedia Commons, open the category Eiffel Tower.",
+     r"commons\.wikimedia\.org/wiki/Category:Eiffel_Tower$", None, 14),
+    ("cran_ggplot2", "https://cran.r-project.org/", "On CRAN, open the page of the package named ggplot2.",
+     r"cran\.r-project\.org/(web/packages/ggplot2(/index\.html)?|package=ggplot2)/?$", None, 16),
+    ("loc_about", "https://www.loc.gov/", "On the site of the Library of Congress, open the page About the Library.",
+     r"loc\.gov/about/?$", None, 12),
+    ("whc_list", "https://whc.unesco.org/", "On the site of the UNESCO World Heritage Centre, open the World Heritage List.",
+     r"whc\.unesco\.org/en/list/?$", None, 10),
+    ("webassembly_specs", "https://webassembly.org/", "On the WebAssembly site, open the page Specifications.",
+     r"webassembly\.org/specs/?$", None, 10),
+    ("jupyter_install", "https://jupyter.org/", "On the Jupyter site, open the page about installing Jupyter.",
+     r"jupyter\.org/install/?$", None, 10),
+    ("scipy_install", "https://scipy.org/", "On the SciPy site, open the installation page.", r"scipy\.org/install/?$", None, 10),
+    ("sympy_features", "https://www.sympy.org/en/index.html", "On the SymPy site, open the page Features.",
+     r"sympy\.org/en/features\.html", None, 10),
+    ("bipm_units", "https://www.bipm.org/en/", "On the BIPM site, open the page about the SI, the International System of Units.",
+     r"bipm\.org/en/measurement-units/?$", None, 12),
+    ("tc39_process", "https://tc39.es/", "On the TC39 site, open the document about the TC39 process.",
+     r"tc39\.es/process-document/?$", None, 12),
+    ("graphviz_gallery", "https://graphviz.org/", "On the Graphviz site, open the Gallery.", r"graphviz\.org/gallery/?$", None, 10),
+    ("sagemath_tour", "https://www.sagemath.org/", "On the SageMath site, open the Tour.", r"sagemath\.org/tour\.html", None, 12),
+    ("euler_fibonacci", "https://projecteuler.net/", "On Project Euler, open the problem Even Fibonacci Numbers.",
+     r"projecteuler\.net/problem=2$", None, 12),
+]
 _HOLDOUT = [
     ("wiktionary_word", "https://en.wiktionary.org/wiki/Wiktionary:Main_Page",
      "On Wiktionary, open the entry of the word serendipity.", r"wiktionary\.org/wiki/serendipity", None, 12),
@@ -244,7 +281,7 @@ _HOLDOUT = [
     ("weather_glossary", "https://www.weather.gov/",
      "On the National Weather Service site, open the Glossary.", r"glossary", None, 14),
 ]
-SETS = {"tune": _TUNE, "tune2": _TUNE2, "tune3": _TUNE3, "tune4": _TUNE4, "tune5": _TUNE5, "holdout": _HOLDOUT}
+SETS = {"tune": _TUNE, "tune2": _TUNE2, "tune3": _TUNE3, "tune4": _TUNE4, "tune5": _TUNE5, "tune6": _TUNE6, "holdout": _HOLDOUT}
 
 
 def make_check(page: str | None, answer: str | None):

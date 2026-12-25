@@ -193,7 +193,9 @@ def look_at(rig) -> dict:
     obs = rig.observe()
     if getattr(rig, "chrome_h", 0) != LIVE_CHROME_H:
         return drop_browser_chrome(obs)
-    return {**drop_status_bubble(drop_browser_chrome(obs, LIVE_CHROME_H)), "address": address_of(obs)}
+    return {**drop_status_bubble(drop_browser_chrome(obs, LIVE_CHROME_H)), "address": address_of(obs),
+            "address_parts": [e for e in obs.get("elements", []) if 40 <= e["bounds"]["y"] + e["bounds"]["height"] / 2 <= 90
+                              and 200 <= e["bounds"]["x"] <= 850]}
 
 
 def address_of(obs: dict) -> str:
@@ -619,6 +621,9 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     "thought": thought if b_idx == 0 else "",
                     "frame": f"{stem}_s{step:02d}.jpg",
                 }
+                if live and not address and b_idx == 0:
+                    # 28 of 617 frames had no address though it stood there: what was read in its place
+                    entry["address_unread"] = [[x.get("role"), x.get("label"), round(x["bounds"]["x"])] for x in obs.get("address_parts", [])]
                 if progress.leave_now:
                     entry["by_harness"] = "left a dead screen"
                 wait = progress.check_done(thought) if a == "done" else None

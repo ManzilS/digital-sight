@@ -1768,4 +1768,29 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
     is no search field.
   - LaTeX: "Get" opened the page, whose heading "Getting LaTeX" was then clicked seven times. A page with the wanted name as
     its heading is now the end, when the nearest name led there or a click on that heading did nothing.
+- **Result (`abb645e`), all real sites, two trials each: practice 158/166 (95%)**: tune 23/24, tune2 24/24, tune3 40/40, tune4
+  34/38, tune5 37/40. The first four sets: 121/126 (E74: 122/126), so no gain there. tune5 went from 32/40 to 37/40, but it
+  was tuned on, so 37 is no first-try score. **Held out: 15/20 (75%, CI 53-89), the same as E73.**
+  - LaTeX and arXiv, open after the first try, pass 2/2.
+  - Failed: Wikidata 0/2; SQLAlchemy, fsf.org, Hex, MathWorld, simple Wikipedia and Wikipedia (tungsten) 1/2 each.
+
+### E76 - "Done" is checked against the page (harness); the case of lone letters (eye)
+
+- Causes of E75's eight failures: "done" on the first page with a menu open or the next page still loading (SQLAlchemy,
+  fsf.org); another thing of the same or a longer name (Wikidata: an American engineer for the English writer, 2x; Hex:
+  "phoenix_live_view" for "phoenix"); the answer given one page past the article asked for (simple Wikipedia); an index not
+  searched (MathWorld); "W" read as "w" (tungsten).
+- Harness, each said once: "done" is held when title and address are still the first page's, when the title is a longer
+  name than the task's, when the kind of thing the task gives ("writer") is nowhere on the page, when the answer is given
+  on another page than the article named. A click on a longer name is held when the exact one is on screen. Results without
+  the kind word: search again with it. A letter of an index: look for the entry in the whole page at once.
+- Replayed on all 1,125 accepted "done" of the practice runs: 15 held where the run failed, 1 where it was right. The first
+  version held 6 right ones, all where the address was not read; there the names on screen now have to be mostly the same.
+- The address was not read in 28 of 617 frames though it stood there. The saved pictures are read correctly, so the cause is
+  not known; what was read in its place is now written to the transcript.
+- Eye, `fix_lone_case`: a letter standing alone whose capital has the same shape (c o s v w x z) gets its case from its
+  height, measured against the tall and small letters of its line. Drawn lines with a lone letter, eight fonts, 13 to 20 px:
+  wrong case 9 of 273 before, 2 after; other random lines, not looked at before: 10 of 275 before, 0 after.
+- New set `tune6`: 20 sites, addresses checked beforehand, none in another set. Its first run is a first-try score.
+- Saved pages: nothing better or worse in any set (held-real 393/446), false controls 8, tick boxes 60/60. Unit tests pass.
 - Real sites with these: pending.
