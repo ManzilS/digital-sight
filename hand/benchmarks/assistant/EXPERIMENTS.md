@@ -1639,4 +1639,24 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - Open: bank 104. The saved frame alone is read without fault, so the old row stayed when the eye updated a changing
   screen. The model preferring "Trailrunner 2 Pro" to "Trailrunner 2".
 - Evidence: unit tests. Saved pages unchanged (tuning 431/512 named, held out 311/415, ticked boxes 60/60, false
-  controls 8). Real sites and own pages (new unseen seeds 106-110): pending.
+  controls 8).
+- **Result (`77a87db`), real sites:** practice 105/114: tune 11/12, tune2 22/24, tune3 36/40, tune4 36/38.
+  **Held out 14/20 (70%, CI 48-85)**; E68 13/20, E65 16/20: no difference that could be told from chance.
+  PHP, Apache and the Free Software Foundation now pass 2/2. Failed: Go 0/2, Creative Commons 0/2, one each of
+  MathWorld, arXiv, Wikiquote, Simple Wikipedia, Wikipedia.
+- **Own pages:** development 56/60, tuned flights 5/5, **unseen 106-110 56/60** (E68, other seeds: 56/60). The wrong
+  order in the returns task is 4 of the 8 failures.
+- **Harm done by E70:** not typing at "(document body)" cost the Wikipedia task: the search field was not seen, only its
+  signs, the page itself was listed as a TextBox, and the model tried it ten times. Fixed in E71.
+- During the tuned flights the harness was changed to `790939d` (pause key only, the agent is the same) and paused
+  twice as a check of the key.
+
+### E71 - The page is no text field, "Download" before "Get Started", controls never tried (harness)
+
+- On real sites the page itself is listed as `Page "(document body)"`, not as a TextBox. Words typed at it go into the
+  search field when one can be found (`try_search_fields`), else the step is held as in E70.
+- `usual_place` took the first control on the page, "Get Started", though "Download" was there too (Go): the likeliest
+  place now comes first.
+- After four looks at the first page without result, the controls of that page never clicked are named: the menu "What We
+  Do" of Creative Commons was not opened in any trial.
+- All three come from failures on practice sites. Evidence so far: unit tests. Real sites: pending.

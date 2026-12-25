@@ -521,6 +521,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
             formatted = wb.mark_dead_clicks(formatted, dead)
             formatted, gone_rows = progress.compared_rows(formatted, els)
             formatted = progress.by_price(formatted)
+            if live:  # called a TextBox, it was taken for the search field and typed into 10 times (Wikipedia)
+                formatted = formatted.replace('TextBox "(document body)"', 'Page "(document body)"')
             prev_els, last_click = els, None
             _save_frame(wb, rig, frames_dir / f"{stem}_s{step:02d}.jpg")
             hint = tracker.hint()
@@ -660,6 +662,21 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 if a == "key":
                     req["keys"] = act_item.get("keys") or ""
                 wait, why = (progress.check_consent(e) if a in ("click", "double_click") else None), "gives consent"
+                if live and a == "type" and e and e.get("label") == "(document body)" and "@" not in req["text"]:
+                    # the field itself was not seen, only its sign or its button "Search" (Wikipedia)
+                    words = req["text"]
+                    wb.focus_window(hwnd)
+                    if words and try_search_fields(wb, rig, guard, words, els, title, e, entry):
+                        res = rig.act({"do": "key", "keys": "enter", "timeout_ms": 3000, "window": guard}) or {}
+                        entry["hand_status"], entry["search_sent"] = "Done", res.get("status")
+                        last = f"Done: {words!r} was typed into the search field and sent with enter"
+                        history.append(f"type {words!r} -> Done")
+                        leaving = title
+                        progress.acted("type", words, "Done")
+                        progress.sent_search(words)
+                        run["actions"].append(entry)
+                        log(entry)
+                        break
                 if not wait and live and a == "type" and e and e.get("label") == "(document body)":
                     # selected the whole page and scrolled away from the search sign (MathWorld, 14 times)
                     wait, why = ("not typed: '(document body)' is the page itself and no field. Click the search sign or a "

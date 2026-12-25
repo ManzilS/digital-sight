@@ -257,9 +257,9 @@ def opened_field(prev: list[dict], els: list[dict]) -> int | None:
 
 # Where sites keep things, for a page that was not found by its name: "All releases" of Go is the
 # lower part of "Download", and was looked for in the notes of each release.
-_USUAL_PLACE = ((r"releases?|versions?|install\w*|binar\w+", r"downloads?|get started"),
-                (r"team|history|mission|contact\w*|who we are", r"about\b.*"),
-                (r"manual|tutorials?|reference|guides?", r"docs|documentation|learn|resources"))
+_USUAL_PLACE = ((r"releases?|versions?|install\w*|binar\w+", (r"downloads?", r"get started")),
+                (r"team|history|mission|contact\w*|who we are", (r"about\b.*",)),
+                (r"manual|tutorials?|reference|guides?", (r"docs|documentation", r"learn|resources")))
 _NO_NAME = re.compile(r"^(minimi[sz]e|maximi[sz]e|close|okay?|(learn |read |see )?more|menu|search|log ?in|sign (in|up))$", re.I)
 
 
@@ -268,9 +268,10 @@ _FOOT = re.compile(r"\b(licen[sc](es?|ing)|privacy|legal|terms|imprint|careers?|
 
 def usual_place(task: str, names: list[str]) -> str | None:
     """The control among `names` behind which a site mostly keeps what the task asks for."""
-    for asked, place in _USUAL_PLACE:
+    for asked, places in _USUAL_PLACE:
         if re.search(rf"\b({asked})\b", task, re.I):
-            return next((n for n in names if re.fullmatch(rf"\W*({place})\W*", n, re.I)), None)
+            # the likeliest place first: "Get Started" stood before "Download" on go.dev and was named
+            return next((n for place in places for n in names if re.fullmatch(rf"\W*({place})\W*", n, re.I)), None)
     return None
 
 
@@ -483,6 +484,7 @@ class Progress:
         self._last_title = ""
         self._looks: list[str] = []  # the address at each look
         self._start_names: list[str] = []  # controls of the first page that were not used
+        self._clicked: set[str] = set()  # labels of everything clicked so far
         self._scrolled_here = 0  # scrolls since the address changed
         self._way_in = ""  # the control whose click opened this address
         self._dead_spots: list[dict] = []  # elements whose click did nothing on this address
@@ -494,6 +496,8 @@ class Progress:
         if el and action == "click" and status == "NoEffect":
             self._dead_spots.append(el)
         self._acts.append((action, label or "", status, amount or 0))
+        if action == "click" and label:
+            self._clicked.add(label)
         if self._prev is not None and label and action in ("click", "double_click"):
             self._screen(self._prev)[1].add(_key(label))
 
@@ -982,6 +986,16 @@ class Progress:
                 "If you do not find it here: the first page also had " + ", ".join(repr(n) for n in self._start_names[:12])
                 + (f". Sites mostly keep that under {place!r}. Go back" if place else ". One of them may lead there. Go back")
                 + f" with action \"key\" and keys \"alt+left\" until you are at {self._start_address!r}.")
+        elif (len(self._looks) >= 4 and self._address and self._address == self._start_address and not self.next_line
+              and re.search(r"\bopen\b", self._task, re.I)):
+            # the logo and the end of the page were tried by turns, the menu "What We Do" never (Creative Commons)
+            unused = {_key(n) for n in self._start_names}
+            rest = [(i, _name(e)) for i, e in enumerate(els, 1)
+                    if _key(_name(e)) in unused and e.get("role") != "TextBox"
+                    and _key(_name(e)) not in {_key(w) for w in self._clicked}][:6]
+            if rest:
+                self.next_line = ("you did not find it so far. You have not tried " + ", ".join(f"[{i}] {n!r}" for i, n in rest)
+                                  + ". One of them may lead there or open a menu with it.")
         if self._scrolled_here >= 3 and self._way_in and not self.next_line:
             # nine scrolls on the page of a picture that was opened by mistake (Wikipedia)
             self.next_line = (f"you scrolled {self._scrolled_here} times on the page that {self._way_in!r} opened. If it does "

@@ -774,3 +774,20 @@ def test_a_page_not_found_by_its_name_is_looked_for_in_its_usual_place():
     p.acted("key", "alt+left", "Done")
     p.look(home, title="Go", address="go.dev")
     assert "click [3]" in p.next_line
+
+
+def test_download_comes_before_get_started_for_releases():
+    from progress import usual_place
+    assert usual_place("open the page called All releases", ["Why Go", "Get Started", "Download"]) == "Download"
+    assert usual_place("open the page called All releases", ["Get Started"]) == "Get Started"
+
+
+def test_controls_of_the_first_page_never_clicked_are_named():
+    home = [el("Button", "creative commons", 60, 130), el("Button", "What We Do", 560, 130), el("Button", "Support Us", 780, 130),
+            el("TextLabel", "It's our birthday month!", 120, 300)]
+    p = Progress("On the Creative Commons site, open the page about the CC licenses.")
+    p.look(home, title="Creative Commons", address="creativecommons.org")
+    for label in ("Support Us", "creative commons", "creative commons", "Support Us"):
+        p.acted("click", label, "Done")
+        p.look(home, title="Creative Commons", address="creativecommons.org")
+    assert "'What We Do'" in p.next_line and "Support Us" not in p.next_line
