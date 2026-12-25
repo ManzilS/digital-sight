@@ -55,6 +55,7 @@ _FIELD_NAME = re.compile(r"^\W*\w?\W*(quick )?s?earch|\bto search\b|^\W*(find an
 _NOTHING_FOUND = re.compile(r"\bno (\w+ ){0,3}(match|results?|found)|\b[0O] results\b|\bnothing (was )?found\b"
                             r"|\bdid not match\b", re.I)
 _POINTS_AT = re.compile(r"\b(label|element|text|row|item|box|field|button|icon|link)s?\b[^.\d]{0,12}\d+", re.I)
+_ASKS_PRICE = re.compile(r"\b(price|cost|costs|how much)\b", re.I)
 _AMOUNT = re.compile(r"\D{0,2}(\d[\d,]*\.\d\d)")
 
 
@@ -662,7 +663,9 @@ class Progress:
         """The answer has the words of the element it points at: "visible as '45.17' at element 10". Held
         back, it lost the price the second time (real sites, books)."""
         rest = _POINTS_AT.sub(" ", answer)
-        said, asked = set(re.findall(r"[^\W_]+(?:[.,:]\d+)*", rest.lower())), set(re.findall(r"\w+", self._task.lower()))
+        # names and figures only: "the capital city in element 77" shares "city" with that line (Wikipedia)
+        said = {w.lower() for k, w in enumerate(re.findall(r"[^\W_]+(?:[.,:]\d+)*", rest)) if w[0].isdigit() or k and w[0].isupper()}
+        asked = set(re.findall(r"\w+", self._task.lower()))
         for m in re.finditer(r"\d+", " ".join(m[0] for m in re.finditer(
                 r"\b(?:label|element|text|row|item|box|field|button|icon|link)s?\b[^.\d]{0,12}\d+(?:(?:,| and| or)+ *\d+)*", answer, re.I))):
             i = int(m[0]) - 1
@@ -1082,7 +1085,10 @@ class Progress:
 
     def _priced(self, els: list[dict], acts: list, prev: list[dict] | None) -> list[str]:
         if not _CHEAPEST.search(self._task):
-            return []
+            # names and prices stand in two rows of the list; the price of the fourth book was given for the first
+            cards = priced_items(els) if _ASKS.search(self._task) and _ASKS_PRICE.search(self._task) else []
+            return ["Prices on this screen, each with the text right above it: "
+                    + " | ".join(f"{n!r} {p:.2f}" for n, p, _ in cards[:12]) + "."] if cards else []
         if prev is not None and any(a[0] != "scroll" for a in acts) and same_place_share(prev, els) < 0.5:
             self._items = {}
         for name, price, _ in priced_items(els):

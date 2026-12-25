@@ -868,3 +868,17 @@ def test_words_of_the_foot_are_looked_for_in_the_whole_page():
     p.found("licenses")
     p.look([page[1], el("Button", "About CC Licenses", 60, 400)], title="CC blog", address="cc.org/blog")
     assert "[2] 'About CC Licenses'" in p.next_line
+
+
+def test_an_everyday_word_shared_with_the_element_is_no_answer():
+    p = Progress("On this Wikipedia, open the article about Mongolia and find out the name of its capital.")
+    p.look([el("TextLabel", "Ulaanbaatar is the capital city", 40, 100, 300)])
+    assert p.check_done("I found the name of Mongolia's capital city in element 1.")
+
+
+def test_each_price_is_told_with_its_item():
+    page = [el("TextLabel", n, 100 + 200 * i, 730) for i, n in enumerate(("It's Only the Himalayas", "Full Moon", "See America"))]
+    page += [el("TextLabel", n, 100 + 200 * i, 775) for i, n in enumerate(("45.17", "49.43", "48.87"))]
+    said = Progress("Find out the price of the book It's Only the Himalayas.").look(page)[0]
+    assert "\"It's Only the Himalayas\" 45.17" in said and "'Full Moon' 49.43" in said
+    assert "Prices on this screen" not in Progress("Open the Travel category.").look(page)[0]

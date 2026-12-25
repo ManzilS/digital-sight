@@ -1704,4 +1704,10 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - A cookie window without a button to refuse: "Save preferences" is named, only while no box in sight is seen to be on;
   else "Manage your settings". "Accept all" is no longer listed among the controls not used yet.
 - The usual place ("Download" for releases) is named after three looks at the first page, not five.
-- All come from failures on practice sites. Evidence so far: unit tests. Real sites: pending.
+- All come from failures on practice sites. Unit tests pass.
+- First try (`56852af`), two trials each: Creative Commons, Go and Ubuntu 2/2; books (price) and Simple Wikipedia 1/2.
+  - Books: the price of the fourth book was given for the first; names and prices stand in separate rows of the list.
+    Now each price is told with the text right above it when the task asks for a price.
+  - Simple Wikipedia: "the capital city in element 77" was accepted because the line has "city" too. Now only names and
+    figures count as the answer.
+- With these two: real sites pending.
