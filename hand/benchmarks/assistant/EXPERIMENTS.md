@@ -1812,4 +1812,12 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - Left out on purpose: typing addresses such as "package=ggplot2" into the address bar. Real use could allow it, but the score would
   then no longer say how well pages are seen and used.
 - Unit tests pass.
-- Real sites with these: pending.
+- **Result (`e6f39c4`), 2 tries per site:** practice 197/206 (96%): tune 24/24, tune2 24/24, tune3 40/40, tune4 36/38, tune5 38/40,
+  tune6 35/40. The first five sets: 162/166 (E75: 158/166). tune6 did not move (35/40 before, 35/40 now).
+- **Held out: 12/20 (60%, CI 39-78)**, after 15/20 in E73 and E75 and 14/20 in E70. Ten sites are too few to say it got worse, but
+  four measurements show no gain while practice rose from 105/114 to 197/206 (the sets grew too). The practice score is
+  therefore no estimate for unseen sites. Only the total was read, so the cause of the drop is not known.
+- The fixes aimed at Redis and CRAN are not shown to work: retry 1/2 each, full run Redis 1/2, CRAN 0/2. Redis: "Resources" is still
+  opened first. CRAN: the words are still typed at the page and the wrong element ("gplot2") is clicked.
+- Library of Congress: 2/2 in the retry, 0/2 in the full run. Simple Wikipedia: 1/2 in the retry, 1/2 in the full run.
+- Other failures: USGS 1/2 ("Who We Are" taken for "About Us"), Wikidata 1/2 (Q28421831, another Douglas Adams), Apache 1/2.
