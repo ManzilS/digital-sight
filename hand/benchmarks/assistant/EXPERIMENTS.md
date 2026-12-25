@@ -1833,6 +1833,24 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - Fault found: a scroll of the page itself was refused as Stale while the page moved, up to five steps in a row (MariaDB); once each
   on Library of Congress. In the small model's 698 practice steps 3 of 50 scrolls. Now the page is scrolled without a place then;
   clicks and scrolls inside lists are still refused.
-- Unit tests pass (155). Real sites with this: pending.
+- Unit tests pass (155). Real sites with this (`2e72f75`): MariaDB 2/2 with the small
+  model, still 0/2 with the 12B model, so the fix did not solve its case.
 - New set `tune7`: 39 sites, no address used in another set. Taken from a list of 56 when both pages load for a script; so sites
   behind a bot check are missing, and its score says nothing about those. All tasks are "open this page". First run: a first-try score.
+- **Result, the 39 new sites on their first try: 67/78 as scored (86%, CI 76-92), 69/78 (88%) as corrected.** 32 of 39 sites 2/2.
+  First tries on new sites so far: tune5 32/40, tune6 35/40, tune7 69/78: no trend that the numbers can show.
+- Correction: both ImageMagick runs ended on the download page (`/download/#gsc.tab=0`); my check did not allow the "#" part.
+
+### E79 - Cookie windows that block the page, consent in other words, "Back" on a site (harness)
+
+- **Cause seen on several sites:** a cookie window covers the page and every click behind it is lost. Natural History Museum 0/2
+  (ten clicks each), Royal Society 1/2 (the try that refused cookies passed). Now a click without effect while such a window is open
+  names the control that refuses. In today's practice runs it would have spoken in 12 runs on 4 sites, 8 of them passed anyway.
+- **Gap in the consent guard:** it knew only names that begin with "Accept" and the like, not "Yes, accept all". In 3,462 practice
+  clicks none was on such a button. Twice "OK" was clicked on the LaTeX site under "This website uses cookies"; this is now held
+  too. Held-out runs were not looked at, so for those it is not known.
+- "No, rather not" (Rijksmuseum) is known as a refusal.
+- Wikisource: a dead page was to be left with "Back", which was a sign of the text editor, nine times. On sites the browser's own
+  way back (alt+left) is named now.
+- Not fixed: Kotlin 0/2 ("Docs" only opens a menu, the page is behind "Language guide"), GNOME Foundation 0/2, Rijksmuseum 1/2.
+- Unit tests pass (158). Real sites with these: pending.

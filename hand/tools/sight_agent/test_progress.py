@@ -1135,3 +1135,44 @@ def test_the_order_is_chosen_step_by_step():
         p.sent_search("Attention Is All You Need")
         p.look(page, title="Search | arXiv", address="arxiv.org/search/?query=Attention")
         assert said in p.next_line, p.next_line
+
+
+def test_consent_in_other_words():
+    p = Progress("On the site of the Natural History Museum, open the page Visit.")
+    page = [el("TextLabel", "We use cookies to give you the best online experience", 20, 700),
+            el("Button", "Manage my preferences", 900, 700), el("Button", "Yes, accept all", 900, 760), el("Icon", "OK", 900, 800)]
+    p.look(page, title="NHM", address="www.nhm.ac.uk")
+    assert "[2]" in p.check_consent(page[2]) and "[2]" in p.check_consent(page[3])
+    assert p.check_consent(page[1]) is None
+    q = Progress("Save the file.")
+    q.look([el("Button", "OK", 0, 0), el("TextLabel", "Read our privacy policy", 0, 50)])
+    assert q.check_consent(el("Button", "OK")) is None
+
+
+def test_a_cookie_window_that_blocks_the_page_is_answered_first():
+    p = Progress("On the site of the Royal Society, open the page About us.")
+    page = [el("Button", "About us", 860, 160), el("TextLabel", "Your choice regarding cookies on this site", 30, 700),
+            el("Button", "Reject all cookies", 850, 700), el("Button", "Accept all cookies", 700, 760)]
+    p.look(page, title="Royal Society", address="royalsociety.org")
+    p.acted("click", "About us", "NoEffect")
+    p.look(page, title="Royal Society", address="royalsociety.org")
+    assert "[3] 'Reject all cookies'" in p.next_line
+    r = Progress("On the site of the Rijksmuseum, open the page about visiting the museum.")
+    page = [el("Button", "Menu", 20, 160), el("TextLabel", "The Rijksmuseum uses cookies.", 30, 400),
+            el("Button", "Accept", 60, 500), el("Button", "No, rather not", 160, 500)]
+    r.look(page, title="Rijks", address="www.rijksmuseum.nl/en")
+    r.acted("click", "Menu", "NoEffect")
+    r.look(page, title="Rijks", address="www.rijksmuseum.nl/en")
+    assert "[4] 'No, rather not'" in r.next_line
+
+
+def test_a_dead_page_of_a_site_is_left_with_the_browser():
+    p = Progress("On Wikisource, open the poem The Raven by Edgar Allan Poe.")
+    p.look([el("Button", "Contents", 20, 160)], title="Wikisource", address="en.wikisource.org/wiki/Main_Page")
+    page = [el("Icon", "Back", 150, 567), el("Button", "Talk", 700, 100)]
+    p.acted("click", "Contents", "Done")
+    p.look(page, title="Creating", address="en.wikisource.org/w/index.php")
+    for name in ("Talk", "Search"):
+        p.acted("click", name, "NoEffect")
+        lines = p.look(page, title="Creating", address="en.wikisource.org/w/index.php")
+    assert "alt+left" in p.next_line and p.leave_now is None and "'Back'" not in str(lines)

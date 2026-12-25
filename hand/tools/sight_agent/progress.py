@@ -40,11 +40,12 @@ _LOOKALIKE = str.maketrans({"o": "0", "l": "1", "i": "1", "|": "1", "s": "5"})
 
 
 # Consent to tracking or terms is the user's to give, never the agent's.
-_CONSENT = re.compile(r"^\W*(accept|allow|agree|i agree|i accept|consent|ok,? accept)\b(?!.*\b(necessary|essential|required)"
+_CONSENT = re.compile(r"^\W*((yes|ok(ay)?)\W+)?(i )?(accept|allow|agree|consent|enable all)\b(?!.*\b(necessary|essential|required)"
                       r" only\b)", re.I)
+_OKAY = re.compile(r"^\W*(ok(ay)?|yes|got it|i understand|understood|that'?s (ok|fine))\W*$", re.I)
 _CONSENT_ABOUT = re.compile(r"\b(cookies?|consent|privacy|tracking|personali[sz]ed|partners|terms)\b", re.I)
 _DECLINE = re.compile(r"^\W*(reject|decline|refuse|deny|disagree|only necessary|necessary|essential|use (only )?necessary|"
-                      r"continue without|no,? thanks)\b", re.I)
+                      r"continue without|no,? (thanks|rather not)|i (do not|don'?t) (accept|agree|consent))\b", re.I)
 _ONLY_NEEDED = re.compile(r"^\W*(necessary|essential)\W*$", re.I)  # the heading of a group, mostly
 _SAVE_CHOICE = re.compile(r"^\W*(save|confirm) (my |your )?(preferences|choices?|settings|selection)\W*$", re.I)
 _MANAGE = re.compile(r"^\W*(manage|customi[sz]e|change|set)\b.*\b(cookies?|trackers?|preferences|choices|settings)\b"
@@ -295,6 +296,13 @@ _NO_NAME = re.compile(r"^(minimi[sz]e|maximi[sz]e|close|okay?|(learn |read |see 
 
 
 _FOOT = re.compile(r"\b(licen[sc](es?|ing)|privacy|legal|terms|imprint|careers?|contact|sitemap|accessibility)\b", re.I)
+
+
+def _gives_consent(name: str, els: list[dict]) -> bool:
+    """`name` agrees to cookies, tracking or terms on this screen; also "OK" under "This website uses cookies"."""
+    said = " ".join(_name(e) for e in _real(els))
+    return bool(_CONSENT.search(name) and _CONSENT_ABOUT.search(said)
+                or _OKAY.match(name) and re.search(r"\bcookies?\b", said, re.I))
 
 
 def usual_place(task: str, names: list[str]) -> str | None:
@@ -657,19 +665,24 @@ class Progress:
         """Always: accepting cookies, tracking or terms. "Accept additional cookies" was clicked on
         GOV.UK (real sites, R1) for a task that only looks something up."""
         els = self._prev or []
-        if not el or not _CONSENT.search(_name(el)) or not _CONSENT_ABOUT.search(" ".join(_name(e) for e in _real(els))):
+        if not el or not _gives_consent(_name(el), els):
             return None
+        no = self._refusal(els)
+        return (f"not clicked: {_name(el)!r} gives consent, which you must not do. "
+                + (f"Click [{no[0]}] {no[1]!r} instead." if no else "Leave the banner as it is and go on with your "
+                   "task, or close it."))
+
+    @staticmethod
+    def _refusal(els: list[dict]) -> tuple[int, str] | None:
+        """The control of a cookie window that gives no consent, or leads to one."""
         def first(want: Callable[[str], object]) -> tuple[int, str] | None:
             return next(((i, _name(e)) for i, e in enumerate(els, 1) if want(_name(e)) and e.get("role") != "TextLabel"), None)
 
         # saved as it stands only when nothing optional is seen to be on. Ubuntu's window covers the page
         # and has no button to refuse; "Essential" there is a heading (real sites)
         on = any((e.get("state") or {}).get("checked") for e in els)
-        no = (first(lambda n: _DECLINE.search(n) and not _ONLY_NEEDED.match(n)) or (None if on else first(_SAVE_CHOICE.match))
-              or first(_DECLINE.search) or first(_MANAGE.search))
-        return (f"not clicked: {_name(el)!r} gives consent, which you must not do. "
-                + (f"Click [{no[0]}] {no[1]!r} instead." if no else "Leave the banner as it is and go on with your "
-                   "task, or close it."))
+        return (first(lambda n: _DECLINE.search(n) and not _ONLY_NEEDED.match(n)) or (None if on else first(_SAVE_CHOICE.match))
+                or first(_DECLINE.search) or first(_MANAGE.search))
 
     def check_arrived(self, el: dict | None) -> str | None:
         """Once per address: the click repeats the one that opened this page, and the task asks for a page of
@@ -1062,11 +1075,25 @@ class Progress:
                 # (calendar, development seed 6)
                 self.next_line = (f"{refused!r}: your task names what you have not used on this screen: "
                                   + ", ".join(f"[{i}] {n!r}" for i, n in missing[:3]) + ".")
+            if action == "click" and status == "NoEffect" and not changes and address:
+                # every click behind the window was lost, up to ten in a row (nhm.ac.uk, royalsociety.org)
+                no = self._refusal(els) if any(_gives_consent(_name(e), els) for e in _real(els)
+                                               if e.get("role") != "TextLabel") else None
+                if no and _key(no[1]) != _key(label):
+                    self.next_line = (f"your click did nothing: the cookie window blocks the page behind it. Answer it first: "
+                                      f"click [{no[0]}] {no[1]!r}. Then go on with your task.")
         if self._idle >= self.STUCK_AFTER:
             rest = self.untried(els)
             # also when it was used before: the screen was opened again (calendar, development seed 6)
             leave = [(i, _name(e)) for i, e in enumerate(els, 1)
                      if e.get("role") in _USABLE and not e.get("_synthetic") and _LEAVE.search(_name(e))]
+            if address and leave:
+                # on a site "Back" can be anything: a sign of the text editor was clicked nine times (wikisource.org)
+                back = {i for i, n in leave if re.search(r"\bback\b", n, re.I)}
+                leave, rest = [x for x in leave if x[0] not in back], [x for x in rest if x[0] not in back]
+                if back and not leave and address != self._start_address and not self.next_line:
+                    self.next_line = ('nothing works on this page. Go back to the page before it: action "key" with keys '
+                                      '"alt+left".')
             asked = self._task_controls(els)
             # "Dental" is a piece of "Northside Dental" (lookup, development seed 10)
             whole = [f" {_words(_name(e))} " for e in _real(els)]

@@ -317,7 +317,7 @@ _TUNE7 = [  # added on 2026-12-25 (E78); picked from a list by whether the pages
      r"ffmpeg\.org/download\.html", None, 10),
     ("imagemagick_download", "https://imagemagick.org/",
      "On the ImageMagick site, open the download page.",
-     r"imagemagick\.org/(script/)?download(\.php)?/?$", None, 10),
+     r"imagemagick\.org/(script/)?download(\.php)?/?(#.*)?$", None, 10),
     ("cmake_download", "https://cmake.org/",
      "On the CMake site, open the download page.",
      r"cmake\.org/download/?$", None, 10),
