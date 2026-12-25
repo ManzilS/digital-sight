@@ -1597,4 +1597,22 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   control is named under which sites mostly keep it (releases and versions under Download, history and team under
   About, manuals under Docs). This is general knowledge put into the harness, prompted by one tuning task: its worth
   on other sites is not shown by that task. "go.dev/#" is the same address as "go.dev".
-- Evidence: unit tests. Real sites and own pages: pending.
+- Evidence: unit tests. `aaaba07`, gemma-4-e4b:
+  - Practice sites: PHP 2/2 and Go 0/2 in the targeted run; whole sets 12/12, 11/12, 19/20 (**42/44**), missing Go and PHP.
+  - **Held out: 13/20** (65%, CI 43-82). E65 had 16/20. Within chance, but E66-E68 show no gain on sites they were
+    not fitted to, and may do harm.
+  - Own pages: development 56/60, tuned flights 5/5, **unseen 101-105 56/60** (E56: 59/60).
+- Causes seen on own pages (unseen seeds; opened to find them, so 101-105 are no longer unseen):
+  - store 104: the hint of E66 "Others with the same name: [12]" sent the model to "Trailrunner 2 Pro", a different
+    product. Caused by E66.
+  - contacts 104: words typed at a plain line counted as "Done: input sent", though they were nowhere on the screen.
+  - bank 104: total misread or miscounted. calendar 105: the save was refused and the model chose the end time for ever.
+- Causes on practice sites: PHP, the eye calls the underlined result titles TextBox, so the model clicked the word
+  "manual" in the address line below. Go, the menu under "Docs" was open and "Release Notes" in it, but the "usual
+  places" hint does not reach the model before the steps run out.
+
+### E69 - Do E66-E68 help on sites nobody fitted them to? (comparison only, no change)
+
+- Method: 20 new sites (`tune4`), written and committed before any run on them; E65 (`f542f92`) and E68 (`aaaba07`) in
+  the order old, new, new, old, one trial each. The eye is the same in both. Failures are opened only afterwards.
+- Result: pending.

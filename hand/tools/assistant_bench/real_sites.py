@@ -145,6 +145,44 @@ _TUNE3 = [
      "On the site of the US National Archives, open the page about the Constitution of the United States.",
      r"archives\.gov/(founding-docs/constitution|milestone-documents/constitution)", None, 14),
 ]
+# Written 2026-12-24 before any run on them, to compare E65 and E68 on sites neither was fitted to.
+# After that comparison they are tuning tasks like the others.
+_TUNE4 = [
+    ("perl_download", "https://www.perl.org/", "On the Perl site, open the download page.", r"perl\.org/get\.html", None, 8),
+    ("vim_about", "https://www.vim.org/", "On the Vim site, open the page About Vim.", r"vim\.org/about\.php", None, 8),
+    ("gimp_docs", "https://www.gimp.org/", "On the GIMP site, open the documentation page.", r"gimp\.org/docs/?$", None, 10),
+    ("django_download", "https://www.djangoproject.com/", "On the Django site, open the download page.",
+     r"djangoproject\.com/download/?$", None, 8),
+    ("flask_quickstart", "https://flask.palletsprojects.com/en/stable/",
+     "In the Flask documentation, open the Quickstart page.", r"/quickstart/", None, 12),
+    ("numpy_install", "https://numpy.org/", "On the NumPy site, open the Install page.", r"numpy\.org/install", None, 8),
+    ("apache_licenses", "https://www.apache.org/", "On the site of the Apache Software Foundation, open the Licenses page.",
+     r"apache\.org/licenses/?$", None, 14),
+    ("ietf_about", "https://www.ietf.org/", "On the IETF site, open the About page.", r"ietf\.org/about/?$", None, 10),
+    ("w3c_about", "https://www.w3.org/", "On the W3C site, open the page About us.", r"w3\.org/about/?$", None, 12),
+    ("nps_yellowstone", "https://www.nps.gov/index.htm",
+     "On the National Park Service site, open the page of Yellowstone National Park.", r"nps\.gov/yell", None, 14),
+    ("noaa_about", "https://www.noaa.gov/", "On the NOAA site, open the page About our agency.",
+     r"noaa\.gov/about-our-agency", None, 12),
+    ("simplewiki_mongolia", "https://simple.wikipedia.org/wiki/Main_Page",
+     "On this Wikipedia, open the article about Mongolia and find out the name of its capital.",
+     r"wikipedia\.org/wiki/Mongolia", r"(?i)ulaa?n ?baa?tar", 12),
+    ("openlibrary_hobbit", "https://openlibrary.org/", "On Open Library, open the page of the book The Hobbit by J.R.R. Tolkien.",
+     r"openlibrary\.org/(works|books)/OL\w+/The_Hobbit", None, 14),
+    ("mathworld_pythagoras", "https://mathworld.wolfram.com/",
+     "On MathWorld, open the entry about the Pythagorean Theorem.", r"mathworld\.wolfram\.com/PythagoreanTheorem", None, 14),
+    ("kubernetes_docs", "https://kubernetes.io/", "On the Kubernetes site, open the Documentation.",
+     r"kubernetes\.io/docs/(home/?)?$", None, 10),
+    ("hex_phoenix", "https://hex.pm/", "On Hex, open the page of the package named phoenix.",
+     r"hex\.pm/packages/phoenix/?$", None, 12),
+    ("standardebooks_about", "https://standardebooks.org/", "On Standard Ebooks, open the About page.",
+     r"standardebooks\.org/about/?$", None, 10),
+    ("fsf_about", "https://www.fsf.org/", "On the site of the Free Software Foundation, open the About page.",
+     r"fsf\.org/about/?$", None, 10),
+    ("zig_download", "https://ziglang.org/", "On the Zig site, open the download page.", r"ziglang\.org/download/?$", None, 8),
+    ("r_about", "https://www.r-project.org/", "On the site of the R project, open the page About R.",
+     r"r-project\.org/about\.html", None, 8),
+]
 _HOLDOUT = [
     ("wiktionary_word", "https://en.wiktionary.org/wiki/Wiktionary:Main_Page",
      "On Wiktionary, open the entry of the word serendipity.", r"wiktionary\.org/wiki/serendipity", None, 12),
@@ -171,7 +209,7 @@ _HOLDOUT = [
     ("weather_glossary", "https://www.weather.gov/",
      "On the National Weather Service site, open the Glossary.", r"glossary", None, 14),
 ]
-SETS = {"tune": _TUNE, "tune2": _TUNE2, "tune3": _TUNE3, "holdout": _HOLDOUT}
+SETS = {"tune": _TUNE, "tune2": _TUNE2, "tune3": _TUNE3, "tune4": _TUNE4, "holdout": _HOLDOUT}
 
 
 def make_check(page: str | None, answer: str | None):
