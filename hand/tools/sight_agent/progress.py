@@ -61,6 +61,10 @@ _ENGINE_HOST = re.compile(r"^(www\.)?(google|bing|duckduckgo|search\.yahoo)\.[a-
 _ADDRESS_BAR = re.compile(r"\s*(ctrl ?\+ ?[lk]|alt ?\+ ?d|f6)\b", re.I)
 _NEWEST_FIRST = re.compile(r"\b(newest|latest|most recent) first\b", re.I)
 _ON_SITE = re.compile(r"^\s*(on|in|at) [^,]*,\s*", re.I)
+# "open the page Get FreeBSD", "open the Install page", "open the page of the class KMeans"
+_PAGE_NAME = re.compile(r"\bopen (?:the |its )?(?:page |section |entry )?(?:(?-i:of|about|called|named|with) )?(?:the |its )?"
+                        r"(.{3,60}?)(?: (?:page|section|entry))?\s*\.?\s*$", re.I)
+_ENDING = re.compile(r"[a-z]?(ing|s|es|ed|er|ers|ation|ations)")
 _AMOUNT = re.compile(r"\D{0,2}(\d[\d,]*\.\d\d)")
 
 
@@ -292,6 +296,37 @@ def wanted_title(task: str) -> str:
     return m[1] if m and len(m[1].split()) >= 3 else ""
 
 
+def wanted_page(task: str) -> str:
+    """The name of the page to open, when the task ends with it: "Get FreeBSD"."""
+    m = _PAGE_NAME.search(re.split(r"(?<=\.)\s", task.strip())[0])
+    return m[1].strip() if m else ""
+
+
+def nearest_names(task: str, address: str, els: list[dict]) -> list[tuple[int, str]]:
+    """Controls whose words are all words of the page's name, or their short forms: "Get" for "Getting
+    LaTeX". The site's own name says nothing. None when a control has the whole name."""
+    host = _key(address.partition("/")[0])
+    want = [w for w in re.findall(r"[a-z]+", wanted_page(task).lower())
+            if len(w) >= 3 and w not in _FILLER | {"the", "and", "for", "page"} and _key(w) not in host]
+    if not want:
+        return []
+    out = []
+    for i, e in enumerate(els, 1):
+        own = re.findall(r"[a-z]+", _name(e).lower())
+        if e.get("_synthetic") or e.get("role") not in ("Button", "Icon", "Link", "Tab", "Dropdown") or not 1 <= len(own) <= 3:
+            continue
+        if all(any(o == w or len(o) >= 3 and w.startswith(o) and _ENDING.fullmatch(w[len(o):])
+                   or len(w) >= 3 and o.startswith(w) and _ENDING.fullmatch(o[len(w):]) for w in want) for o in own):
+            out.append((i, _name(e)))
+    return out[:3]
+
+
+def is_site_name(e: dict | None, address: str) -> bool:
+    """The logo of the site, read as a field: words typed at "WIKIDATA" opened a picture (Wikidata)."""
+    name = _key(_name(e)) if e else ""
+    return len(name) >= 4 and name in _key(address.partition("/")[0])
+
+
 def beside_search_buttons(els: list[dict]) -> list[dict]:
     """Where the field must be when only its button was seen: left of a small control "Search"."""
     out = []
@@ -500,6 +535,8 @@ class Progress:
         self._way_in = ""  # the control whose click opened this address
         self._same_search = 0  # looks at results that lack the wanted title, with nothing added to it
         self._found = ""  # words that were just looked for in the page and found
+        self._found_link = ""  # address of the link these words stand in
+        self._arrived: tuple[str, str] | None = None  # (address, control) when the page asked for was opened by its name
         self.find_offered = ""  # the words the model was told to look for in the page
         self._ends_seen: set[str] = set()  # addresses whose very end was jumped to
         self._dead_spots: list[dict] = []  # elements whose click did nothing on this address
@@ -639,8 +676,10 @@ class Progress:
             return None
         rest = _ON_SITE.sub("", self._task)
         asked = _stems(rest)
-        here = " ".join((self._title, re.sub(r"[-_/.]+", " ", self._address)))
-        away = {w.lower() for w in re.findall(r"(?<=[a-z,] )[A-Z][a-z]{3,}", rest)} - set(re.findall(r"[a-z]+", here.lower()))
+        # "#k-means" is a place on the page about clustering, not the page of KMeans (scikit-learn)
+        here = " ".join((self._title, re.sub(r"[-_/.]+", " ", self._address.partition("#")[0])))
+        away = {w.lower() for w in re.findall(r"(?<=[a-z,] )(?:[A-Z][a-z]{3,}|[A-Z]+[a-z]+(?:[A-Z][a-z]*)*(?=\W|$))", rest)
+                if len(w) >= 4} - set(re.findall(r"[a-z]+", here.lower()))
         for i, e in enumerate(self._prev or [], 1):
             own = _stems(_name(e))
             if e.get("role") in ("Button", "Link", "Tab") and own and set(own) <= set(asked):
@@ -726,9 +765,14 @@ class Progress:
                     return True
         return False
 
-    def found(self, words: str) -> None:
-        """The page was just scrolled to a place that has these words."""
-        self._found = words
+    def found(self, words: str, link: str = "") -> None:
+        """The page was just scrolled to a place that has these words, `link` if they stand in one."""
+        self._found, self._found_link = words, link
+
+    def is_searched(self, el: dict | None) -> bool:
+        """The field that holds the words searched for last: it is the search field, however far its
+        button stands (arXiv: "Vaswani" was added and never sent)."""
+        return bool(el and self._searched and _key(_name(el)) == _key(self._searched))
 
     def _follow_final(self, acts: list, still: float, messages: list[str], worked: bool) -> None:
         for action, label, status, _ in acts:
@@ -887,6 +931,8 @@ class Progress:
                 self._scrolled_here = 0
                 self._dead_spots = []
                 self._way_in = label if action == "click" and not _LEAVE.search(label) else ""
+                if self._way_in and not _ASKS.search(self._task) and _words(self._way_in) == _words(wanted_page(self._task)):
+                    self._arrived = (address, self._way_in)
             elif action == "scroll":
                 self._scrolled_here += 1
             if action == "click" and status == "NoEffect" and self._dead_spots and not self.next_line:
@@ -1112,6 +1158,28 @@ class Progress:
             if rest:
                 self.next_line = ("you did not find it so far. You have not tried " + ", ".join(f"[{i}] {n!r}" for i, n in rest)
                                   + ". One of them may lead there or open a menu with it.")
+        if self._arrived and self._address == self._arrived[0]:
+            # "the goal is 'About CERN', the current page is 'About'": it clicked eight more times (CERN)
+            self.next_line = (f"you clicked {self._arrived[1]!r}, the name your task gives, and it opened this page: "
+                              f"{self._address!r}. Your task is finished: reply done now.")
+        elif (not self._searched and not self.next_line and re.search(r"\bopen\b", self._task, re.I)
+              and self._address and self._address == self._start_address and not _named_in(self._task, [
+                  e for e in els if not is_site_name(e, self._address)
+                  and set(_words(wanted_page(self._task)).split()) <= set(_words(_name(e)).split())])):
+            near = [(i, n) for i, n in nearest_names(self._task, self._address, els)
+                    if _key(n) not in {_key(w) for w in self._clicked}]
+            if near:
+                # "Get" leads to "Getting LaTeX"; it went to "About" (latex-project.org)
+                self.next_line = (f"nothing here is called {wanted_page(self._task)!r}. The nearest name is "
+                                  + " or ".join(f"[{i}] {n!r}" for i, n in near) + ".")
+        if self._scrolled_here == 2 and not self.next_line and not self._bottom_reached and not self._searched:
+            # the entry stood 14 screens down an index; it gave up after three (MathWorld)
+            name = re.findall(r"(?:[A-Z][\w'-]{3,}(?: (?=[A-Z]))?)+", _ON_SITE.sub("", self._task))
+            body = next((i for i, e in enumerate(els, 1) if _name(e) == "(document body)"), None)
+            if name and body and not any(_key(name[-1]) in _key(_name(e)) for e in _real(els)):
+                self.find_offered = name[-1].strip()
+                self.next_line = (f"{self.find_offered!r} may be much further down. Look for it in the whole page: action "
+                                  f'"type" with element {body} and text "{self.find_offered}".')
         if self._found:
             hits = [(e.get("role") == "TextLabel", i, _name(e)) for i, e in enumerate(els, 1)
                     if not e.get("_synthetic") and re.search(rf"\b{re.escape(self._found)}\b", _name(e), re.I)]
@@ -1119,6 +1187,10 @@ class Progress:
                 self.next_line = (f"the page was scrolled to {self._found!r}: "
                                   + " or ".join(f"[{i}] {n[:60]!r}" for _, i, n in sorted(hits)[:4])
                                   + ". Click the one your task asks for, or look for the same words again to see the next place.")
+            elif self._found_link:
+                # the words stood in "open licenses", marked blue and unreadable, and were scrolled past (Creative Commons)
+                self.next_line = (f"the page was scrolled to {self._found!r}, which stands in a link to {self._found_link!r}. "
+                                  'To open it, use action "key" with keys "enter".')
             self._found = ""
         if self._scrolled_here >= 3 and self._way_in and not self.next_line:
             # nine scrolls on the page of a picture that was opened by mistake (Wikipedia)

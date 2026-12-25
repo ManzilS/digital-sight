@@ -1721,8 +1721,8 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 ### E74 - Letters of an index (eye); address bar, one page early, order of results (harness); 20 new practice sites
 
 - Eye, `complete_letter_grid` (`fallback.rs`): six or more different single capitals in columns make a grid; each cell is
-  read on its own, boxes across two columns are cut back to their letter. MathWorld's index: 26 of 26 letters, before 16
-  with one wrong. Saved pages: the same in all four sets, none worse, none better. False controls 8, as before.
+  read on its own, boxes across two columns are cut back to their letter. MathWorld's index: 26 of 26 letters, before 15
+  and a "0". Saved pages: the same in all four sets, none worse, none better. False controls 8, as before.
 - `check_keys`: ctrl+l, ctrl+k, alt+d and F6 are not pressed on live sites; the site's own search is named instead.
 - `check_done`: held once on a search engine's page, and once when a capitalised word of the page asked for is in neither
   title nor address while a control in sight is named by it. On 792 saved finishes of the practice sets both flag only the
@@ -1732,4 +1732,32 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - New set `tune5`: 20 sites, addresses checked beforehand, none in another set. Its first run is a first-try score.
 - **Slip:** a count of the keys pressed (`ctrl+l` 19 times and so on) also read the held-out transcripts of 12-24 and
   12-25. Only totals per key were printed, and the change to `ctrl+l` had been decided from the Wikipedia failure.
-- Unit tests pass. Real sites pending.
+- Unit tests pass.
+- **Result (`5966c9b`), real sites, two trials each.** The 20 new sites on their first try: **32/40 (80%, CI 65-90)**.
+  The older practice sites: **122/126 (97%)**, the same as E73 (tune 24/24, tune2 24/24, tune3 37/40, tune4 37/38). Held
+  out: not run.
+  - Of E73's four failures Wikipedia (bridge) and Ubuntu now pass 2/2, MathWorld 1/2 (it opens "P" now, then gave up in the
+    long list). **arXiv 0/2: the hint on the order did not help**, see E75.
+  - Failed, new sites: scikit-learn 0/2, FreeBSD 0/2, LaTeX 0/2, CERN 1/2, Wikidata 1/2. Older: arXiv 0/2, Creative
+    Commons 1/2, MathWorld 1/2.
+
+### E75 - Drop-down lists are seen (eye); the click goes to the words (eye); page names (harness)
+
+- **Eye, `owned_popups` (`sight-capture/win32.rs`):** a native drop-down list is a window of its own, which `PrintWindow` of
+  the browser window leaves out. The list was open on the desktop, the eye saw it closed, and the next click closed it. So
+  no `<select>` of any site could be used so far. Popups owned by the window are now painted over its picture (not
+  tooltips, which the mouse goes through). Tried on the desktop with a page of our own: the list is read, an option was
+  clicked and the value changed. Our own benchmark pages have a `<select>` only in the held-out part, so this was never seen.
+- Eye, `aim_at_words`: a control much wider than its one line of words is clicked on the words. "Get FreeBSD" in the menu of
+  freebsd.org had a box of 256 px, its middle lay 16 px right of the link, and the click did nothing.
+- Checked and dropped: the thought that updating only the changed parts of a frame loses elements. 150 practice frames,
+  read live and read afresh from the saved picture: of 5,684 names 136 are missing live, 100 are only live. No difference
+  worth acting on.
+- Harness: words added to the search field that holds the last search are sent ("Vaswani" was typed on arXiv and not sent);
+  after two scrolls the name is looked for in the whole page; words found in a link that cannot be read (marked blue) are
+  opened with enter; words are not typed at the site's logo; "Get" is named for "Getting LaTeX".
+- Harness, "your task is finished": said when a click on the very name the task gives opened another address. On all saved
+  practice runs it would have come 308 times, each time on the right page (9 of them read as "iquery.com").
+- `check_done`: names such as "KMeans" count, and a place on a page ("#k-means") is not the page of that name.
+- Saved pages: none worse in any set, more found on real pages (held-real 393/446, E74 385). False controls 8, as before.
+- All come from failures on practice sites. Unit tests pass. Real sites pending.

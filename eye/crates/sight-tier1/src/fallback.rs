@@ -1566,6 +1566,7 @@ pub(crate) fn analyze_structural_and_fuse(
     mark_selected_box_in_row(&mut deduped, &rects);
     level_roles_in_lists(&mut deduped, &text_lines, &rects);
     trim_wide_list_items(&mut deduped, &text_lines);
+    aim_at_words(&mut deduped, &text_lines);
     drop_plain_words(&mut deduped, frame, &rects);
     crate::links::add_links(&mut deduped, frame, &text_lines, &rects);
     if let Some(ocr) = onnx_ocr {
@@ -1848,6 +1849,29 @@ fn first_ink_line(frame: RawFrameView<'_>, b: BoundingBox) -> Option<BoundingBox
         lh as f32,
     )
     .ok()
+}
+
+/// A control much wider than its own words is clicked on the words, not in its empty middle: the box of
+/// "Get FreeBSD" in the menu of freebsd.org took the whole band, and only the words are the link.
+fn aim_at_words(elements: &mut [UiElement], lines: &[(BoundingBox, String)]) {
+    for e in elements.iter_mut() {
+        if !matches!(e.role, ElementRole::Button | ElementRole::TextLabel) || e.bounds.height > 80.0
+        {
+            continue;
+        }
+        let b = e.bounds;
+        let mut own = lines.iter().map(|(l, _)| l).filter(|l| {
+            let (x, y) = l.center();
+            b.contains(x, y)
+        });
+        let (Some(line), None) = (own.next(), own.next()) else {
+            continue; // none, or several of which any may be meant
+        };
+        let off = (line.center().0 - b.center().0).abs();
+        if line.width >= 12.0 && line.width <= b.width * 0.7 && off > line.width / 2.0 {
+            e.safe_point = line.safe_interior_point(1.0);
+        }
+    }
 }
 
 /// One item of an open list whose box runs far past the others' shared right edge is cut back to
@@ -4084,6 +4108,33 @@ mod list_role_tests {
         trim_wide_list_items(&mut els, &lines);
         assert!((els[2].bounds.right() - 416.0).abs() <= 2.0);
         assert_eq!(els[1].bounds.width, 149.0);
+    }
+
+    #[test]
+    fn a_wide_box_is_clicked_on_its_words() {
+        let mut els = vec![
+            el(
+                ElementRole::Button,
+                "Get FreeBSD",
+                [7.0, 260.0, 256.0, 48.0],
+            ),
+            el(ElementRole::Button, "Donate", [40.0, 575.0, 1100.0, 48.0]),
+        ];
+        let lines = [
+            (
+                BoundingBox::new(38.0, 279.0, 81.0, 16.0).unwrap(),
+                "Get FreeBSD".to_string(),
+            ),
+            (
+                BoundingBox::new(560.0, 590.0, 60.0, 16.0).unwrap(),
+                "Donate".to_string(),
+            ),
+        ];
+        let middle = els[1].safe_point;
+        aim_at_words(&mut els, &lines);
+        let p = els[0].safe_point.unwrap();
+        assert!((38.0..=119.0).contains(&p.x) && (279.0..=295.0).contains(&p.y));
+        assert_eq!(els[1].safe_point.map(|p| p.x), middle.map(|p| p.x));
     }
 
     #[test]

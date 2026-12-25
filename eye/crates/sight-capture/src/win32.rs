@@ -21,8 +21,9 @@ use windows_sys::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindow,
-    IsWindowVisible,
+    EnumWindows, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+    IsIconic, IsWindow, IsWindowVisible, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, WS_EX_TRANSPARENT,
+    WS_POPUP,
 };
 
 use crate::{now_timestamp_ms, CaptureError, FrameSource, SourceDescriptor, SourceKind};
@@ -628,7 +629,106 @@ fn capture_window_hwnd(
             }
         }
 
+        for (popup, place) in owned_popups(hwnd, rect) {
+            draw_popup(popup, place, rect, screen_dc, mem_dc);
+        }
+
         extract_rgba_from_bitmap(mem_dc, bitmap, w, h, timestamp_ms)
+    }
+}
+
+struct PopupSearch {
+    owner: HWND,
+    frame: RECT,
+    found: Vec<(HWND, RECT)>,
+}
+
+/// The open lists and menus of a window, lowest first. A drop-down list is a window of its own
+/// (Firefox, Chrome, Win32 menus of an app), which `PrintWindow` of its owner leaves out: the list
+/// was open on the desktop and looked closed to the eye.
+fn owned_popups(owner: HWND, frame: RECT) -> Vec<(HWND, RECT)> {
+    let mut search = PopupSearch {
+        owner,
+        frame,
+        found: Vec::new(),
+    };
+    // SAFETY: the callback only runs during this call, while `search` is alive.
+    unsafe {
+        EnumWindows(
+            Some(popup_enum_proc),
+            &mut search as *mut PopupSearch as LPARAM,
+        );
+    }
+    search.found.reverse(); // EnumWindows starts at the top
+    search.found
+}
+
+unsafe extern "system" fn popup_enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let search = &mut *(lparam as *mut PopupSearch);
+    let mut above = GetWindow(hwnd, GW_OWNER);
+    let mut depth = 0;
+    while !above.is_null() && above != search.owner && depth < 8 {
+        above = GetWindow(above, GW_OWNER); // the list of a menu of the window
+        depth += 1;
+    }
+    if above != search.owner || IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+        return 1;
+    }
+    let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+    // the mouse goes through a tooltip: nothing in it can be used
+    if style & WS_POPUP == 0 || GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT != 0 {
+        return 1;
+    }
+    let mut rect: RECT = zeroed();
+    if GetWindowRect(hwnd, &mut rect) != 0 && is_popup_over(&search.frame, &rect) {
+        search.found.push((hwnd, rect));
+    }
+    1
+}
+
+/// Large enough to hold a list and at least partly over the window.
+fn is_popup_over(frame: &RECT, popup: &RECT) -> bool {
+    popup.right - popup.left >= 40
+        && popup.bottom - popup.top >= 30
+        && popup.left < frame.right
+        && popup.right > frame.left
+        && popup.top < frame.bottom
+        && popup.bottom > frame.top
+}
+
+/// Paints one popup over the picture of its owner. A popup that cannot be read is left out.
+unsafe fn draw_popup(popup: HWND, place: RECT, frame: RECT, screen_dc: HDC, target: HDC) {
+    let Ok((w, h)) = validate_capture_dims(place.right - place.left, place.bottom - place.top)
+    else {
+        return;
+    };
+    let dc = CreateCompatibleDC(screen_dc);
+    if dc.is_null() {
+        return;
+    }
+    let _dc_guard = MemDcGuard(dc);
+    let bitmap = CreateCompatibleBitmap(screen_dc, w as i32, h as i32);
+    if bitmap.is_null() {
+        return;
+    }
+    let _bmp_guard = BitmapGuard(bitmap);
+    let previous = SelectObject(dc, bitmap as HGDIOBJ);
+    if previous.is_null() {
+        return;
+    }
+    let _select_guard = SelectGuard { hdc: dc, previous };
+    if PrintWindow(popup, dc, PW_RENDERFULLCONTENT) != 0 {
+        BitBlt(
+            target,
+            place.left - frame.left,
+            place.top - frame.top,
+            w as i32,
+            h as i32,
+            dc,
+            0,
+            0,
+            SRCCOPY,
+        );
     }
 }
 
@@ -682,4 +782,27 @@ unsafe fn extract_rgba_from_bitmap(
     }
 
     RawFrame::new(width, height, pixels, timestamp_ms).map_err(CaptureError::from)
+}
+
+#[cfg(test)]
+mod popup_tests {
+    use super::*;
+
+    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    #[test]
+    fn an_open_list_over_the_window_counts_and_specks_or_far_ones_do_not() {
+        let frame = rect(140, 60, 1320, 920);
+        assert!(is_popup_over(&frame, &rect(294, 279, 569, 438)));
+        assert!(is_popup_over(&frame, &rect(300, 900, 500, 1100))); // hangs over the lower edge
+        assert!(!is_popup_over(&frame, &rect(300, 300, 320, 310)));
+        assert!(!is_popup_over(&frame, &rect(1400, 279, 1600, 438)));
+    }
 }

@@ -222,6 +222,13 @@ def drop_status_bubble(obs: dict) -> dict:
     return {**obs, "elements": [e for e in obs["elements"] if not bubble(e)]}
 
 
+def shown_link(obs: dict) -> str:
+    """The address Firefox shows in the lower left corner, of the link under the mouse or in focus."""
+    return next((" ".join(e["label"].split()) for e in obs["elements"]
+                 if e["bounds"]["x"] <= 14 and e["bounds"]["y"] >= 826 and e["bounds"]["height"] <= 26
+                 and re.match(r"\W*(https?:|[\w-]+(\.[\w-]+)+)", e.get("label") or "")), "")
+
+
 def target_of(e: dict, rev: dict) -> dict:
     if e.get("_synthetic") or not e.get("id"):
         return {"bounds": e["bounds"], "rev": rev}
@@ -271,6 +278,12 @@ def find_in_page(rig, guard: str, words: str, times: int = 1) -> bool:
     missing = any(re.search(r"phrase not f", e.get("label") or "", re.I) for e in look_at(rig)["elements"])
     press("esc")
     return not missing
+
+
+def focused_link(rig, before: str) -> str:
+    """The link that the words just found stand in: closing the search gives it the focus."""
+    link = shown_link(rig.observe())
+    return link if link != before else ""
 
 
 def field_box(e: dict) -> dict:
@@ -662,6 +675,13 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         # typed into a headline, a button "Search" or nothing, with the field on screen
                         entry["typed_into_search_field"] = n
                         n = field
+                    beside = wb.beside_search_buttons(els) if not field and wb.is_site_name(aimed, address) else []
+                    if beside:
+                        # the logo was read as a field, the field itself was not seen (Wikidata)
+                        entry["typed_beside_search"] = n
+                        els = [*els, {"role": "TextBox", "label": "search field", "bounds": beside[0], "_synthetic": True}]
+                        prev_els = els
+                        n = len(els)
                 if isinstance(n, int) and 1 <= n <= len(els):
                     e = els[n - 1]
                     entry["label"] = e.get("label")
@@ -704,6 +724,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     if words and (offered or not wb.search_fields(els, title) and not wb.beside_search_buttons(els)):
                         key = (address, words.lower())
                         finds[key] = finds.get(key, 0) + 1
+                        before = shown_link(rig.observe())
                         there = find_in_page(rig, guard, words, finds[key])
                         entry["found_in_page"] = there
                         last = (f"Done: looked for {words!r} in the page and scrolled to it" if there else
@@ -712,7 +733,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         history.append(f"look for {words!r} in the page -> {'found' if there else 'not there'}")
                         progress.acted("scroll" if there else "type", words, entry["hand_status"], -5)
                         if there:
-                            progress.found(words)
+                            progress.found(words, focused_link(rig, before))
                         run["actions"].append(entry)
                         log(entry)
                         break
@@ -856,6 +877,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     # they were a result, in 5 of 8 failures (real sites, 2026-12-24)
                     words = req.get("text") or ""
                     searching = "@" not in words and (wb.is_search_field(e, els, title) or bool(progress.opened_field)
+                                                      or progress.is_searched(e)
                                                       or not e and any(
                         wb.is_search_field(x, els, title) for x in els))
                     went_in = typed_in(wb, rig, words, e["bounds"] if e else None)

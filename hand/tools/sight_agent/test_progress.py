@@ -930,3 +930,77 @@ def test_the_order_of_the_results_is_named_when_the_same_search_brings_nothing()
         p.sent_search("Attention Is All You Need")
         p.look(page, title="Search | arXiv", address="arxiv.org/search/?query=Attention")
         assert ("oldest" in p.next_line) == (k == 2)
+
+
+def test_the_name_of_the_page_is_read_from_the_task():
+    from progress import wanted_page
+    for task, name in (("On the FreeBSD site, open the page Get FreeBSD.", "Get FreeBSD"),
+                       ("On the OCaml site, open the Install page.", "Install"),
+                       ("On the CERN site, open the page About CERN.", "About CERN"),
+                       ("On the Julia site, open the download page.", "download"),
+                       ("Find out the price of the book Full Moon.", "")):
+        assert wanted_page(task) == name
+
+
+def test_the_nearest_name_is_told_on_the_first_page():
+    page = [el("Button", "The LATEX Project", 400, 300), el("Button", "About", 400, 400), el("Icon", "Get", 480, 400),
+            el("Button", "Help", 700, 400)]
+    p = Progress("On the site of the LaTeX project, open the page Getting LaTeX.")
+    p.look(page, title="LaTeX - A document preparation system", address="www.latex-project.org")
+    assert "[3] 'Get'" in p.next_line and "About" not in p.next_line
+    p = Progress("On the CERN site, open the page About CERN.")
+    p.look([el("Button", "About", 400, 100), el("Button", "About CERN >", 400, 200)], title="CERN", address="home.cern")
+    assert "nearest" not in p.next_line
+
+
+def test_the_page_opened_by_its_own_name_is_the_end():
+    p = Progress("On the CERN site, open the page About CERN.")
+    p.look([el("Button", "About", 400, 100), el("Button", "About CERN>", 400, 200)], title="Home | CERN", address="home.cern")
+    p.acted("click", "About CERN>", "Done")
+    page = [el("Button", "About", 400, 100), el("Button", "About CERN", 40, 300), el("TextLabel", "At CERN, we probe", 40, 400)]
+    p.look(page, title="About - Home | CERN", address="home.cern/about")
+    assert "finished: reply done now" in p.next_line
+    p.acted("click", "About CERN", "NoEffect")
+    p.look(page, title="About - Home | CERN", address="home.cern/about")
+    assert "finished: reply done now" in p.next_line
+
+
+def test_a_place_on_a_page_is_not_the_page_of_that_name():
+    p = Progress("In the scikit-learn documentation, open the page of the class KMeans.")
+    p.look([el("Button", "User Guide", 40, 100), el("Button", "kMeans", 300, 300)], title="2.3. Clustering - scikit-learn",
+           address="scikit-learn.org/stable/modules/clustering.html#k-means")
+    assert "[2] 'kMeans'" in p.check_done("This is the page.")
+    p = Progress("In the scikit-learn documentation, open the page of the class KMeans.")
+    p.look([el("Button", "KMeans", 300, 300)], title="KMeans - scikit-learn",
+           address="scikit-learn.org/stable/modules/generated/sklearn.cluster.KMeans.html")
+    assert p.check_done("This is the page.") is None
+
+
+def test_a_long_index_is_searched_after_two_scrolls():
+    body = {**el("TextBox", "(document body)", 0, 0), "_synthetic": True}
+    p = Progress("On MathWorld, open the entry about the Pythagorean Theorem.")
+    p.look([body, el("Button", "P", 40, 100)], title="Letters", address="mathworld.com/letters")
+    p.acted("click", "P", "Done")
+    for k in range(3):
+        p.look([body, *(el("Button", f"Permutation {k} {n}", 40, 100 + 40 * n) for n in range(5))], title="P",
+               address="mathworld.com/letters/P.html")
+        assert ('element 1 and text "Pythagorean Theorem"' in p.next_line) == (k == 2)
+        p.find_offered = ""
+        p.acted("scroll", "(document body)", "Done", -5)
+    p.look([body, el("Button", "Positive Matrix", 40, 300)], title="P", address="mathworld.com/letters/P.html")
+    assert p.find_offered != "Pythagorean Theorem"  # not a third time
+
+
+def test_words_found_in_a_link_that_cannot_be_read_are_opened_with_enter():
+    p = Progress("On the Creative Commons site, open the page about the CC licenses.")
+    p.look([el("Button", "Blog", 40, 100)], title="CC", address="cc.org")
+    p.acted("scroll", "licenses", "Done", -5)
+    p.found("licenses", "cc.org/cc-licenses/")
+    p.look([el("Button", "Iopen.", 40, 100)], title="CC", address="cc.org")
+    assert "cc.org/cc-licenses/" in p.next_line and '"enter"' in p.next_line
+
+
+def test_the_logo_is_the_sites_name_and_no_field():
+    from progress import is_site_name
+    assert is_site_name(el("TextBox", "WIKIDATA"), "www.wikidata.org/wiki/Main_Page")
+    assert not is_site_name(el("TextBox", "Search Wikidata"), "www.wikidata.org/wiki/Main_Page")
