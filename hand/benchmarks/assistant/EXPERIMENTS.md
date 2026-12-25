@@ -1821,3 +1821,18 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   opened first. CRAN: the words are still typed at the page and the wrong element ("gplot2") is clicked.
 - Library of Congress: 2/2 in the retry, 0/2 in the full run. Simple Wikipedia: 1/2 in the retry, 1/2 in the full run.
 - Other failures: USGS 1/2 ("Who We Are" taken for "About Us"), Wikidata 1/2 (Q28421831, another Douglas Adams), Apache 1/2.
+
+### E78 - Is the held-out drop noise? Is the 12B model better? A moving page can be scrolled (harness)
+
+- **Held out again with the same agent code: 13/20** (12/20 the run before). Together 25/40 (62%). Same ten sites, so the 40 tries are
+  not independent. The scores since E70 are 14, 15, 15, 12, 13: no gain on unseen sites is shown. Totals only were read.
+- **gemma-4-12b-qat, same code: held out 14/20, tune6 32/40** (gemma-4-e4b: 12 and 13/20, 35/40). Median reply on tune6 9.7 s against
+  3.7 s, median job 32 s against 17 s. No reason to change models. The harness was tuned with the small model, which may favour it.
+- The 12B run: Redis 2/2 (small model 1/2), but MariaDB and Commons 0/2 (small model 2/2); CRAN and Library of Congress 0/2 for both.
+- MariaDB cookies: "Reject all" was clicked in both tries (checked by place and in the pictures); nothing was accepted.
+- Fault found: a scroll of the page itself was refused as Stale while the page moved, up to five steps in a row (MariaDB); once each
+  on Library of Congress. In the small model's 698 practice steps 3 of 50 scrolls. Now the page is scrolled without a place then;
+  clicks and scrolls inside lists are still refused.
+- Unit tests pass (155). Real sites with this: pending.
+- New set `tune7`: 39 sites, no address used in another set. Taken from a list of 56 when both pages load for a script; so sites
+  behind a bot check are missing, and its score says nothing about those. All tasks are "open this page". First run: a first-try score.

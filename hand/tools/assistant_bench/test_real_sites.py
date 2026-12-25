@@ -47,3 +47,30 @@ def test_firefox_says_that_it_waits_for_a_site():
     from desktop_run import still_loading
     assert still_loading([{"label": "Waiting for arxiv.org.."}])
     assert not still_loading([{"label": "Waiting for the bus"}, {"label": None}, {"label": "Looking up words"}])
+
+
+def test_a_moving_page_is_scrolled_without_a_place(monkeypatch):
+    import desktop_run
+
+    class Moved:  # everything is somewhere else at the next look
+        select_and_format_scene = staticmethod(lambda obs, prev_obs: ([], ""))
+        same_place_share = staticmethod(lambda a, b: 0.0)
+
+    class Rig:
+        def __init__(self):
+            self.sent = []
+
+        def act(self, req):
+            self.sent.append(req)
+            return {"status": "Stale" if "target" in req else "Done"}
+
+    monkeypatch.setattr(desktop_run, "look_at", lambda rig: {})
+    body, link = el("TextBox", "(document body)", 20, 47, 1138, 136), el("Button", "About", 20, 47, 90, 20)
+    rig = Rig()
+    res, _ = desktop_run.act_again_when_stale(Moved, rig, {"do": "scroll", "scroll": -5, "target": {}}, {"status": "Stale"}, body, [body])
+    assert res["status"] == "Done" and rig.sent == [{"do": "scroll", "scroll": -5}]
+    # a click or a scroll in a list keeps its place and is not sent blindly
+    for do, e in (("click", body), ("scroll", link)):
+        rig = Rig()
+        res, _ = desktop_run.act_again_when_stale(Moved, rig, {"do": do, "target": {}}, {"status": "Stale"}, e, [e])
+        assert res["status"] == "Stale" and not rig.sent

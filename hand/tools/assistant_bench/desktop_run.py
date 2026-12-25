@@ -343,6 +343,10 @@ def act_again_when_stale(wb, rig, req: dict, res: dict, e: dict | None, els: lis
         if req.get("do") == "type" and field_box(same) != same["bounds"]:
             same = {"bounds": field_box(same), "_synthetic": True}  # the second try hit the magnifier again (php.net)
         res = rig.act({**req, "target": target_of(same, rev)}) or {}
+    if res.get("status") in ("Stale", "TargetLost") and req.get("do") == "scroll" and (e or {}).get("label") == "(document body)":
+        # the page itself needs no place: a moving page refused five scrolls in a row (mariadb.org)
+        res = rig.act({k: v for k, v in req.items() if k != "target"}) or {}
+        tries += 1
     return res, tries
 
 
