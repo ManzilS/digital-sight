@@ -27,6 +27,8 @@ import time
 import urllib.request
 from ctypes import wintypes
 
+import pause_key
+
 FIREFOX_CANDIDATES = (
     r"C:\Program Files\Mozilla Firefox\firefox.exe",
     r"C:\Program Files (x86)\Mozilla Firefox\firefox.exe",
@@ -430,6 +432,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     thoughts: list[str] = []
     last = "none yet"
     prev_obs = None
+    pause_key.hold()
     start = time.time()
     frames_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{task['id']}_t{trial}"
@@ -459,6 +462,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                                    gate_mode=task.get("gate_mode"), guard=guard)
         active_gate_mode = str(health.get("gate_mode") or rig.gate_mode)
         for step in range(1, task["steps"] + 1):
+            start += pause_key.hold(hwnd)  # a pause is no part of the trial's time
             wb.require_front(hwnd)
             time.sleep(0.3)
             if live:
@@ -538,6 +542,11 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     {"action": "click", "element": progress.leave_now}]}, "", 0.0
             else:
                 reply, raw, took = model.ask(prompt, gate_mode=active_gate_mode)
+            waited = pause_key.hold(hwnd)
+            if waited:
+                start += waited
+                wb.require_front(hwnd)
+                time.sleep(1.0)  # the eye sees the window again
             if reply is None:
                 run["invalid"] += 1
                 last = "invalid JSON reply (keep thought brief)"
