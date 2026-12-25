@@ -1685,4 +1685,23 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - The end of the page is not offered again where it was jumped to already.
 - Check of `noaa_about` corrected to accept `/index.php/` too. It can only turn that one failure into a pass, so compare
   E72 with E71 at 55/63.
+- All come from failures on practice sites. Unit tests pass.
+- **Result (`e1d1798`), real sites, practice, two trials each: 117/126 (93%)**: tune 22/24, tune2 21/24, tune3 38/40,
+  tune4 36/38. E71 55/63 with the check put right, E70 105/114: within chance of both. Held out: not run.
+  - Kubernetes, Perl, arXiv, PyPI, NOAA and MathWorld pass 2/2. The held click appears in both Kubernetes trials and in
+    one Go trial; Perl passed without it.
+  - Failed: books (price) 0/2, Simple Wikipedia 0/2, Go 0/2, Creative Commons 0/2, Ubuntu 1/2.
+- **Harm done by the harness:** "visible as '45.17' at element 10" was held back for its element number though it had the
+  price; the next answer had only the number (books, twice). In Simple Wikipedia "Ulaanbaatar" was held back the same
+  way and the model left the right page. The rule is older than E72. Fixed in E73.
+
+### E73 - Answers with the value are taken, search in the page, cookie windows without "refuse" (harness)
+
+- An answer that names an element but also has that element's own words or figures is accepted.
+- `find_in_page`: words typed at the page itself are looked for with Firefox's ctrl+f when there is no search field, or
+  when the harness proposed them. It is proposed instead of the jump to the end of the page: "About CC Licenses" stands in
+  the middle of the first page of Creative Commons, and the jump of E70 passed it.
+- A cookie window without a button to refuse: "Save preferences" is named, only while no box in sight is seen to be on;
+  else "Manage your settings". "Accept all" is no longer listed among the controls not used yet.
+- The usual place ("Download" for releases) is named after three looks at the first page, not five.
 - All come from failures on practice sites. Evidence so far: unit tests. Real sites: pending.

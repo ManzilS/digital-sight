@@ -830,3 +830,41 @@ def test_the_end_of_the_page_is_not_offered_after_it_was_seen():
     p.acted("key", "end", "Done")
     p.look(page, title="CC blog", address="cc.org/blog")
     assert '"end"' not in p.next_line
+
+
+def test_an_answer_that_has_the_value_beside_the_number_is_taken():
+    p = Progress("In this book shop, find out the price of the book It's Only the Himalayas.")
+    p.look([el("Button", "It's Only the Himalayas", 40, 100), el("TextLabel", "45.17", 40, 140)])
+    assert p.check_done("The price of \"It's Only the Himalayas\" is visible as '45.17' at element 2.") is None
+    assert p.check_done("The price of \"It's Only the Himalayas\" is visible at element 2.")
+    q = Progress("Open the article about Mongolia and find out the name of its capital.")
+    q.look([el("TextLabel", "Capital", 40, 100), el("Button", "Ulaanbaatar[a]", 140, 100)])
+    assert q.check_done("The capital of Mongolia, according to elements 1 and 2, is Ulaanbaatar.") is None
+
+
+def test_a_window_without_a_button_to_refuse_is_saved_as_it_stands():
+    page = [el("TextLabel", "We use cookies to recognize visitors", 40, 100, 300), el("Button", "Essential", 40, 200),
+            el("Button", "Accept all", 40, 300), el("Button", "Save preferences", 200, 300)]
+    p = Progress("On the Ubuntu site, open the page to download Ubuntu Desktop.")
+    p.look(page)
+    assert "[4] 'Save preferences'" in p.check_consent(page[2])
+    page[1]["state"] = {"checked": True}
+    p.look(page)
+    assert "Save preferences" not in p.check_consent(page[2])
+    first = [page[0], el("Button", "Manage your tracker settings", 40, 200), page[2]]
+    p.look(first)
+    assert "[2] 'Manage your tracker settings'" in p.check_consent(first[2])
+
+
+def test_words_of_the_foot_are_looked_for_in_the_whole_page():
+    page = [el("Button", "Blog", 500, 130), {**el("TextBox", "(document body)", 0, 0), "_synthetic": True}]
+    p = Progress("On the Creative Commons site, open the page about the CC licenses.")
+    p.look(page, title="CC", address="cc.org")
+    for _ in range(2):
+        p.acted("click", "Blog", "Done")
+        p.look(page, title="CC blog", address="cc.org/blog")
+    assert 'element 2 and text "licenses"' in p.next_line and p.find_offered == "licenses"
+    p.acted("scroll", "licenses", "Done", -5)
+    p.found("licenses")
+    p.look([page[1], el("Button", "About CC Licenses", 60, 400)], title="CC blog", address="cc.org/blog")
+    assert "[2] 'About CC Licenses'" in p.next_line

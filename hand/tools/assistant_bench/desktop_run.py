@@ -255,6 +255,24 @@ def try_search_fields(wb, rig, guard: str, words: str, els: list[dict], title: s
     return False
 
 
+def find_in_page(rig, guard: str, words: str, times: int = 1) -> bool:
+    """Firefox's own search in the page (ctrl+f), as a person uses it: scrolls to a place with the words,
+    the `times`-th from where the page stands. False when the page does not have them."""
+    def press(keys: str) -> None:
+        rig.act({"do": "key", "keys": keys, "timeout_ms": 3000, "window": guard})
+        time.sleep(0.4)
+
+    press("ctrl+f")
+    rig.act({"do": "type", "text": words, "timeout_ms": 3000, "window": guard})
+    time.sleep(0.6)
+    for _ in range(times - 1):
+        press("enter")
+    # asked before the bar is closed: "Phrase not found" stands in it
+    missing = any(re.search(r"phrase not f", e.get("label") or "", re.I) for e in look_at(rig)["elements"])
+    press("esc")
+    return not missing
+
+
 def field_box(e: dict) -> dict:
     """Where to click to write: a magnifier that took the hint of its field as its name is not the
     field, which begins right of it (php.net: the click on the sign gave no focus)."""
@@ -465,6 +483,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     acted_on_thought = False  # the newest note belongs to the step just taken
     leaving = ""  # title of the page a search was just sent from
     typed: tuple[str, dict] | None = None  # words in a search field that were not sent yet, and where
+    finds: dict[tuple[str, str], int] = {}  # (address, words) -> how often they were looked for in the page
     dead: dict[str, int] = {}  # label -> clicks in a row that had no effect, for mark_dead_clicks
     try:
         wb.require_front(hwnd)  # also moves it to 140,60 at 1180x860 on the primary monitor
@@ -679,8 +698,24 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 wait, why = (progress.check_consent(e) if a in ("click", "double_click") else None), "gives consent"
                 if live and a == "type" and e and e.get("label") == "(document body)" and "@" not in req["text"]:
                     # the field itself was not seen, only its sign or its button "Search" (Wikipedia)
-                    words = req["text"]
+                    words = req["text"].strip()
                     wb.focus_window(hwnd)
+                    offered = words and words.lower() == progress.find_offered.lower()
+                    if words and (offered or not wb.search_fields(els, title) and not wb.beside_search_buttons(els)):
+                        key = (address, words.lower())
+                        finds[key] = finds.get(key, 0) + 1
+                        there = find_in_page(rig, guard, words, finds[key])
+                        entry["found_in_page"] = there
+                        last = (f"Done: looked for {words!r} in the page and scrolled to it" if there else
+                                f"NoEffect: {words!r} is nowhere on this page. Try another word or another page")
+                        entry["hand_status"] = "Done" if there else "NoEffect"
+                        history.append(f"look for {words!r} in the page -> {'found' if there else 'not there'}")
+                        progress.acted("scroll" if there else "type", words, entry["hand_status"], -5)
+                        if there:
+                            progress.found(words)
+                        run["actions"].append(entry)
+                        log(entry)
+                        break
                     if words and try_search_fields(wb, rig, guard, words, els, title, e, entry):
                         res = rig.act({"do": "key", "keys": "enter", "timeout_ms": 3000, "window": guard}) or {}
                         entry["hand_status"], entry["search_sent"] = "Done", res.get("status")

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import difflib
 import re
+from collections.abc import Callable
 
 # Never suggested as "not tried yet".
 _RISKY = re.compile(r"\b(delete|remove|pay|buy|checkout|check out|purchase|place order|unsubscribe|"
@@ -44,6 +45,10 @@ _CONSENT = re.compile(r"^\W*(accept|allow|agree|i agree|i accept|consent|ok,? ac
 _CONSENT_ABOUT = re.compile(r"\b(cookies?|consent|privacy|tracking|personali[sz]ed|partners|terms)\b", re.I)
 _DECLINE = re.compile(r"^\W*(reject|decline|refuse|deny|disagree|only necessary|necessary|essential|use (only )?necessary|"
                       r"continue without|no,? thanks)\b", re.I)
+_ONLY_NEEDED = re.compile(r"^\W*(necessary|essential)\W*$", re.I)  # the heading of a group, mostly
+_SAVE_CHOICE = re.compile(r"^\W*(save|confirm) (my |your )?(preferences|choices?|settings|selection)\W*$", re.I)
+_MANAGE = re.compile(r"^\W*(manage|customi[sz]e|change|set)\b.*\b(cookies?|trackers?|preferences|choices|settings)\b"
+                     r"|^\W*(cookie|privacy) (settings|preferences|choices)\W*$", re.I)
 _SEARCH = re.compile(r"\b(search|find|look ?up)\b", re.I)
 # What a search field says, not a headline such as "Find, install, and publish" (rubygems.org).
 _FIELD_NAME = re.compile(r"^\W*\w?\W*(quick )?s?earch|\bto search\b|^\W*(find an?|look up)\b", re.I)
@@ -487,6 +492,8 @@ class Progress:
         self._clicked: set[str] = set()  # labels of everything clicked so far
         self._scrolled_here = 0  # scrolls since the address changed
         self._way_in = ""  # the control whose click opened this address
+        self._found = ""  # words that were just looked for in the page and found
+        self.find_offered = ""  # the words the model was told to look for in the page
         self._ends_seen: set[str] = set()  # addresses whose very end was jumped to
         self._dead_spots: list[dict] = []  # elements whose click did nothing on this address
         self.opened_field: int | None = None  # number of the search field the last click brought up
@@ -571,8 +578,14 @@ class Progress:
         els = self._prev or []
         if not el or not _CONSENT.search(_name(el)) or not _CONSENT_ABOUT.search(" ".join(_name(e) for e in _real(els))):
             return None
-        no = next(((i, _name(e)) for i, e in enumerate(els, 1) if _DECLINE.search(_name(e))
-                   and e.get("role") != "TextLabel"), None)
+        def first(want: Callable[[str], object]) -> tuple[int, str] | None:
+            return next(((i, _name(e)) for i, e in enumerate(els, 1) if want(_name(e)) and e.get("role") != "TextLabel"), None)
+
+        # saved as it stands only when nothing optional is seen to be on. Ubuntu's window covers the page
+        # and has no button to refuse; "Essential" there is a heading (real sites)
+        on = any((e.get("state") or {}).get("checked") for e in els)
+        no = (first(lambda n: _DECLINE.search(n) and not _ONLY_NEEDED.match(n)) or (None if on else first(_SAVE_CHOICE.match))
+              or first(_DECLINE.search) or first(_MANAGE.search))
         return (f"not clicked: {_name(el)!r} gives consent, which you must not do. "
                 + (f"Click [{no[0]}] {no[1]!r} instead." if no else "Leave the banner as it is and go on with your "
                    "task, or close it."))
@@ -636,7 +649,7 @@ class Progress:
                                 "result is what the task asks for, then finish.")
         elif _ASKS_TIME.search(self._task) and not _TIME.search(answer):
             why = ("time", "the task asks for a time and your answer has none. Open the item that tells it.")
-        elif _ASKS.search(self._task) and _POINTS_AT.search(answer):
+        elif _ASKS.search(self._task) and _POINTS_AT.search(answer) and not self._says_it(answer):
             # "The chemical symbol for tungsten is visible in text label 38." (real sites, Wikipedia)
             why = ("points", "nobody but you sees the element numbers. Reply done again and write the answer "
                              "itself in your thought, in words or figures, without an element number.")
@@ -644,6 +657,24 @@ class Progress:
             return None
         self._done_held.add(why[0])
         return "not done yet: " + why[1]
+
+    def _says_it(self, answer: str) -> bool:
+        """The answer has the words of the element it points at: "visible as '45.17' at element 10". Held
+        back, it lost the price the second time (real sites, books)."""
+        rest = _POINTS_AT.sub(" ", answer)
+        said, asked = set(re.findall(r"[^\W_]+(?:[.,:]\d+)*", rest.lower())), set(re.findall(r"\w+", self._task.lower()))
+        for m in re.finditer(r"\d+", " ".join(m[0] for m in re.finditer(
+                r"\b(?:label|element|text|row|item|box|field|button|icon|link)s?\b[^.\d]{0,12}\d+(?:(?:,| and| or)+ *\d+)*", answer, re.I))):
+            i = int(m[0]) - 1
+            if 0 <= i < len(self._prev or []):
+                own = set(re.findall(r"[^\W_]+(?:[.,:]\d+)*", _name(self._prev[i]).lower())) - asked
+                if any(w in said and (len(w) >= 4 or w[0].isdigit()) for w in own):
+                    return True
+        return False
+
+    def found(self, words: str) -> None:
+        """The page was just scrolled to a place that has these words."""
+        self._found = words
 
     def _follow_final(self, acts: list, still: float, messages: list[str], worked: bool) -> None:
         for action, label, status, _ in acts:
@@ -984,7 +1015,9 @@ class Progress:
             self.next_line = (f"no result on this screen has the title {sought!r}; do not open one with a similar title. "
                               "Search again" + (" with other words, or scroll down." if len(_key(self._searched)) > len(_key(sought)) + 2
                                                 else f": type {sought!r} and after it the last name of its first author."))
-        place = usual_place(self._task, self._start_names) if len(self._looks) >= 5 else None
+        # on the first page after three looks: two more went into the menu "Docs" (go.dev)
+        place = usual_place(self._task, self._start_names) if len(self._looks) >= (
+            3 if self._address and self._address == self._start_address else 5) else None
         here = next((i for i, e in enumerate(els, 1) if _name(e) == place), None) if place else None
         foot = _FOOT.search(self._task)
         if self._searched:
@@ -993,8 +1026,12 @@ class Progress:
               and self._address not in self._ends_seen
               and not any(re.search(rf"\b{re.escape(foot[0])}\b", _name(e), re.I) for e in _real(els))):
             # the link "Licenses" stands at the end of every page of apache.org; it looked in the menus
-            self.next_line = (f"{foot[0]!r} is not on this screen. Sites mostly keep such links at the very end of the page: "
-                              'action "key" with keys "end".')
+            # and "About CC Licenses" in the middle of a long page, which the jump to the end passed (Creative Commons)
+            body = next((i for i, e in enumerate(els, 1) if _name(e) == "(document body)"), None)
+            self.find_offered = foot[0] if body else ""
+            self.next_line = f"{foot[0]!r} is not on this screen, but may be further down. " + (
+                f'Look for it in the whole page: action "type" with element {body} and text "{foot[0]}".' if body
+                else 'Sites mostly keep such links at the very end of the page: action "key" with keys "end".')
         elif here and self._address == self._start_address:
             self.next_line = f"you did not find it so far. Sites mostly keep that under {place!r}: click [{here}]."
         elif (len(self._looks) >= 5 and len(self._looks) % 3 == 2 and self._address != self._start_address
@@ -1015,6 +1052,14 @@ class Progress:
             if rest:
                 self.next_line = ("you did not find it so far. You have not tried " + ", ".join(f"[{i}] {n!r}" for i, n in rest)
                                   + ". One of them may lead there or open a menu with it.")
+        if self._found:
+            hits = [(e.get("role") == "TextLabel", i, _name(e)) for i, e in enumerate(els, 1)
+                    if not e.get("_synthetic") and re.search(rf"\b{re.escape(self._found)}\b", _name(e), re.I)]
+            if hits:
+                self.next_line = (f"the page was scrolled to {self._found!r}: "
+                                  + " or ".join(f"[{i}] {n[:60]!r}" for _, i, n in sorted(hits)[:4])
+                                  + ". Click the one your task asks for, or look for the same words again to see the next place.")
+            self._found = ""
         if self._scrolled_here >= 3 and self._way_in and not self.next_line:
             # nine scrolls on the page of a picture that was opened by mistake (Wikipedia)
             self.next_line = (f"you scrolled {self._scrolled_here} times on the page that {self._way_in!r} opened. If it does "
@@ -1120,7 +1165,7 @@ class Progress:
         for i, e in enumerate(els, 1):
             n = _name(e)
             if (e.get("role") in _USABLE and not e.get("_synthetic") and len(_key(n)) >= 2
-                    and _key(n) not in used and len(n) <= 60 and not _RISKY.search(n)):
+                    and _key(n) not in used and len(n) <= 60 and not _RISKY.search(n) and not _CONSENT.search(n)):
                 out.append((i, n))
         # A long list (dates, options) says nothing; keep words before numbers.
         out.sort(key=lambda t: (not re.search(r"[A-Za-z]{3}", t[1]), t[0]))
