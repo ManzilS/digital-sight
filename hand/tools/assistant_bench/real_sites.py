@@ -167,8 +167,7 @@ _TUNE4 = [
     ("simplewiki_mongolia", "https://simple.wikipedia.org/wiki/Main_Page",
      "On this Wikipedia, open the article about Mongolia and find out the name of its capital.",
      r"wikipedia\.org/wiki/Mongolia", r"(?i)ulaa?n ?baa?tar", 12),
-    ("openlibrary_hobbit", "https://openlibrary.org/", "On Open Library, open the page of the book The Hobbit by J.R.R. Tolkien.",
-     r"openlibrary\.org/(works|books)/OL\w+/The_Hobbit", None, 14),
+    # Open Library is left out: it asks for proof that the visitor is human
     ("mathworld_pythagoras", "https://mathworld.wolfram.com/",
      "On MathWorld, open the entry about the Pythagorean Theorem.", r"mathworld\.wolfram\.com/PythagoreanTheorem", None, 14),
     ("kubernetes_docs", "https://kubernetes.io/", "On the Kubernetes site, open the Documentation.",

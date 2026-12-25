@@ -810,8 +810,18 @@ pub(crate) fn analyze_structural_and_fuse(
                 .fold(f32::MIN, f32::max);
             Some(((l + r) / 2.0, r - l))
         };
+        // A line of coloured letters that fills its box is a link: on a white page a wide one
+        // looked like an empty white field (the result titles of php.net).
+        let bare_link = caption_span.is_some_and(|(_, w)| w >= bounds.width * 0.85)
+            && attached
+                .iter()
+                .all(|(b, _, _)| bounds.height <= b.height * 1.8)
+            && paper_and_ink(frame, bounds, None).is_some_and(|(_, ink)| {
+                ink[0].max(ink[1]).max(ink[2]) - ink[0].min(ink[1]).min(ink[2]) > 60.0
+            });
         if role == ElementRole::TextBox
             && (filled_colored
+                || bare_link
                 || (!wide_white_input && !has_field_border(frame, bounds))
                 // A centred caption is a button's, also on a wide white box (the light-theme
                 // "No thanks, continue to cancel" read TextBox): there the padding must be equal on

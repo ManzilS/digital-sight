@@ -263,6 +263,9 @@ _USUAL_PLACE = ((r"releases?|versions?|install\w*|binar\w+", r"downloads?|get st
 _NO_NAME = re.compile(r"^(minimi[sz]e|maximi[sz]e|close|okay?|(learn |read |see )?more|menu|search|log ?in|sign (in|up))$", re.I)
 
 
+_FOOT = re.compile(r"\b(licen[sc](es?|ing)|privacy|legal|terms|imprint|careers?|contact|sitemap|accessibility)\b", re.I)
+
+
 def usual_place(task: str, names: list[str]) -> str | None:
     """The control among `names` behind which a site mostly keeps what the task asks for."""
     for asked, place in _USUAL_PLACE:
@@ -292,6 +295,15 @@ def beside_search_buttons(els: list[dict]) -> list[dict]:
                    and _name(x) != "(document body)" for x in els):
             out.append(place)
     return sorted(out, key=lambda p: p["y"])
+
+
+_HUMAN_CHECK = re.compile(r"^\W*((please )?(verify|confirm|check(ing)?) (that |if )?you('re| are) (a |not a )?(human|robot)|i'?m not a robot"
+                          r"|human verification\b|just a moment\.\.\.)", re.I)
+
+
+def human_check(els: list[dict], title: str = "") -> bool:
+    """The site asks for proof that a person is there. No program may give it: the run stops."""
+    return bool(_HUMAN_CHECK.search(title or "")) or any(_HUMAN_CHECK.search(_name(e)) for e in _real(els))
 
 
 def words_in_box(els: list[dict], words: str, box: dict) -> bool:
@@ -775,7 +787,8 @@ class Progress:
                 twins = sorted((e["bounds"]["x"], i) for i, e in enumerate(els, 1)
                                if e.get("role") != "TextBox" and not e.get("_synthetic") and _key(_name(e)) == _key(label)
                                and not any(_near(e, p) for p in self._dead_spots))
-                if twins and len(_key(label)) >= 3:
+                # not for a longer name than the task's: "Trailrunner 2 Pro" for "Trailrunner 2" (store, seed 104)
+                if twins and len(_key(label)) >= 3 and _key(label) in _key(self._task):
                     self.next_line = (f"that {label!r} is no link. Others with the same name: "
                                       + ", ".join(f"[{i}]" for _, i in twins[:4]) + ". A link mostly stands at the start of its line.")
             new_things = [(i, _name(e)) for i, e in enumerate(els, 1) if _name(e) and not e.get("_synthetic")
@@ -951,8 +964,14 @@ class Progress:
                                                 else f": type {sought!r} and after it the last name of its first author."))
         place = usual_place(self._task, self._start_names) if len(self._looks) >= 5 else None
         here = next((i for i, e in enumerate(els, 1) if _name(e) == place), None) if place else None
+        foot = _FOOT.search(self._task)
         if self._searched:
             pass  # searching is the better way, and has its own advice
+        elif (foot and len(self._looks) in (3, 6) and not self._bottom_reached and not self.next_line
+              and not any(re.search(rf"\b{re.escape(foot[0])}\b", _name(e), re.I) for e in _real(els))):
+            # the link "Licenses" stands at the end of every page of apache.org; it looked in the menus
+            self.next_line = (f"{foot[0]!r} is not on this screen. Sites mostly keep such links at the very end of the page: "
+                              'action "key" with keys "end".')
         elif here and self._address == self._start_address:
             self.next_line = f"you did not find it so far. Sites mostly keep that under {place!r}: click [{here}]."
         elif (len(self._looks) >= 5 and len(self._looks) % 3 == 2 and self._address != self._start_address

@@ -199,12 +199,15 @@ def address_of(obs: dict) -> str:
     keep one title for all their pages (git-scm.com, xkcd.com)."""
     parts = [e for e in obs.get("elements", [])
              if 46 <= e["bounds"]["y"] + e["bounds"]["height"] / 2 <= 84 and 225 <= e["bounds"]["x"] <= 800
-             and re.search(r"\w", e.get("label") or "") and e.get("role") in ("TextLabel", "TextBox", "Button", "Link")]
+             and re.search(r"\w", e.get("label") or "")
+             # the sign before the address can take the address as its name (fsf.org)
+             and (e.get("role") in ("TextLabel", "TextBox", "Button", "Link")
+                  or e.get("role") == "Icon" and re.match(r"(https?://)?[\w-]+(\.[\w-]+)+", e["label"].strip()))]
     text = ""
     for e in sorted(parts, key=lambda e: e["bounds"]["x"]):
         if text or re.match(r"(https?://)?[\w-]+(\.[\w-]+)+", e["label"].strip()):
             text += e["label"].strip()
-    return re.sub(r"^https?://", "", text.replace(" ", "")).rstrip(".#")  # "go.dev/#" is go.dev with a menu open
+    return re.sub(r"^https?://", "", text.replace(" ", "")).rstrip(".#/")  # "go.dev/#" and "go.dev/" are go.dev
 
 
 def drop_status_bubble(obs: dict) -> dict:
@@ -481,6 +484,12 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                                       if any(x is o for o in wb.open_list_options(clicked, els))
                                       and wb.options_named(want, [x])), "")
                 log({"step": step, "list_scrolled_to": want, "found": found})
+            if live and wb.human_check(els, title):
+                # "Verify you are human" was clicked on Open Library: such a check is not for a program
+                # to pass, so the task ends here and counts as failed
+                run["stopped"] = "human check"
+                log({"step": step, "stopped": "human check"})
+                break
             prev_obs = obs
             clicked = None
             confirmed = wb.confirmation_line(last_click, els, prev_els)
@@ -642,6 +651,10 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 if a == "key":
                     req["keys"] = act_item.get("keys") or ""
                 wait, why = (progress.check_consent(e) if a in ("click", "double_click") else None), "gives consent"
+                if not wait and live and a == "type" and e and e.get("label") == "(document body)":
+                    # selected the whole page and scrolled away from the search sign (MathWorld, 14 times)
+                    wait, why = ("not typed: '(document body)' is the page itself and no field. Click the search sign or a "
+                                 "field first; if there is none, look for a link or a heading that leads there."), "no field"
                 if not wait and a == "click":
                     wait, why = progress.check_name(e), "similar name"
                 if not wait and a == "click" and not progress.leave_now:
@@ -751,6 +764,13 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         dead[e["label"]] = dead.get(e["label"], 0) + 1
                 if a == "key" or a == "click" and st == "Done":
                     typed = None
+                if (a == "type" and st == "Done" and not live and e and e.get("role") not in ("TextBox", "Dropdown")
+                        and "@" not in (req.get("text") or "") and not typed_in(wb, rig, req.get("text") or "", None)):
+                    # a phone number typed at the line that shows it, before "Edit" (contacts, seed 104)
+                    entry["not_typed"] = True
+                    last = (f"NoEffect: {req.get('text')!r} is nowhere on the screen: {e.get('label')!r} is not a field. "
+                            "Open the field first (for example with an edit button), then type into a TextBox")
+                    st, bail_batch = "NoEffect", True
                 if a == "type" and st == "Done" and live:
                     # typing and sending are one step: words were left in the field, or clicked as if
                     # they were a result, in 5 of 8 failures (real sites, 2026-12-24)

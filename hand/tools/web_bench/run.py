@@ -371,6 +371,7 @@ from progress import (  # noqa: E402, F401  (for desktop_run.py)
     Progress,
     find_row,
     holds_words,
+    human_check,
     is_search_field,
     same_place_share,
     scroll_amount,

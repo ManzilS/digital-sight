@@ -1603,10 +1603,11 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
     not fitted to, and may do harm.
   - Own pages: development 56/60, tuned flights 5/5, **unseen 101-105 56/60** (E56: 59/60).
 - Causes seen on own pages (unseen seeds; opened to find them, so 101-105 are no longer unseen):
-  - store 104: the hint of E66 "Others with the same name: [12]" sent the model to "Trailrunner 2 Pro", a different
-    product. Caused by E66.
+  - store 104: the model itself chose "Trailrunner 2 Pro" (in the advertisement) for "Trailrunner 2"; the click did
+    nothing, and the hint of E66 "Others with the same name: [12]" then sent it to the same wrong product.
   - contacts 104: words typed at a plain line counted as "Done: input sent", though they were nowhere on the screen.
-  - bank 104: total misread or miscounted. calendar 105: the save was refused and the model chose the end time for ever.
+  - bank 104: the list given to the model held rows of the list before the click ("Green Basket Market, $74.29") among
+    the new ones; the saved frame is clean. Cause not yet known. calendar 105: the save was refused and the model chose the end time for ever.
 - Causes on practice sites: PHP, the eye calls the underlined result titles TextBox, so the model clicked the word
   "manual" in the address line below. Go, the menu under "Docs" was open and "Release Notes" in it, but the "usual
   places" hint does not reach the model before the steps run out.
@@ -1615,4 +1616,27 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 
 - Method: 20 new sites (`tune4`), written and committed before any run on them; E65 (`f542f92`) and E68 (`aaaba07`) in
   the order old, new, new, old, one trial each. The eye is the same in both. Failures are opened only afterwards.
-- Result: pending.
+- Result, in the order they ran: E65 14/20, E68 16/20, E68 18/20, E65 15/20. **E65 29/40, E68 34/40.** Without Open
+  Library (down, or asking for a check): 29/38 and 34/38. E68 passed the IETF and Standard Ebooks tasks 2/2, E65 0/2.
+  Better on new sites too, within chance (the intervals overlap), so E66-E68 stay. The held-out 13/20 stands as it is.
+- **Rule broken by the agent:** Open Library showed "Verify you are human"; E65 clicked the button once and the line
+  above it twice. It did not get past the check. No version had anything against this. Fixed in E70.
+- From now on `tune4` is a practice set.
+
+### E70 - Links on white pages, the address beside the shield, no human checks (eye and harness)
+
+- Eye: a line of coloured letters that fills its box is a link, not a text field (`bare_link`). Every wide strip of white
+  page counted as an empty field; php.net's result titles were TextBoxes. Replayed from the saved frame: now Buttons.
+- Harness:
+  - a page asking for proof that a person is there ends the task, counted as failed; Open Library is out of `tune4`;
+  - the address is also read when the sign before it took it as its name (fsf.org: seven more clicks on "about" on
+    the right page); "go.dev/" is "go.dev", which had kept the way back to "Download" from being named;
+  - words are not typed at "(document body)" (MathWorld: 14 times, each scrolled away from the search sign);
+  - own pages: words typed at something that is no field and nowhere on the screen are reported as not typed;
+  - other elements of the same name are only offered if the task has that whole name;
+  - "licenses", "privacy", "contact" and the like: the end of the page is offered after three looks. General knowledge,
+    prompted by apache.org.
+- Open: bank 104. The saved frame alone is read without fault, so the old row stayed when the eye updated a changing
+  screen. The model preferring "Trailrunner 2 Pro" to "Trailrunner 2".
+- Evidence: unit tests. Saved pages unchanged (tuning 431/512 named, held out 311/415, ticked boxes 60/60, false
+  controls 8). Real sites and own pages (new unseen seeds 106-110): pending.

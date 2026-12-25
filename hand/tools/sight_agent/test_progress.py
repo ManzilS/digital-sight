@@ -704,6 +704,33 @@ def test_a_word_that_is_no_link_points_to_its_namesakes():
     assert "[1]" in p.next_line and "[2]" not in p.next_line and "[3]" not in p.next_line
 
 
+def test_licenses_are_looked_for_at_the_end_of_the_page():
+    p = Progress("On the site of the Apache Software Foundation, open the Licenses page.")
+    home = [el("Button", "Projects", 500, 100), el("Button", "About", 600, 100)]
+    p.look(home, title="Apache", address="www.apache.org")
+    for name in ("Projects", "About"):
+        p.acted("click", name, "Done")
+        p.look(home, title="Apache", address="www.apache.org")
+    assert '"end"' in p.next_line
+
+
+def test_a_check_for_humans_is_seen():
+    from progress import human_check
+    assert human_check([el("Button", "Verify you are human")]) and human_check([], "Human Verification | Open Library")
+    assert human_check([el("Checkbox", "I'm not a robot")])
+    assert not human_check([el("Button", "are you a verified human?"), el("TextLabel", "Human rights")], "About us")
+
+
+def test_no_namesakes_for_a_longer_name_than_the_task_says():
+    ad = el("Button", "Trailrunner 2 Pro", 400, 125, 130)
+    page = [ad, el("Button", "Trailrunner 2 Pro", 330, 333, 130), el("Button", "Trailrunner 2", 826, 333, 100)]
+    p = Progress("Add two pairs of the Trailrunner 2 running shoes in Black, size 10, to my cart.")
+    p.look(page, title="Stride", address="127.0.0.1")
+    p.acted("click", "Trailrunner 2 Pro", "NoEffect", None, ad)
+    p.look(page, title="Stride", address="127.0.0.1")
+    assert "[2]" not in p.next_line
+
+
 def test_the_way_back_and_what_was_read_before():
     p = Progress("On Wikipedia, find out the chemical symbol of tungsten.")
     p.look(EVENT, title="Wikipedia", address="en.wikipedia.org")
