@@ -791,3 +791,42 @@ def test_controls_of_the_first_page_never_clicked_are_named():
         p.acted("click", label, "Done")
         p.look(home, title="Creative Commons", address="creativecommons.org")
     assert "'What We Do'" in p.next_line and "Support Us" not in p.next_line
+
+
+def test_the_click_that_opened_the_wanted_page_is_held_once():
+    page = [el("Button", "Documentation", 500, 130), el("Button", "Community", 600, 130), el("TextLabel", "Welcome", 100, 300)]
+    docs = [el("Button", "Documentation", 500, 130), el("TextLabel", "Kubernetes Documentation", 100, 300), el("Button", "Tasks", 60, 500)]
+    p = Progress("On the Kubernetes site, open the Documentation.")
+    p.look(page, title="Kubernetes", address="kubernetes.io")
+    assert p.check_arrived(page[0]) is None
+    p.acted("click", "Documentation", "Done")
+    p.look(docs, title="Kubernetes Documentation", address="kubernetes.io/docs/home")
+    assert p.check_arrived(docs[2]) is None
+    assert "reply done now" in p.check_arrived(docs[0])
+    assert p.check_arrived(docs[0]) is None  # only once
+
+
+def test_a_page_that_only_leads_on_does_not_hold_the_click():
+    menu = [el("Button", "Docs", 500, 130), el("Button", "Install", 600, 130)]
+    p = Progress("On this site, open the page called All releases.")
+    p.look(menu, title="Tool", address="tool.org")
+    p.acted("click", "Docs", "Done")
+    p.look(menu, title="Tool docs", address="tool.org/docs")
+    assert p.check_arrived(menu[0]) is None
+
+
+def test_an_answer_that_points_at_a_button_is_held():
+    p = Progress("On PyPI, find the project named requests and find out its latest version number.")
+    assert "without an element number" in p.check_done("The latest version number for requests is visible on button 9.")
+    assert p.check_done("The latest version is 2.34.2.") is None
+
+
+def test_the_end_of_the_page_is_not_offered_after_it_was_seen():
+    page = [el("Button", "Blog", 500, 130), el("Button", "Store", 600, 130)]
+    p = Progress("On the Creative Commons site, open the page about the CC licenses.")
+    p.look(page, title="CC", address="cc.org")
+    p.acted("click", "Blog", "Done")
+    p.look(page, title="CC blog", address="cc.org/blog")
+    p.acted("key", "end", "Done")
+    p.look(page, title="CC blog", address="cc.org/blog")
+    assert '"end"' not in p.next_line

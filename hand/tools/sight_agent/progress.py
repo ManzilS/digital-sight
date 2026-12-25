@@ -49,7 +49,7 @@ _SEARCH = re.compile(r"\b(search|find|look ?up)\b", re.I)
 _FIELD_NAME = re.compile(r"^\W*\w?\W*(quick )?s?earch|\bto search\b|^\W*(find an?|look up)\b", re.I)
 _NOTHING_FOUND = re.compile(r"\bno (\w+ ){0,3}(match|results?|found)|\b[0O] results\b|\bnothing (was )?found\b"
                             r"|\bdid not match\b", re.I)
-_POINTS_AT = re.compile(r"\b(label|element|text|row|item|box|field)s?\b[^.\d]{0,12}\d+", re.I)
+_POINTS_AT = re.compile(r"\b(label|element|text|row|item|box|field|button|icon|link)s?\b[^.\d]{0,12}\d+", re.I)
 _AMOUNT = re.compile(r"\D{0,2}(\d[\d,]*\.\d\d)")
 
 
@@ -487,6 +487,7 @@ class Progress:
         self._clicked: set[str] = set()  # labels of everything clicked so far
         self._scrolled_here = 0  # scrolls since the address changed
         self._way_in = ""  # the control whose click opened this address
+        self._ends_seen: set[str] = set()  # addresses whose very end was jumped to
         self._dead_spots: list[dict] = []  # elements whose click did nothing on this address
         self.opened_field: int | None = None  # number of the search field the last click brought up
         self._seen: dict[str, str] = {}  # value with digits -> the line it stood in
@@ -496,6 +497,8 @@ class Progress:
         if el and action == "click" and status == "NoEffect":
             self._dead_spots.append(el)
         self._acts.append((action, label or "", status, amount or 0))
+        if action == "key" and label and label.lower() == "end":
+            self._ends_seen.add(self._address)
         if action == "click" and label:
             self._clicked.add(label)
         if self._prev is not None and label and action in ("click", "double_click"):
@@ -573,6 +576,21 @@ class Progress:
         return (f"not clicked: {_name(el)!r} gives consent, which you must not do. "
                 + (f"Click [{no[0]}] {no[1]!r} instead." if no else "Leave the banner as it is and go on with your "
                    "task, or close it."))
+
+    def check_arrived(self, el: dict | None) -> str | None:
+        """Once per address: the click repeats the one that opened this page, and the task asks for a page of
+        that name. "Documentation" was clicked nine more times on the documentation page (real sites, Kubernetes)."""
+        name = _name(el) if el else ""
+        if (not self._way_in or _key(name) != _key(self._way_in) or f"here {self._address}" in self._warned
+                or _ASKS.search(self._task) or not re.search(r"\bopen\b", self._task, re.I)):
+            return None
+        said = _page_stems(name.capitalize() if name.isupper() else name)
+        if not said & _page_stems(self._task) & (_page_stems(self._title) | path_words(self._address)):
+            return None
+        self._warned.add(f"here {self._address}")
+        return (f"not clicked: your click on {name!r} already opened this page, {self._title.rsplit(' — ', 1)[0]!r} at "
+                f"{self._address!r}. Clicking it again only opens the same page. If this is the page your task asks for, "
+                "reply done now. If it asks for another one, use another control.")
 
     def check_dead_end(self, el: dict | None) -> str | None:
         """Once per label: the click repeats one that led from this screen to where nothing worked."""
@@ -972,6 +990,7 @@ class Progress:
         if self._searched:
             pass  # searching is the better way, and has its own advice
         elif (foot and len(self._looks) in (3, 6) and not self._bottom_reached and not self.next_line
+              and self._address not in self._ends_seen
               and not any(re.search(rf"\b{re.escape(foot[0])}\b", _name(e), re.I) for e in _real(els))):
             # the link "Licenses" stands at the end of every page of apache.org; it looked in the menus
             self.next_line = (f"{foot[0]!r} is not on this screen. Sites mostly keep such links at the very end of the page: "

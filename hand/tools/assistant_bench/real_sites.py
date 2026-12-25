@@ -163,7 +163,7 @@ _TUNE4 = [
     ("nps_yellowstone", "https://www.nps.gov/index.htm",
      "On the National Park Service site, open the page of Yellowstone National Park.", r"nps\.gov/yell", None, 14),
     ("noaa_about", "https://www.noaa.gov/", "On the NOAA site, open the page About our agency.",
-     r"noaa\.gov/about-our-agency", None, 12),
+     r"noaa\.gov/(index(\.|%2E)php/)?about-our-agency", None, 12),
     ("simplewiki_mongolia", "https://simple.wikipedia.org/wiki/Main_Page",
      "On this Wikipedia, open the article about Mongolia and find out the name of its capital.",
      r"wikipedia\.org/wiki/Mongolia", r"(?i)ulaa?n ?baa?tar", 12),

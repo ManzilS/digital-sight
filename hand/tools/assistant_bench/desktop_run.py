@@ -313,12 +313,27 @@ def act_again_when_stale(wb, rig, req: dict, res: dict, e: dict | None, els: lis
     return res, tries
 
 
+_LOADING = re.compile(r"^(waiting for|transferring data from|connecting to|looking up|connected to|"
+                      r"performing a tls handshake (to|with)) *\S+\.\w", re.I)
+
+
+def still_loading(els: list[dict]) -> bool:
+    """Firefox tells in its bottom left corner that it waits for a site."""
+    return any(_LOADING.match(" ".join((e.get("label") or "").split())) for e in els)
+
+
 def settle(wb, rig, hwnd: int, limit: float = 10.0, leaving: str = "") -> dict:
     """A real page loads in pieces: observe until two looks in a row show the same page. `leaving`:
     title of a page just left by a search; the new one may take seconds to replace it."""
     end = time.time() + limit
     while leaving and window_title(hwnd) == leaving and time.time() < end - limit + 4.0:
         time.sleep(0.3)
+    if leaving and window_title(hwnd) == leaving:
+        # Firefox still said "Waiting for arxiv.org", and enter was pressed five more times
+        late = time.time() + 20.0
+        while window_title(hwnd) == leaving and time.time() < late and still_loading(look_at(rig)["elements"]):
+            time.sleep(0.7)
+        end = max(end, time.time() + 5.0)
     seen, title = look_at(rig), window_title(hwnd)
     while time.time() < end:
         time.sleep(0.7)
@@ -683,6 +698,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                                  "field first; if there is none, look for a link or a heading that leads there."), "no field"
                 if not wait and a == "click":
                     wait, why = progress.check_name(e), "similar name"
+                if not wait and a == "click" and live:
+                    wait, why = progress.check_arrived(e), "already on that page"
                 if not wait and a == "click" and not progress.leave_now:
                     wait, why = progress.check_dead_end(e), "a dead end"
                 if not wait and a == "click":

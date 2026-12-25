@@ -29,3 +29,9 @@ def test_the_address_is_read_also_from_the_sign_before_it():
     bar = [el("Icon", "Home", 889, 52, 23, 23), el("Icon", "www.fsf.org/about/", 233, 48, 28, 33)]
     assert address_of({"elements": bar}) == "www.fsf.org/about"
     assert address_of({"elements": [el("Icon", "Shield", 233, 48, 28, 33)]}) == ""
+
+
+def test_firefox_says_that_it_waits_for_a_site():
+    from desktop_run import still_loading
+    assert still_loading([{"label": "Waiting for arxiv.org.."}])
+    assert not still_loading([{"label": "Waiting for the bus"}, {"label": None}, {"label": "Looking up words"}])

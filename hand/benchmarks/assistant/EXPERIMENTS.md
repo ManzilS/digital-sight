@@ -1659,4 +1659,30 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   place now comes first.
 - After four looks at the first page without result, the controls of that page never clicked are named: the menu "What We
   Do" of Creative Commons was not opened in any trial.
-- All three come from failures on practice sites. Evidence so far: unit tests. Real sites: pending.
+- All three come from failures on practice sites. Unit tests pass.
+- **Result (`7c22aac`), real sites: no gain.** Practice, one trial each: tune 10/12, tune2 11/12, tune3 18/20, tune4 15/19,
+  together **54/63 (86%)**; E70 105/114 (92%). **Held out 13/20 (65%, CI 43-82)**; E70 14/20. Both within chance.
+  - The four failing sites, two extra trials each: Wikipedia 2/2, Go 1/2, Creative Commons 0/2, MathWorld 1/2.
+  - With the trial of the full run: Wikipedia (bridge) 3/3, Go 1/3, MathWorld 1/3, Creative Commons 0/3. So the change
+    helped Wikipedia only; "What We Do" is opened now and the licences page is still not found.
+- What the nine failures of the full run were:
+  - NOAA: **fault of the check.** The page "About our agency" was open, served as `/index.php/about-our-agency`, which
+    the pattern did not allow. Scored as failed above; with the check put right it would be 55/63.
+  - Kubernetes, Perl: on the right page, then the link that opened it was clicked until the steps ran out.
+  - arXiv: the search was sent, Firefox said "Waiting for arxiv.org", and enter was pressed five more times.
+  - PyPI: the answer was "visible on button 9" instead of the number.
+  - Wikipedia (tungsten): the eye read the symbol W as "w". Open.
+  - MathWorld: the eye does not find most single letters of the index (I, J, L, O, P, Q, T, V, X, Y, Z). Open.
+  - Go, Creative Commons: the way was not found.
+
+### E72 - Already there, still loading, answers that point at a button (harness)
+
+- `check_arrived`: once per address, a repeat of the click that opened this page is held back when the task says "open",
+  and the name, the task and the page's title or address share a word. The model is told where it is.
+- After a search, while the title is the old one and Firefox says that it waits for a site, the harness waits up to 20 s
+  more before the model looks.
+- An answer that names a button, icon or link by number is held once, as for labels.
+- The end of the page is not offered again where it was jumped to already.
+- Check of `noaa_about` corrected to accept `/index.php/` too. It can only turn that one failure into a pass, so compare
+  E72 with E71 at 55/63.
+- All come from failures on practice sites. Evidence so far: unit tests. Real sites: pending.
