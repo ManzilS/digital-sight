@@ -1853,4 +1853,26 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - Wikisource: a dead page was to be left with "Back", which was a sign of the text editor, nine times. On sites the browser's own
   way back (alt+left) is named now.
 - Not fixed: Kotlin 0/2 ("Docs" only opens a menu, the page is behind "Language guide"), GNOME Foundation 0/2, Rijksmuseum 1/2.
-- Unit tests pass (158). Real sites with these: pending.
+- Unit tests pass (158).
+- **Result (`4f19646`, gemma-4-e4b, 2 tries): practice 268/284 (94%).** tune 23/24, tune2 24/24, tune3 40/40, tune4 38/38, tune5 40/40,
+  tune6 34/40, tune7 69/78. The six older sets together 199/206 (197/206 in E77): within chance.
+- tune7 is 69/78 again (69/78 corrected in E78), so no net gain there. The cookie sites passed: Natural History Museum 2/2 (0/2),
+  Royal Society 2/2 (1/2). Wikisource got worse, 0/2 (1/2); openSUSE, KDE and Nobel failed one try each.
+- **Held out 13/20** (12 and 13 before): still no gain on unseen sites.
+- The "Back" fix did not reach its own case: on Wikisource the address was not known to the harness, and the hint needs it.
+- VLC 0/2, CRAN 0/2, Kotlin 0/2 (called done on another page of the documentation once), Redis, GNOME, Rijksmuseum 1/2. Library of
+  Congress and Nobel each ended one try at a human check, which the agent does not touch: these count as failed.
+
+### E80 - The address is read wherever the eye puts it; a picture of a popup; pages seen only at their top (harness)
+
+- **Cause shared by many sites:** in 165 of 4849 practice steps of the day (3.4%, 18 sites) the harness had no address although the eye had read it:
+  it hung on the switch beside it, on a box that began at the window's edge, was called a "Dropdown", or had its sign read as "O" or "Q".
+  Every hint that goes by the address was silent then. Replaying those 165 frames, 164 now give an address. Some have wrong letters
+  ("wwwkenel.og"), and a still frame can be read better than the live window, so the live count decides.
+- openSUSE's start page shows a picture of a window. It was taken for a popup and the page behind it was hidden from the model for 11
+  steps. After two clicks without effect in a popup the rest of the page is listed too. Seen on 1 site of 142.
+- KDE: "Products" and "KDE for You" were opened in turn nine times; the list stood further down on the first. A page opened a second time
+  that was never scrolled now says so; one that was scrolled is held once. Seen on 2 sites of 142.
+- New set `tune8`: 44 sites, no host used in another set, chosen like tune7 (sites behind a bot check are missing). First run: a
+  first-try score.
+- Unit tests pass (160). Real sites with these: pending.

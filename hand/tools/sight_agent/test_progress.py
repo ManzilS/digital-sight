@@ -1176,3 +1176,27 @@ def test_a_dead_page_of_a_site_is_left_with_the_browser():
         p.acted("click", name, "NoEffect")
         lines = p.look(page, title="Creating", address="en.wikisource.org/w/index.php")
     assert "alt+left" in p.next_line and p.leave_now is None and "'Back'" not in str(lines)
+
+
+def test_a_page_seen_only_at_its_top_is_scrolled_the_second_time():
+    p = Progress("On the KDE site, open the list of KDE applications.")
+    bar = [el("Button", "Products", 60, 90), el("Button", "KDE for You", 200, 90), el("Button", "Develop", 330, 90)]
+    pages = {"Products": [*bar, el("TextLabel", "Plasma", 300, 300)], "KDE for You": [*bar, el("TextLabel", "For kids", 300, 300)]}
+    p.look(bar, title="KDE", address="kde.org")
+
+    def click(name, to):
+        p.acted("click", name, "Done")
+        p.look(pages[name], title=name, address=to)
+
+    click("Products", "kde.org/products")
+    assert "only its top" not in p.next_line
+    click("KDE for You", "kde.org/for")
+    assert p.check_been_there(bar[0]) is None  # its page was not scrolled yet
+    click("Products", "kde.org/products")
+    assert "scroll down now" in p.next_line
+    p.acted("scroll", None, "Done", -5)
+    p.look(pages["Products"], title="Products", address="kde.org/products")
+    click("KDE for You", "kde.org/for")
+    held = p.check_been_there(bar[0])
+    assert "kde.org/products" in held and "'Develop'" in held
+    assert p.check_been_there(bar[0]) is None  # once

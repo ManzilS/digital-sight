@@ -74,3 +74,15 @@ def test_a_moving_page_is_scrolled_without_a_place(monkeypatch):
         rig = Rig()
         res, _ = desktop_run.act_again_when_stale(Moved, rig, {"do": do, "target": {}}, {"status": "Stale"}, e, [e])
         assert res["status"] == "Stale" and not rig.sent
+
+
+def test_the_address_is_read_wherever_the_eye_puts_it():
+    def bar(*els):
+        return address_of({"elements": list(els)})
+
+    assert bar(el("TextLabel", "O llvm.org", 239, 58, 90, 16)) == "llvm.org"
+    assert bar(el("Dropdown", "kotlinlang.org/docs/home.html#", 242, 47, 600, 38)) == "kotlinlang.org/docs/home.html"
+    assert bar(el("Toggle", "en.wikisource.org/w/index.php?search=Raven", 865, 48, 54, 32)) == "en.wikisource.org/w/index.php?search=Raven"
+    assert bar(el("Button", "scikit-learn.org/stable/a.html", 7, 47, 832, 38)) == "scikit-learn.org/stable/a.html"
+    assert bar(el("Button", "mail.example.org", 300, 120, 90, 20)) == ""  # on the page, not in the bar
+    assert bar(el("Radio", "VPN", 1002, 55, 18, 18), el("Button", "2 trackers blocked-", 237, 50, 90, 30)) == ""

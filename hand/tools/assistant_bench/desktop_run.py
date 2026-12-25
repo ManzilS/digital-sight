@@ -211,6 +211,14 @@ def address_of(obs: dict) -> str:
     for e in sorted(parts, key=lambda e: e["bounds"]["x"]):
         if text or re.match(r"(https?://)?[\w-]+(\.[\w-]+)+", e["label"].strip()):
             text += e["label"].strip()
+    if not text:
+        # 165 of 4849 steps had no address though the eye had read it: under the name of the switch or list
+        # beside it, in a box that began at the edge of the window, or with the sign before it as "O" or "Q"
+        whole = [m[1] for e in obs.get("elements", [])
+                 for b in [e["bounds"]] if 38 <= b["y"] <= 68 <= b["y"] + b["height"] + 2 and b["height"] <= 70 and b["x"] <= 930
+                 for m in [re.match(r"\W*(?:\w\s+)?((?:https?://)?[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?)\s*$",
+                                    e.get("label") or "")] if m]
+        text = max(whole, key=len, default="")
     return re.sub(r"^https?://", "", text.replace(" ", "")).rstrip(".#/")  # "go.dev/#" and "go.dev/" are go.dev
 
 
@@ -523,6 +531,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     typed: tuple[str, dict] | None = None  # words in a search field that were not sent yet, and where
     finds: dict[tuple[str, str], int] = {}  # (address, words) -> how often they were looked for in the page
     dead: dict[str, int] = {}  # label -> clicks in a row that had no effect, for mark_dead_clicks
+    lifeless: tuple[str, int] = ("", 0)  # (window title, clicks without effect in what looks like a popup)
     try:
         wb.require_front(hwnd)  # also moves it to 140,60 at 1180x860 on the primary monitor
         title = window_title(hwnd)
@@ -544,6 +553,16 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
             else:
                 obs = look_at(rig)
             els, formatted = wb.select_and_format_scene(obs, prev_obs=prev_obs)
+            popup = "blocked behind active modal" in formatted
+            if not popup or lifeless[0] != title:
+                lifeless = (title, 0)
+            elif last.startswith("NoEffect") and clicked is not None:
+                lifeless = (title, lifeless[1] + 1)
+            if live and popup and lifeless[1] >= 2:
+                # a picture of a window hid the whole page from the model for 11 steps (opensuse.org)
+                els, formatted = wb.select_and_format_scene(obs, prev_obs=prev_obs, mask_behind_modal=False)
+                formatted += ("\n[Nothing in the popup reacts, so it may be only a picture. The other elements of the page "
+                              "are listed too: use them]")
             openers.look(clicked, prev_els, els)
             to_choose = ""
             want = (wb.wanted_option(clicked, els, thoughts[-1] if thoughts else "", task["prompt"])
@@ -788,6 +807,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     wait, why = progress.check_arrived(e), "already on that page"
                 if not wait and a == "click" and not progress.leave_now:
                     wait, why = progress.check_dead_end(e), "a dead end"
+                if not wait and a == "click":
+                    wait, why = progress.check_been_there(e), "leads to a page seen before"
                 if not wait and a == "click":
                     wait, why = progress.check_choice(e), "not in the task"
                 chosen = a == "click" and openers.knows(e) and wb.already_chosen(e, thought, task["prompt"])

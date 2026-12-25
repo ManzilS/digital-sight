@@ -559,6 +559,8 @@ class Progress:
         self._start_names: list[str] = []  # controls of the first page that were not used
         self._clicked: set[str] = set()  # labels of everything clicked so far
         self._scrolled_here = 0  # scrolls since the address changed
+        self._led: dict[str, str] = {}  # control -> address its click opened
+        self._scrolled_at: set[str] = set()  # addresses whose page was scrolled
         self._same_names = True  # the address was read, or half of the names of the screen before are still there
         self._way_in = ""  # the control whose click opened this address
         self._same_search = 0  # looks at results that lack the wanted title, with nothing added to it
@@ -748,6 +750,19 @@ class Progress:
         return (f"not clicked: {_name(el)!r} already led from here to a screen where nothing worked. "
                 + ("Use one of " + ", ".join(f"[{i}] {n!r}" for i, n in rest) + ", or r" if rest else "R")
                 + "epeat your click if you are sure.")
+
+    def check_been_there(self, el: dict | None) -> str | None:
+        """Once per label: the click leads to a page that was already seen and scrolled through."""
+        key = _key(_name(el)) if el else ""
+        to = self._led.get(key, "")
+        if (not to or to in (self._address, self._start_address) or to not in self._scrolled_at or f"been {key}" in self._warned
+                or _ASKS.search(self._task)):
+            return None
+        self._warned.add(f"been {key}")
+        rest = [(i, n) for i, n in self.untried(self._prev or []) if _key(n) not in self._led]
+        return (f"not clicked: {_name(el)!r} leads to {to!r}, where you were before and scrolled. "
+                + ("Not used yet: " + ", ".join(f"[{i}] {n!r}" for i, n in rest) + ". " if rest else "")
+                + "Repeat your click if you are sure.")
 
     def check_choice(self, el: dict | None) -> str | None:
         """Twice per task at most: a box is ticked that the task does not mention, while a word of the task is
@@ -1025,10 +1040,13 @@ class Progress:
                 self._scrolled_here = 0
                 self._dead_spots = []
                 self._way_in = label if action == "click" and not _LEAVE.search(label) else ""
+                if self._way_in:
+                    self._led[_key(label)] = address
                 if self._way_in and not _ASKS.search(self._task) and _words(self._way_in) == _words(wanted_page(self._task)):
                     self._arrived = (address, self._way_in)
             elif action == "scroll":
                 self._scrolled_here += 1
+                self._scrolled_at.add(self._address)
             if action == "click" and status == "NoEffect" and self._dead_spots and not self.next_line:
                 # the word "json" in a remark was clicked twice, the link "json" stood left of it (python.org)
                 twins = sorted((e["bounds"]["x"], i) for i, e in enumerate(els, 1)
@@ -1344,6 +1362,12 @@ class Progress:
                 self.next_line = (f"the page was scrolled to {self._found!r}, which stands in a link to {self._found_link!r}. "
                                   'To open it, use action "key" with keys "enter".')
             self._found = ""
+        if (moved and self._way_in and address in self._looks[:-1] and address not in self._scrolled_at
+                and address != self._start_address and not (self._arrived and self._arrived[0] == address)
+                and not self._searched and not _ASKS.search(self._task)):
+            # five times "Products", four times "KDE for You": the list stood further down on the first (kde.org)
+            self.next_line = (f"you were on this page, {address!r}, before and saw only its top. If it is not yet what your "
+                              "task asks to open, scroll down now to see the rest.")
         if self._scrolled_here >= 3 and self._way_in and not self.next_line:
             # nine scrolls on the page of a picture that was opened by mistake (Wikipedia)
             self.next_line = (f"you scrolled {self._scrolled_here} times on the page that {self._way_in!r} opened. If it does "
