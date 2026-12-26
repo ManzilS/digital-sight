@@ -2067,3 +2067,34 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - **The way to the cart:** once one thing lies in the cart, its sign is named, or ctrl+home when it is not on the screen (up to four times).
 - The small number on a cart's sign is clicked by its place: read differently each time, it was "lost".
 - Unit tests pass.
+
+### Result of E88 and E89 (`18f27de`, gemma-4-e4b, 2 tries, same commit with and without `--plan`)
+
+| Set | Without plan | With plan |
+|---|---|---|
+| acts | 5/24, 61 min | 8/24, 82 min |
+| jobs | 13/24, 48 min | 14/24, 56 min |
+| together | 18/48, 109 min | 22/48, 138 min |
+
+- **The plan is not shown to help yet.** Four more passes of 48 can be chance; it takes 27% more time (9.1 -> 11.3 s per action in acts, 10.1 -> 12.5 s in jobs).
+- **E89 did not lift `acts`:** 5/24 without a plan, after 7/24 in truth with E86. Two of its own hints did harm, see E90.
+- One pass is right by luck: "the cheapest book" with the plan, try 2, said that both kinds of books have the same cheapest book. Not taken off.
+- **Wrong turns:** 10 clicks led to another site (adverts mostly); all 10 were put right with the very next step. "Proceed to Checkout" was stopped once.
+  No key that leaves the browser was sent; ctrl+l was refused nine times.
+
+### E90 - Causes found in those runs (harness)
+
+- **My bug, scrolling:** "scroll down to find the Winter Top" counted as down and up ("top"), and the page was scrolled up while the model said down.
+  The words right after "scroll" decide now.
+- **My hint did harm, cart:** ctrl+home was named up to four times on a page that was at its top (19 presses in the two runs). It is named once; after that the
+  only sign without a name at the top right. The amount beside "Qty" was named as the cart's sign; it is left out.
+- **My hint did harm, to-do list:** the eye took the item "Buy milk" for a text box and the real field for a button, and the hint named the item again and
+  again. The field that took words before is named now.
+- **Amount before adding:** with "2" in the task and "- 1 +" beside the button, the first press of "Add to cart" is held and "+" is named.
+- **Search fields that do not take enter:** when the page stays the same, the small button at the field's end is clicked.
+- **After the message box of a form** the top of the page is named; the agent had been sent to the end ("contact" was looked for at the foot).
+- **"The Dropdown example"** is named when its link is on the screen; it had been looked for only when it was not.
+- **Answers:** "shown by element 18" gets the words of that element, "1arge" becomes "large". This changes what is reported, so it can turn a fail into a pass.
+- Not fixed: the mortgage page (leaves the calculator), directions on OpenStreetMap, date boxes, PubChem's field, arXiv's order, hockey, the advert that covers
+  the lower part of the clothes shop.
+- Unit tests pass (226 Python). Result: to come, same four runs.

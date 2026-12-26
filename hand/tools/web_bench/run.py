@@ -377,6 +377,8 @@ from progress import (  # noqa: E402, F401  (for desktop_run.py)
     same_place_share,
     scroll_amount,
     beside_search_buttons,
+    button_beside,
+    whole_answer,
     is_site_name,
     search_field,
     search_fields,

@@ -801,6 +801,10 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     log(entry)
                     break
                 if a in ("done", "give_up"):
+                    if a == "done" and live:
+                        full = wb.whole_answer(thought, els)
+                        if full != thought:
+                            entry["thought_said"], entry["thought"] = thought, full
                     run["actions"].append(entry)
                     log(entry)
                     finished = True
@@ -1128,14 +1132,31 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         last = f"Done: {words!r} was typed into the search field and sent with enter"
                         leaving, bail_batch = title, True
                         progress.sent_search(words)
+                        if e and not entry.get("other_fields"):
+                            # this site's field does not take enter: "Winter Top" stood there and nothing was searched (automationexercise.com)
+                            time.sleep(1.5)
+                            now = look_at(rig)
+                            scene = wb.select_and_format_scene(now, prev_obs=None)[0]
+                            if wb.words_in_box(scene, words, e["bounds"]) and wb.same_place_share(els, scene) >= 0.9:
+                                go = wb.button_beside(e, scene)
+                                if go:
+                                    res = rig.act({"do": "click", "timeout_ms": 3000, "window": guard, "target": {"bounds": go["bounds"], "rev": {
+                                        "epoch": now["revision"]["epoch"], "sequence": now["revision"]["sequence"]}}}) or {}
+                                    entry["search_button"] = res.get("status")
+                                    last = f"Done: {words!r} was typed into the search field and its button was clicked"
+                                else:
+                                    last += ("; the page looks the same. If these are not the results, click the sign of a magnifying glass at the "
+                                             "end of the field")
                     elif e and not went_in:
                         entry["not_typed"] = True
                         last = (f"NoEffect: {words!r} is nowhere on the screen: {e.get('label')!r} is not a field. "
                                 "Click the search sign or another field first, or type into a TextBox")
                         st, bail_batch = "NoEffect", True
-                        progress.typed_nowhere(words)
+                        progress.typed_nowhere(words, e)
                     elif e and searching:
                         typed = (words, e["bounds"])
+                    if e and went_in and not entry.get("other_fields"):
+                        progress.took_words(e)
                 if a == "type":
                     wrote = req.get("text") or ""
                     progress.wrote = wrote if live and st == "Done" and not entry.get("search_sent") else ""

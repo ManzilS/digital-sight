@@ -518,6 +518,10 @@ def scroll_amount(amount: int | None, thought: str, default: int = -5) -> int:
     """Notches to scroll, negative is down. The words count when they name one direction: "I need to
     scroll down further" came with a positive amount ten times in a row (real sites, Wikipedia)."""
     n = amount or default
+    way = {w.lower() for w in re.findall(r"\bscroll\w*(?: \w+){0,3}? (down|up)\b", thought, re.I)}
+    if len(way) == 1 and not re.search(r"\b(up or down|down or up)\b", thought, re.I):
+        # "scroll down to find the Winter Top" counted as both ways, and it went up eight times (automationexercise.com)
+        return -abs(n) if way == {"down"} else abs(n)
     down = bool(re.search(r"\bscroll\w*(?: \w+){0,3} down|\b(down|further|below|bottom)\b", thought, re.I))
     up = bool(re.search(r"\b(up|upwards?|above|top)\b", thought, re.I))
     return n if down == up else (-abs(n) if down else abs(n))
@@ -592,10 +596,55 @@ def new_messages(prev: list[dict], cur: list[dict]) -> list[str]:
 def cart_sign(els: list[dict]) -> tuple[int, str] | None:
     """What opens the cart: its name, or the small number on its sign at the top right."""
     middle = max((e["bounds"]["x"] + e["bounds"]["width"] for e in els), default=0) / 2
+    # the "3" beside "Qty" and "Add to cart" was named as the sign of the cart (lambdatest shop)
+    rows = [e["bounds"]["y"] + e["bounds"]["height"] / 2 for e in els if _ADDS.search(_name(e)) or re.fullmatch(r"\W*(quantity|qty)\W*", _name(e), re.I)]
     named = [(i, _name(e)) for i, e in enumerate(els, 1) if e.get("role") in ("Button", "Icon", "Link") and _CART_SIGN.match(_name(e))]
     badge = [(i, _name(e)) for i, e in enumerate(els, 1) if e.get("role") in ("Button", "Icon") and e["bounds"]["y"] < 260
-             and e["bounds"]["x"] > middle and re.fullmatch(r"\d{1,2}", _name(e))]
+             and e["bounds"]["x"] > middle and re.fullmatch(r"\d{1,2}", _name(e))
+             and not any(abs(e["bounds"]["y"] + e["bounds"]["height"] / 2 - y) <= 40 for y in rows)]
     return (named or badge or [None])[0]
+
+
+def nameless_sign(els: list[dict]) -> int | None:
+    """The only sign without a name at the top right: a cart whose small number was not read (practicesoftwaretesting.com)."""
+    middle = max((e["bounds"]["x"] + e["bounds"]["width"] for e in els), default=0) / 2
+    hits = [i for i, e in enumerate(els, 1) if e.get("role") == "Icon" and not _name(e) and 85 <= e["bounds"]["y"] < 260
+            and e["bounds"]["x"] > middle and e["bounds"]["width"] <= 70 and e["bounds"]["height"] <= 70]
+    return hits[0] if len(hits) == 1 else None
+
+
+def amount_to_set(els: list[dict], button: dict, want: int) -> tuple[int, int] | None:
+    """(number of the "+", presses) when the amount stands between "-" and "+" near the button that adds, and is too small."""
+    b = button["bounds"]
+    for i, e in enumerate(els, 1):
+        p = e["bounds"]
+        if _name(e) != "+" or abs(p["y"] - b["y"]) > 120 or abs(p["x"] - b["x"]) > 300:
+            continue
+        beside = [int(_name(x)) for x in els if re.fullmatch(r"\d{1,2}", _name(x)) and 0 < p["x"] - x["bounds"]["x"] <= 120
+                  and abs(x["bounds"]["y"] + x["bounds"]["height"] / 2 - p["y"] - p["height"] / 2) <= 15]
+        if len(beside) == 1 and beside[0] < want:
+            return i, want - beside[0]
+    return None
+
+
+def button_beside(field: dict, els: list[dict]) -> dict | None:
+    """The small button that stands right against the end of a search field."""
+    b = field["bounds"]
+    end, mid = b["x"] + b["width"], b["y"] + b["height"] / 2
+    hits = [e for e in els if e.get("role") in ("Button", "Icon") and -20 <= e["bounds"]["x"] - end <= 40 and e["bounds"]["width"] <= 140
+            and abs(e["bounds"]["y"] + e["bounds"]["height"] / 2 - mid) <= 14 and re.fullmatch(r"\W*(q|o|search|go|find|)\W*", _name(e), re.I)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def whole_answer(answer: str, els: list[dict]) -> str:
+    """The answer as a person can use it: "shown by element 18" gets the words of that element, "1arge" is "large"."""
+    answer = re.sub(r"\b1(?=(arge|ist|ink|ight|eft|ast|evel|abel|ocation|icense|ibrary|anguage)\w*\b)", "l", answer)
+    said = []
+    for n in dict.fromkeys(int(m) for m in re.findall(r"\belements?\s*\[?(\d{1,3})\b", answer)):
+        name = _name(els[n - 1]) if 0 < n <= len(els) else ""
+        if name and name != "(document body)" and name.lower() not in answer.lower():
+            said.append(f"element {n} says {name!r}")
+    return answer + (f" ({'; '.join(said)})" if said else "")
 
 
 def wanted_quantity(task: str) -> int | None:
@@ -686,6 +735,10 @@ class Progress:
         self._added: list[tuple[str, dict]] = []  # (address, button) of what went into the cart
         self._added_held: dict[str, int] = {}
         self._to_cart = 0  # times the way to the cart was said
+        self._went_up = False  # ctrl+home was offered as the way to it
+        self._amount_said = 0
+        self._took: list[str] = []  # names of the fields that took words
+        self._took_none: list[dict] = []  # places that took none, though typed at
         self.box = ""  # what a message box of the browser says that is open now
         self._none_of_kind: tuple[str, str] | None = None  # (kind, name) when no result on screen says the kind
         self._forms: set[str] = set()  # links to pages that a wiki does not have
@@ -742,10 +795,16 @@ class Progress:
         """The words just typed were sent: they stay in the field, and are neither a result nor unsent."""
         self._sent_search, self._searched = True, words
 
-    def typed_nowhere(self, words: str) -> None:
+    def took_words(self, el: dict) -> None:
+        if _key(_name(el)) and _name(el) != "(document body)":
+            self._took.append(_key(_name(el)))
+
+    def typed_nowhere(self, words: str, el: dict | None = None) -> None:
         """The words just typed are in no field. The hint said they only had to be sent, and enter sent an
         empty search four times (CRAN)."""
         self._nowhere = words
+        if el:
+            self._took_none.append(el)
         if self._acts and self._acts[-1][0] == "type":
             self._acts[-1] = ("type", self._acts[-1][1], "NoEffect", self._acts[-1][3])
 
@@ -1087,7 +1146,11 @@ class Progress:
 
     def _assist(self, els: list[dict], address: str) -> None:
         """What goes before every other hint: a message box in front, a field that was clicked and waits for words."""
-        self.box = message_box(els, address)
+        before, self.box = self.box, message_box(els, address)
+        if before and not self.box and re.search(r"\b(form|submit|send)", self._task, re.I) and _ASKS.search(self._task):
+            # "Success!" stood above the form; it went to the end of the page and saw nothing (automationexercise.com)
+            self.next_line = ("the message box is closed. What the site says to a form mostly stands where the form was or at the top of the page: "
+                              'if you do not see it here, use action "key" with keys "ctrl+home". Do not send the form again.')
         if self.box:
             self.next_line = (f"a message box of the browser is open and says {self.box!r}. Nothing else on the page reacts until it is "
                               'closed. For OK use action "key" with keys "enter"; to cancel use keys "esc".')
@@ -1122,8 +1185,13 @@ class Progress:
             # one thing only is wanted and it lies in the cart: nine more steps went by on its page (tool shop, iPod)
             self._to_cart += 1
             sign = cart_sign(els)
+            if not sign and self._went_up and (bare := nameless_sign(els)):
+                sign = (bare, "the sign without a name at the top right")
+            # said once: ctrl+home was pressed four times on a page that was at its top (practicesoftwaretesting.com)
+            up_again, self._went_up = self._went_up, self._went_up or not sign
             self.next_line = ("it is in the cart now. " + ("Do not add it again" + (f"; if the cart does not hold {want}, change the number there" if want > 1 else "")
                               + ". ") + (f"Open the cart: click [{sign[0]}] {sign[1]!r}." if sign else
+                                         'Its sign is not among the elements. Look for "Cart", "Basket", "Checkout" or a small number at the top.' if up_again else
                                          'Open the cart: its sign is at the top right of the page. Use action "key" with keys "ctrl+home" to get there.'))
         if have and want and have[1] != want and self._in_cart():
             self.next_line = self._wrong_quantity(have, want)
@@ -1144,12 +1212,17 @@ class Progress:
         return next((_name(e) for e in _real(els) if _ADDED.search(_name(e)) and len(_name(e)) <= 120), "")
 
     def check_added(self, el: dict | None) -> str | None:
-        """Twice per page: the button was pressed and it worked. More and more pliers went into the cart, since the
+        """Up to six times per page: the button was pressed and it worked. More and more pliers went into the cart, since the
         hand had seen no change (practicesoftwaretesting.com)."""
         if not el or not _ADDS.search(_name(el)) or not _PUT_IN_CART.search(self._task):
             return None
         held = self._added_held.get(self._address, 0)
-        if held >= 2 or not any(a == self._address and _near(b, el, 12) for a, b in self._added):
+        want = wanted_quantity(self._task)
+        if want and want > 1 and not self._added and self._amount_said < 2 and (more := amount_to_set(self._prev or [], el, want)):
+            self._amount_said += 1
+            return (f"not clicked yet: the amount beside this button is too small, your task asks for {want}. First click [{more[0]}] '+' "
+                    f"{more[1]} time{'s' if more[1] > 1 else ''}, then {_name(el)!r} once.")
+        if held >= 6 or not any(a == self._address and _near(b, el, 12) for a, b in self._added):
             return None
         self._added_held[self._address] = held + 1
         sign = cart_sign(self._prev or [])
@@ -1174,6 +1247,15 @@ class Progress:
         if not word or self._scrolled_here < 1 or any(_key(_name(e)) in (_key(want), _key(word)) for e in _real(els)):
             return ""
         return word
+
+    def _example_here(self, els: list[dict]) -> tuple[int, str] | None:
+        """"the Dropdown example" has the link "Dropdown"; it was on the screen and passed by (herokuapp)."""
+        example = re.search(r"\bopen the ([A-Z][a-z]{3,}) (?:example|demo)\b", self._task)
+        if (not example or _key(example[1]) in _key(self._address.rsplit("/", 1)[-1])
+                or any(_key(c) == _key(example[1]) for c in self._clicked)):
+            return None
+        return next(((i, _name(e)) for i, e in enumerate(els, 1) if e.get("role") in ("Button", "TextLabel", "Link")
+                     and _key(_name(e)) == _key(example[1])), None)
 
     def _unwritten(self) -> str:
         """A wiki offers to write a page it does not have; that was taken for the page itself (Wikisource)."""
@@ -1679,7 +1761,7 @@ class Progress:
         if self._searched:
             pass  # searching is the better way, and has its own advice
         elif (foot and len(self._looks) in (3, 6) and not self._bottom_reached and not self.next_line
-              and self._address not in self._ends_seen
+              and self._address not in self._ends_seen and not re.search(rf"\b{re.escape(foot[0])}", f"{self._title} {self._address.replace('_', ' ')}", re.I)
               and not any(re.search(rf"\b{re.escape(foot[0])}\b", _name(e), re.I) for e in _real(els))):
             # the link "Licenses" stands at the end of every page of apache.org; it looked in the menus
             # and "About CC Licenses" in the middle of a long page, which the jump to the end passed (Creative Commons)
@@ -1769,8 +1851,10 @@ class Progress:
             elif by_name:
                 self.next_line = f"[{by_name[0]}] {by_name[1]!r} is a list by name, where you find {list_name[1]!r}: click it."
         if self._nowhere:
-            field = search_field(els, self._title) or next(
-                (i for i, e in enumerate(els, 1) if e.get("role") == "TextBox" and _name(e) != "(document body)"), None)
+            # an item of the list was taken for a text box and named again and again; the real field had taken words before (todomvc.com)
+            field = next((i for i, e in enumerate(els, 1) if _key(_name(e)) in self._took), None) or search_field(els, self._title) or next(
+                (i for i, e in enumerate(els, 1) if e.get("role") == "TextBox" and _name(e) != "(document body)"
+                 and not any(_near(e, x, 12) for x in self._took_none)), None)
             if field and not holds_words(els, self._nowhere):
                 self.next_line = (f"{self._nowhere!r} stands in no field, so there is nothing to send yet. Type it again: action "
                                   f'"type" with element {field}.')
@@ -1809,6 +1893,9 @@ class Progress:
             spot = self._last_spot
             if spot and not any(a == self._address and _near(b, spot, 12) for a, b in self._added):
                 self._added.append((self._address, spot))
+        example = self._example_here(els)
+        if example:
+            self.next_line = f"the example your task means is [{example[0]}] {example[1]!r}: click it."
         self._assist(els, address)
         self._remember(els)
         self._more_below = bool(window_bottom and not self._bottom_reached and self.cut_off(els, window_bottom))

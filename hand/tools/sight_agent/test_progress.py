@@ -1526,7 +1526,7 @@ def test_the_site_says_it_went_into_the_cart():
     held = p.check_added(add)
     assert "was clicked before" in held and "[2] '1'" in held
     assert not p.check_added(el("Button", "Add to cart", 700, 300))  # another product of a list
-    assert p.check_added(add) and not p.check_added(add)  # twice at most
+    assert all(p.check_added(add) for _ in range(5)) and not p.check_added(add)  # six times at most
 
 
 def test_the_way_to_the_cart_is_said_once_the_thing_is_in_it():
@@ -1591,3 +1591,80 @@ def test_the_link_of_an_example_is_looked_for_by_its_own_name():
     p.acted("scroll", "", "Done", -5)
     p.look([el("Button", "Canvas", 20, 300), el("Button", "Custom Dropdown", 20, 500)], title="The Internet", address="example.org/")
     assert p.link_to_find([el("Button", "Custom Dropdown", 20, 500)]) == "Dropdown"
+
+
+def test_the_top_in_a_name_is_no_direction():
+    from progress import scroll_amount
+    assert scroll_amount(5, "I need to scroll down to find the Men Tshirt and Winter Top products.") == -5
+    assert scroll_amount(-5, "I need to scroll up, the results are below.") == 5
+    assert scroll_amount(-3, "Scroll up or down.") == -3
+
+
+def test_the_amount_beside_the_add_button_is_no_cart_sign():
+    from progress import cart_sign, nameless_sign
+    page = [el("Icon", "Qty", 620, 110, 50, 48), el("Button", "3", 680, 110, 300, 48), el("Button", "Add to cart", 986, 110, 155, 48)]
+    assert cart_sign(page) is None
+    top = [el("Button", "Home", 650, 208), el("Icon", "", 951, 198, 40, 40), el("Button", "Add to cart", 600, 810), el("TextLabel", "x", 1100, 700)]
+    assert cart_sign(top) is None and nameless_sign(top) == 2
+    p = Progress(SHOP)
+    p._added.append(("shop.example.org/p/1", top[2]))
+    p.look(top, title="Pliers", address="shop.example.org/p/1")
+    assert "ctrl+home" in p.next_line
+    p.look(top, title="Pliers", address="shop.example.org/p/1")
+    assert "click [2]" in p.next_line and "ctrl+home" not in p.next_line
+    p.look(top[2:], title="Pliers", address="shop.example.org/p/1")
+    assert "ctrl+home" not in p.next_line
+
+
+def test_the_amount_is_set_before_adding():
+    page = [el("Icon", "-", 602, 770, 40, 38), el("Icon", "1", 645, 770, 40, 38), el("Icon", "+", 690, 770, 38, 38), el("Button", "Add to cart", 602, 811, 130, 38)]
+    p = Progress(SHOP)
+    p.look(page, title="Pliers", address="shop.example.org/p/1")
+    assert "First click [3] '+' 1 time," in p.check_added(page[3])
+    page[1] = el("Icon", "2", 645, 770, 40, 38)
+    p.look(page, title="Pliers", address="shop.example.org/p/1")
+    assert p.check_added(page[3]) is None
+
+
+def test_an_answer_names_what_it_points_at():
+    from progress import whole_answer
+    els = [el("TextLabel", "650", 10, 10), el("TextLabel", "Total", 10, 40)]
+    assert whole_answer("The total is displayed on element 1.", els).endswith("(element 1 says '650')")
+    assert whole_answer("The total is 650 (element [1]).", els) == "The total is 650 (element [1])."
+    assert whole_answer("It is element 9.", els) == "It is element 9."
+    assert whole_answer('The size is "1arge", the 1st of 12 items.', els) == 'The size is "large", the 1st of 12 items.'
+
+
+def test_the_field_that_took_words_is_named_again():
+    task = "In this to-do list, add the three tasks Buy milk, Call the dentist and Water the plants."
+    page = [el("Button", "What needs to be done? .", 463, 180, 554, 59), el("TextBox", "", 463, 245, 554, 59), el("Button", "Buy milk", 525, 262)]
+    p = Progress(task)
+    p.look(page, title="TodoMVC", address="todomvc.com/x")
+    p.took_words(el("TextBox", "What needs to be done?", 463, 180, 554, 59))
+    p.acted("type", "", "Done")
+    p.typed_nowhere("Call the dentist", page[1])
+    p.look(page, title="TodoMVC", address="todomvc.com/x")
+    assert "with element 1." in p.next_line
+
+
+def test_the_example_on_the_screen_is_named():
+    p = Progress("On this test site, open the Dropdown example and choose Option 2. Report which option is chosen then.")
+    page = [el("Button", "Custom Dropdown", 20, 300), el("Button", "Dropdown", 20, 330)]
+    p.look(page, title="The Internet", address="example.org/")
+    assert "[2] 'Dropdown'" in p.next_line
+    p.look([el("TextLabel", "Dropdown List", 20, 300), el("TextLabel", "Dropdown", 20, 330)], title="The Internet", address="example.org/dropdown")
+    assert "click it" not in p.next_line
+
+
+def test_the_button_at_the_end_of_a_search_field():
+    from progress import button_beside
+    field = el("TextBox", "Winter Top", 235, 538, 290, 40)
+    assert button_beside(field, [field, el("Icon", "Q", 525, 540, 75, 38)])["label"] == "Q"
+    assert button_beside(field, [field, el("Button", "Subscribe", 525, 540, 75, 38)]) is None
+
+
+def test_after_the_message_box_of_a_form_the_top_is_named():
+    p = Progress("Send this contact form with the name Alex Test. Report what the site says after sending. Then write the answer in your thought.")
+    p.box = "Press OK to proceed!"
+    p.look([el("TextLabel", "SUBSCRIPTION", 20, 300)], title="Contact us", address="shop.example.org/contact_us")
+    assert "ctrl+home" in p.next_line and "Do not send the form again" in p.next_line
