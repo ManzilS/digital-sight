@@ -40,17 +40,22 @@ _LOOKALIKE = str.maketrans({"o": "0", "l": "1", "i": "1", "|": "1", "s": "5"})
 
 
 # Consent to tracking or terms is the user's to give, never the agent's.
-_CONSENT = re.compile(r"^\W*((yes|ok(ay)?)\W+)?(i )?(accept|allow|agree|consent|enable all)\b(?!.*\b(necessary|essential|required)"
-                      r" only\b)", re.I)
+# "Accept only necessary" refuses all that can be refused (icrc.org).
+_NEEDED_ONLY = (r"((only|just)( the)?( strictly)? (necessary|essential|required)\b(?! and\b)"
+                r"|(strictly )?(necessary|essential|required)( cookies?)? only\b)")
+_CONSENT = re.compile(r"^\W*((yes|ok(ay)?)\W+)?(i )?(accept|allow|agree|consent|enable all)\b(?!.*\b" + _NEEDED_ONLY + ")", re.I)
 _OKAY = re.compile(r"^\W*(ok(ay)?|yes|got it|i understand|understood|that'?s (ok|fine))\W*$", re.I)
 _CONSENT_ABOUT = re.compile(r"\b(cookies?|consent|privacy|tracking|personali[sz]ed|partners|terms)\b", re.I)
 _DECLINE = re.compile(r"^\W*(reject|decline|refuse|deny|disagree|only necessary|necessary|essential|use (only )?necessary|"
-                      r"continue without|no,? (thanks|rather not)|i (do not|don'?t) (accept|agree|consent))\b", re.I)
+                      r"continue without|no,? (thanks|rather not)|i (do not|don'?t) (accept|agree|consent)|"
+                      r"(accept|allow|use) (cookies? )?" + _NEEDED_ONLY + r")\b", re.I)
 _ONLY_NEEDED = re.compile(r"^\W*(necessary|essential)\W*$", re.I)  # the heading of a group, mostly
 _SAVE_CHOICE = re.compile(r"^\W*(save|confirm) (my |your )?(preferences|choices?|settings|selection)\W*$", re.I)
 _MANAGE = re.compile(r"^\W*(manage|customi[sz]e|change|set)\b.*\b(cookies?|trackers?|preferences|choices|settings)\b"
                      r"|^\W*(cookie|privacy) (settings|preferences|choices)\W*$", re.I)
 _SEARCH = re.compile(r"\b(search|find|look ?up)\b", re.I)
+# The link of a part of a menu whose heading is none.
+_LINK_UNDER = re.compile(r"^\W*((learn|read|find out|see|discover) more|more|overview|introduction)\W*$", re.I)
 # What a search field says, not a headline such as "Find, install, and publish" (rubygems.org).
 _FIELD_NAME = re.compile(r"^\W*\w?\W*(quick )?s?earch|\bto search\b|^\W*(find an?|look up)\b", re.I)
 _NOTHING_FOUND = re.compile(r"\bno (\w+ ){0,3}(match|results?|found)|\b[0O] results\b|\bnothing (was )?found\b"
@@ -572,6 +577,7 @@ class Progress:
         self.find_offered = ""  # the words the model was told to look for in the page
         self._ends_seen: set[str] = set()  # addresses whose very end was jumped to
         self._dead_spots: list[dict] = []  # elements whose click did nothing on this address
+        self._spot: dict | None = None  # the element clicked last
         self.opened_field: int | None = None  # number of the search field the last click brought up
         self._seen: dict[str, str] = {}  # value with digits -> the line it stood in
 
@@ -579,6 +585,7 @@ class Progress:
               el: dict | None = None) -> None:
         if el and action == "click" and status == "NoEffect":
             self._dead_spots.append(el)
+        self._spot = el if action == "click" else None
         self._acts.append((action, label or "", status, amount or 0))
         if action == "key" and label and label.lower() == "end":
             self._ends_seen.add(self._address)
@@ -750,6 +757,45 @@ class Progress:
         return (f"not clicked: {_name(el)!r} already led from here to a screen where nothing worked. "
                 + ("Use one of " + ", ".join(f"[{i}] {n!r}" for i, n in rest) + ", or r" if rest else "R")
                 + "epeat your click if you are sure.")
+
+    def check_logo(self, el: dict | None) -> str | None:
+        """Once per label: the site's own name at the top of the start page leads to the start page. Clicked 49 times
+        in 8024 practice steps, it never led anywhere (real sites). "VLC v" is a menu and is let through."""
+        name = (_name(el) if el else "").strip()
+        key = _key(name)
+        if (len(key) < 3 or not self._start_address or self._address != self._start_address or el["bounds"]["y"] > 170
+                or not name[-1].isalnum() or re.search(r"\s[vV]$", name) or f"logo {key}" in self._warned
+                or f" {_words(name)} " not in f" {_words(self._start_title)} "
+                or _words(name) == _words(wanted_page(self._task))):
+            return None
+        self._warned.add(f"logo {key}")
+        return (f"not clicked: {name!r} is the name of this site and leads only to its start page, where you are now. If a menu "
+                "is open and does not have what you need, close it. Then scroll down: the link may stand further down or at "
+                "the very bottom of the page.")
+
+    def _link_under(self, els: list[dict]) -> str:
+        """The heading of a part of a menu was clicked and is no link; "LEARN MORE" or "Overview" under it is
+        (msf.org, planetary.org)."""
+        spot = self._spot
+        if not spot or not _name(spot) or not set(_words(_name(spot)).split()) <= set(_words(self._task).split()):
+            return ""
+        b = spot["bounds"]
+        under = [(e["bounds"]["y"], i, _name(e)) for i, e in enumerate(els, 1)
+                 if _LINK_UNDER.match(_name(e)) and abs(e["bounds"]["x"] - b["x"]) <= 16
+                 and b["y"] + b["height"] * 0.5 < e["bounds"]["y"] < b["y"] + 130]
+        if not under or not any(_near(e, spot) and _key(_name(e)) == _key(_name(spot)) for e in _real(els)):
+            return ""
+        _, i, n = min(under)
+        return f"{_name(spot)!r} is only a heading and no link. Its link stands under it: click [{i}] {n!r}."
+
+    def _same_name_in_menu(self, label: str, els: list[dict], prev: list[dict]) -> tuple[int, str] | None:
+        """The part of the menu that opened has a link of the same name ("VISIT" under "VISIT >", sciencemuseum.org.uk)."""
+        spot = self._spot
+        if not spot or len(_key(label)) < 3:
+            return None
+        return next(((i, _name(e)) for i, e in enumerate(els, 1)
+                     if _key(_name(e)) == _key(label) and not e.get("_synthetic") and not _near(e, spot, 14)
+                     and not any(_near(e, p, 14) and _key(_name(p)) == _key(label) for p in _real(prev))), None)
 
     def check_been_there(self, el: dict | None) -> str | None:
         """Once per label: the click leads to a page that was already seen and scrolled through."""
@@ -1063,9 +1109,13 @@ class Progress:
                 mine = _page_stems(self._task)
                 fits = [(i, n) for i, n in new_things if len(n) <= 40 and _page_stems(n) & mine
                         and not _key(n).startswith(_key(label))]  # "About WHO ^" is the opener itself
+                twin = self._same_name_in_menu(label, els, prev)
+                fits = [twin, *fits] if twin else fits
                 self.next_line = (f"the address is still {address!r}, so your click on {label!r} opened no other page, but "
                                   "a menu or another part of this one. The link you need may be in it"
                                   + (": " + " or ".join(f"[{i}] {n!r}" for i, n in fits[:4]) if fits else "") + ".")
+            if action == "click" and address and not moved and self._link_under(els):
+                self.next_line = self._link_under(els)
             if action == "click" and still < 0.5 and not same_page and re.search(r"\bopen\b", self._task, re.I) and not _LEAVE.search(label):
                 # it opened "Checkboxes" and clicked the heading "Checkboxes" there four more times
                 mine = _page_stems(label.capitalize() if label.isupper() else label) - set(_stems(self._start_title))

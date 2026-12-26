@@ -1200,3 +1200,55 @@ def test_a_page_seen_only_at_its_top_is_scrolled_the_second_time():
     held = p.check_been_there(bar[0])
     assert "kde.org/products" in held and "'Develop'" in held
     assert p.check_been_there(bar[0]) is None  # once
+
+
+def test_accepting_only_what_is_necessary_is_a_refusal():
+    p = Progress("On the site of the ICRC, open the page Who we are.")
+    page = [el("TextLabel", "We rely on necessary cookies to make this site work.", 80, 690), el("Button", "Customize", 600, 776),
+            el("Button", "Accept only necessary", 766, 776), el("Button", "Accept all", 960, 776),
+            el("Button", "Accept only necessary and marketing cookies", 100, 800), el("TextLabel", "Who we are", 220, 180)]
+    p.look(page, title="ICRC", address="www.icrc.org/en")
+    assert p.check_consent(page[2]) is None
+    assert "[3] 'Accept only necessary'" in p.check_consent(page[3])
+    assert p.check_consent(page[4])
+    p.acted("click", "Who we are", "NoEffect", el=page[5])
+    p.look(page, title="ICRC", address="www.icrc.org/en")
+    assert "click [3] 'Accept only necessary'" in p.next_line
+
+
+def test_a_heading_in_a_menu_points_to_the_link_under_it():
+    p = Progress("On the site of the Planetary Society, open the page About Us.")
+    page = [el("Button", "About", 759, 124), el("TextLabel", "About Us", 221, 259), el("TextLabel", "Overview", 221, 335),
+            el("TextLabel", "Careers", 221, 390), el("Button", "Donate", 900, 124)]
+    p.look(page, title="The Planetary Society", address="www.planetary.org")
+    p.acted("click", "About Us", "NoEffect", el=page[1])
+    p.look(page, title="The Planetary Society", address="www.planetary.org")
+    assert "click [3] 'Overview'" in p.next_line
+    p.acted("click", "About", "NoEffect", el=page[0])
+    p.look(page, title="The Planetary Society", address="www.planetary.org")
+    assert "Overview" not in p.next_line  # nothing stands under that one
+
+
+def test_the_link_of_the_same_name_in_the_menu_that_opened():
+    p = Progress("On the site of the Science Museum, open the page about visiting.")
+    top = [el("Button", "SHOP", 900, 127), el("Button", "Menu", 1023, 127)]
+    menu = [*top, el("Button", "VISIT", 780, 222), *[el("Button", n, 780, 250 + 28 * i) for i, n in enumerate(
+        ("SEE AND DO", "OBJECTS", "RESEARCHERS", "BLOG", "NEWSLETTER"))]]
+    inner = [*top, el("Button", "BACK", 780, 222), el("Button", "VISIT", 780, 250), el("Button", "FOOD AND DRINK", 780, 278),
+             el("Button", "ACCESSIBILITY", 780, 306), el("Button", "TICKETS", 780, 334)]
+    p.look(menu, title="Home", address="www.sciencemuseum.org.uk")
+    p.acted("click", "VISIT", "Done", el=menu[2])
+    p.look(inner, title="Home", address="www.sciencemuseum.org.uk")
+    assert "[4] 'VISIT'" in p.next_line
+
+
+def test_the_sites_own_name_is_not_clicked_on_its_start_page():
+    p = Progress("On the GeoGebra site, open the page About GeoGebra.")
+    page = [el("Button", "GeoGebra", 43, 94), el("Button", "Resources", 30, 190), el("Button", "GeoGebra v", 200, 94)]
+    p.look(page, title="GeoGebra - free math tools", address="www.geogebra.org")
+    assert p.check_logo(page[1]) is None and p.check_logo(page[2]) is None
+    assert "scroll down" in p.check_logo(page[0])
+    assert p.check_logo(page[0]) is None  # once
+    p.look(page, title="Resources", address="www.geogebra.org/materials")
+    p._warned.clear()
+    assert p.check_logo(page[0]) is None

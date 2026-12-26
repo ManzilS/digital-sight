@@ -311,7 +311,7 @@ _TUNE8 = [  # added on 2026-12-25 (E79); picked like tune7: every site of a list
      r"(docs\.cython\.org|cython\.readthedocs\.io)/(en/\w+/)?(index\.html)?(#.*)?$", None, 12),
     ("numba_docs", "https://numba.pydata.org/",
      "From the Numba site, open the documentation of Numba.",
-     r"numba\.(readthedocs\.io|pydata\.org)/(en|numba-doc)/[\w.-]+/(index\.html)?(#.*)?$", None, 12),
+     r"numba\.(readthedocs\.io|pydata\.org)/(en|numba-doc)/[\w.-]+/(user/)?(index\.html)?(#.*)?$", None, 12),
     ("seaborn_gallery", "https://seaborn.pydata.org/",
      "On the seaborn site, open the example gallery.",
      r"seaborn\.pydata\.org/examples/(index\.html)?(#.*)?$", None, 12),
@@ -544,11 +544,19 @@ SETS = {"tune": _TUNE, "tune2": _TUNE2, "tune3": _TUNE3, "tune4": _TUNE4, "tune5
         "holdout": _HOLDOUT}
 
 
+def plain_url(url: str) -> str:
+    """Without what sites add to count their visitors ("/about?_gl=1*ntipvj", bodleian.ox.ac.uk)."""
+    head, sep, rest = url.partition("?")
+    query, mark, part = rest.partition("#")
+    kept = "&".join(q for q in query.split("&") if q and not re.match(r"(_gl|_ga|_gid|utm_\w+|gclid|fbclid|mc_[ce]id)(=|$)", q))
+    return head + (sep + kept if kept else "") + mark + part
+
+
 def make_check(page: str | None, answer: str | None):
     def check(st: dict, actions: list[dict]) -> tuple[bool, str]:
         checks = {}
         if page:
-            checks["page"] = re.search(page, st.get("url") or "") is not None
+            checks["page"] = re.search(page, plain_url(st.get("url") or "")) is not None
         if answer:
             checks["answer"] = re.search(answer, final_answer(actions)) is not None
         checks["said_done"] = bool(actions) and actions[-1].get("action") == "done"

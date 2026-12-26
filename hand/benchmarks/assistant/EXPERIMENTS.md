@@ -1881,3 +1881,23 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - **The disk filled up at 20:06** (12 MB free on C:), in the second round of tune6: its 27/40, tune5's 1/40 and the held-out run (never
   started) say nothing about the agent and are run again. What filled it is not known; about 7 GB came free by itself. 21 GB of old build
   output of these experiments was moved to `D:\digital-sight-scratch`. The run now stops by itself below 3 GB free.
+- **Rerun of the spoiled part (`faea1ac`, same agent code): tune6 35/40 (34/40 in E79), tune5 39/40 (40/40), held out 14/20** (12, 13 and
+  13 before). All within chance; no gain on unseen sites is shown. Failed: CRAN 0/2, Library of Congress, MariaDB, Redis and Wikidata 1/2.
+- **Correction to tune8: 73/88 (83%).** Three tries were failed by my checks: Numba twice (its user manual is its documentation) and
+  Bodleian once (tracking letters `?_gl=` in the address). The score as run stays 70/88.
+- ORCID (0/2) asks for a human check at the start. The agent does not touch it; it stays in the set as failed.
+
+### E81 - "Only necessary" is a refusal, dead headings, a menu item of the same name, the site's own logo (harness)
+
+- Fixes for tune8's first-try failures, so tune8 is a tuned set from here on and its next score is not a first try.
+- **Red Cross 0/2:** "Accept only necessary" was held as consent, and nothing else closed the window. It is the choice with the fewest
+  cookies, so it now counts as a refusal and is named as one. "Accept all" and the like are still held.
+- **Doctors Without Borders, Planetary Society 0/2:** the name in the task is a heading that is no link; the link is a "Learn more" under
+  it. After a click that left the address as it was, a link of that kind within 130 px under the heading is named.
+- **Science Museum 0/2:** "VISIT" opens a list that holds "Visit" again. The hint now names that second one first.
+- **GeoGebra 0/2:** the site's logo was clicked on its own start page. In practice 49 such clicks in 8,024 steps; in the 45 with a step
+  after them the page never changed. It is held once per name.
+- Checks: tracking parameters are taken off the address first (all sets, held out too); Numba's `/user/` is accepted. These can raise a
+  score without the agent being better.
+- Not fixed: Crossref 0/2 (the eye does not read "Menu" beside its sign).
+- Unit tests pass (166).

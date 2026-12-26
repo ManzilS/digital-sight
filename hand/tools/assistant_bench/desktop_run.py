@@ -809,6 +809,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     wait, why = progress.check_dead_end(e), "a dead end"
                 if not wait and a == "click":
                     wait, why = progress.check_been_there(e), "leads to a page seen before"
+                if not wait and a == "click" and live:
+                    wait, why = progress.check_logo(e), "the site's own name"
                 if not wait and a == "click":
                     wait, why = progress.check_choice(e), "not in the task"
                 chosen = a == "click" and openers.knows(e) and wb.already_chosen(e, thought, task["prompt"])

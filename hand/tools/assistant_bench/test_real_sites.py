@@ -98,3 +98,9 @@ def test_a_full_disk_stops_the_run(monkeypatch, tmp_path):
         real_sites.check_space(tmp_path)
     monkeypatch.setattr(real_sites.shutil, "disk_usage", lambda p: usage(10 ** 12, 0, 10 ** 12))
     real_sites.check_space(tmp_path)
+
+
+def test_what_counts_visitors_is_no_part_of_the_address():
+    assert real_sites.plain_url("https://a.org/about?_gl=1*nt*_up*MQ..&utm_source=x") == "https://a.org/about"
+    assert real_sites.plain_url("https://a.org/s?q=1&_gl=2#top") == "https://a.org/s?q=1#top"
+    assert real_sites.plain_url("https://a.org/about/#us") == "https://a.org/about/#us"
