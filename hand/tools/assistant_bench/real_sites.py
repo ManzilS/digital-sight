@@ -646,12 +646,12 @@ _ACTS = [
      lambda: re.escape(_json("https://www.adafruit.com/api/product/4062")["product_price"]), 24),
     ("act_mortgage", "https://www.calculator.net/mortgage-calculator.html",
      "With this calculator, find out the monthly payment for a home price of 300000 dollars with no down payment, a loan term of 30 years "
-     "and an interest rate of 6 percent. Report the monthly principal and interest.", None, r"1,?798\.6[45]", 24),
+     "and an interest rate of 6 percent. Report the monthly principal and interest.", r"calculator\.net/mortgage-calculator\.html", r"1,?798\.6[45]", 24),
     ("act_route", "https://www.openstreetmap.org/",
      "On OpenStreetMap, get directions by car from Cambridge, England to Oxford, England. Report the distance.",
      r"openstreetmap\.org/directions", r"(?i)\b(1[2-5]\d(\.\d)? ?km|[789]\d(\.\d)? ?mi)", 24),
     ("act_date_add", "https://www.timeanddate.com/date/dateadd.html",
-     "With this calculator, find out which date is 90 days after 15 February 2025. Report the date.", None,
+     "With this calculator, find out which date is 90 days after 15 February 2025. Report the date.", r"timeanddate\.com/date/dateadded\.html",
      r"(?i)\b(16(th)? (of )?May|May 16(th)?),? 2025\b", 24),
     ("act_contact_form", "https://automationexercise.com/contact_us",
      "This contact form is for practice. Send it with the name Alex Test, the email alex.test@example.com, the subject Hello and the "

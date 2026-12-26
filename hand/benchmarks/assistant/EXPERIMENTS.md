@@ -2097,4 +2097,36 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - **Answers:** "shown by element 18" gets the words of that element, "1arge" becomes "large". This changes what is reported, so it can turn a fail into a pass.
 - Not fixed: the mortgage page (leaves the calculator), directions on OpenStreetMap, date boxes, PubChem's field, arXiv's order, hockey, the advert that covers
   the lower part of the clothes shop.
-- Unit tests pass (226 Python). Result: to come, same four runs.
+- Unit tests pass (226 Python).
+
+**Result** (813109e, gemma-4-e4b, two tries each):
+
+| set | without a plan | with a plan |
+|---|---|---|
+| acts | 8/24, 73 min, 9.7 s per action | 9/24 recorded, **8/24** in truth, 85 min, 12.0 s per action |
+| jobs | 13/24, 50 min, 10.2 s per action | 13/24 recorded, **12/24** in truth, 54 min, 12.6 s per action |
+| both | **21/48** (18 before) | **20/48** (22 before, one of them by luck) |
+
+- **Taken off, mortgage with the plan, try 1:** the last click led to LendingTree; the model called the calculator "inaccessible", worked the payment out in its
+  head and reported it. The number is right, the calculator was not used. The check now also asks for the calculator's own page.
+- **Taken off, books_compare with the plan, try 2:** the right book, but said to be from the other category.
+- **The plan is not proven:** 41/96 in truth with it and 39/96 without it over both comparisons, for 13 to 27 % more time.
+- E90 itself: 18 to 21 without a plan, 21 to 20 in truth with it. That can be chance. No pass needed the changed wording of answers except perhaps pizza (try 1
+  in both runs, "1arge").
+- Its cart sign without a name was named rightly in the tool shop and then refused by the hand as "Stale" each time, see E91.
+
+### E91 - Causes found in those runs (harness)
+
+- **My bug, numbers:** "$300,000.00" counted as written, since "$400,000.00" stood there and looks alike. The model typed into the printed table of results up to 14
+  times. Numbers must be equal now, and a printed number is called that.
+- **My hint did harm, menu:** a line of text under the heading "FEEDBACK FOR US" was called its open menu. Text alone needs three lines now.
+- **My guard did harm, to-do list:** a task just added counted as a list control, since "All", "Active" and "Completed" stand under it.
+- **Signs without a name** are clicked by their place; the hand cannot look them up and refused the tool shop's cart six times.
+- **What was found is kept:** notes older than the last three that say "I have found ..." stay in the prompt. Flask's version and GitHub's license were found,
+  forgotten and looked for again.
+- **Forms:** a closed list ("Please select an option") is named; the empty boxes of a date are named; the sign before a task to tick is named; without "Submit" on
+  the screen, scrolling down is named (an advert lies over it).
+- **Answers:** "how many" and "cheapest" are not taken while the page goes on below; "inaccessible" and "based on the inputs" count as not read.
+- Two checks are stricter (mortgage, date_add: the page of the result). Older results of these two are not comparable without a look.
+- Not fixed: directions on OpenStreetMap, PubChem's field, arXiv's order, hockey's further pages, the clothes shop.
+- Result: to come.

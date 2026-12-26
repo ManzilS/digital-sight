@@ -313,7 +313,14 @@ def _gives_consent(name: str, els: list[dict]) -> bool:
 
 
 _UNSURE = re.compile(r"\b(assum(e|ed|ing)|does(n't| not) match|not (visible|shown|found|available|listed|clearly)|could not|couldn't|cannot (find|see|confirm)|no exact match|"
-                     r"(does|do|did) not (contain|show|list|have)|appears to be missing|unclear|I will use this data)\b", re.I)
+                     r"(does|do|did) not (contain|show|list|have)|appears to be missing|unclear|I will use this data|(in|not )accessible|based on the inputs)\b", re.I)
+_WHOLE_LIST = re.compile(r"\b(how many|cheapest|most|least|lowest|highest)\b", re.I)
+_CHOOSE = re.compile(r"\b(?:choose|select|pick) ((?:[A-Z][\w-]*|\d+)(?: (?:[A-Z][\w-]*|\d+))*)")
+_CLOSED_LIST = re.compile(r"^\W*(please )?(select|choose|pick)\b.{0,40}$", re.I)
+_COMPLETE = re.compile(r"\b(?:[Mm]ark|[Tt]ick|[Cc]heck)(?: off)? ([A-Z][\w' -]+?)(?: as (?:completed?|done)| off\b|[.,])")
+_DATE_PARTS = {"dd": "day", "mm": "month", "yyyy": "year"}
+_FOUND_IT = re.compile(r"\b(have|has|I've|I) (already )?(found|confirmed|noted|recorded)\b|\b(is|are) (found|confirmed)\b", re.I)
+_NOT_FOUND = re.compile(r"n't\b|\bnot\b|\bno\b|\bneither\b", re.I)
 _SEARCH_FOR = re.compile(r"\bsearch for ([A-Z][\w'-]*(?: [A-Z][\w'-]*)*)")
 _PUT_IN_CART = re.compile(r"\b(?:put|add) (.{3,80}?) (?:in|into|to) the (?:cart|basket)\b", re.I)
 _LEAVES_BROWSER = re.compile(r"\b(win|windows|super|meta|cmd|command)\b|\balt ?\+ ?(tab|f4|space|esc)|\bctrl ?\+ ?(alt|esc|shift|[wtnqojhu]\b|f4)|\bf1[12]\b", re.I)
@@ -458,13 +465,26 @@ def human_check(els: list[dict], title: str = "") -> bool:
     return bool(_HUMAN_CHECK.search(title or "")) or any(_HUMAN_CHECK.search(_name(e)) for e in _real(els))
 
 
+def _amount_of(text: str) -> float | None:
+    """The number that a text is, whatever stands around it: "$300,000.00" and "300000" are the same."""
+    t = re.sub(r"[\s$\u20ac\u00a3%,|]", "", text)
+    t = t.translate(str.maketrans("oOlI", "0011")) if re.search(r"\d", t) else t
+    return float(t) if re.fullmatch(r"\d+(\.\d+)?", t) else None
+
+
 def words_in_box(els: list[dict], words: str, box: dict) -> bool:
     """The words just typed stand inside this box (or one of a few pixels more)."""
     k = _key(words)
+    number = _amount_of(words)
     for e in _real(els):
         b = e["bounds"]
         x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
         if (box["x"] - 40 <= x <= box["x"] + box["width"] + 400 and abs(y - box["y"] - box["height"] / 2) <= 14
+                and k and number is not None):
+            # "$300,000.00" was taken as written since "$400,000.00" stood there: it looks alike (calculator.net)
+            if number in {_amount_of(w) for w in _name(e).split()} | {_amount_of(_name(e))}:
+                return True
+        elif (box["x"] - 40 <= x <= box["x"] + box["width"] + 400 and abs(y - box["y"] - box["height"] / 2) <= 14
                 and k and (k[:14] in _key(_name(e)) or difflib.SequenceMatcher(None, k, _key(_name(e))).ratio() >= 0.7)):
             return True
     return False
@@ -664,6 +684,19 @@ def cart_quantity(els: list[dict]) -> tuple[int, int] | None:
     return next(iter(under.items())) if len(under) == 1 else None
 
 
+def findings_line(thoughts: list[str], keep: int = 3) -> str:
+    """What the model said it had found, older than its last three notes. "Flask 3.1.3" was found, then Django's number, and by then
+    Flask's was forgotten and looked for again, to the last step (pypi.org); so was the license on GitHub."""
+    recent = [t.strip() for t in thoughts if (t or "").strip()][-3:]
+    out: list[str] = []
+    for t in thoughts:
+        for s in re.split(r"(?<=[.;!])\s+(?=[A-Z])", (t or "").strip()):
+            if (_FOUND_IT.search(s) and not _NOT_FOUND.search(s) and re.search(r"\d|\(|['\"]", s)
+                    and s not in out and not any(s in r for r in recent)):
+                out.append(s[:200])
+    return "What you wrote down as found earlier: " + " | ".join(out[-keep:]) + "\n" if out else ""
+
+
 class Progress:
     """Follows one task. Call `acted` after each action and `look` with each new element list."""
 
@@ -738,6 +771,8 @@ class Progress:
         self._went_up = False  # ctrl+home was offered as the way to it
         self._amount_said = 0
         self._took: list[str] = []  # names of the fields that took words
+        self._written: set[str] = set()  # words typed into fields of the page
+        self._typed_here: dict[str, int] = {}  # address -> fields written in
         self._took_none: list[dict] = []  # places that took none, though typed at
         self.box = ""  # what a message box of the browser says that is open now
         self._none_of_kind: tuple[str, str] | None = None  # (kind, name) when no result on screen says the kind
@@ -798,6 +833,9 @@ class Progress:
     def took_words(self, el: dict) -> None:
         if _key(_name(el)) and _name(el) != "(document body)":
             self._took.append(_key(_name(el)))
+
+    def wrote_it(self, el: dict | None) -> bool:
+        return bool(el) and len(_key(_name(el))) >= 3 and _key(_name(el)) in self._written
 
     def typed_nowhere(self, words: str, el: dict | None = None) -> None:
         """The words just typed are in no field. The hint said they only had to be sent, and enter sent an
@@ -914,6 +952,9 @@ class Progress:
             f"Click this site's own search [{sign}] and type the words there." if sign else
             "Use the links of this site."))
 
+    def _priced_here(self) -> bool:
+        return sum(bool(re.fullmatch(r"\W*\w?[$\u20ac\u00a3]?\s?\d[\d,]*\.\d\d\W*", _name(e))) for e in _real(self._prev or [])) >= 3
+
     def _on_engine(self) -> bool:
         """This is the result page of a search engine, and the task began elsewhere."""
         return bool(self._start_address and not _ENGINE_HOST.match(self._start_address)
@@ -994,6 +1035,8 @@ class Progress:
                      and b["x"] - 60 <= e["bounds"]["x"] <= b["x"] + b["width"] + 60)
         if not new or new[0][0] > foot + 60 or len(new) < 2 and " " not in new[0][2]:
             return []
+        if all(els[i - 1].get("role") == "TextLabel" for _, i, _ in new) and len(new) < 3:
+            return []  # "to our website." under a heading was called its open menu, and the heading was clicked again (automationexercise.com)
         rows = [new[0]]
         for n in new[1:]:
             if n[0] - rows[-1][0] > 60:
@@ -1084,6 +1127,10 @@ class Progress:
             # asked for 3, six lay in the cart, and their total was reported (lambdatest playground)
             why = ("cart", f"before you report, compare the cart with your task: it asks for {put[1].strip()!r}. Read the quantity and the items on "
                            "this screen. If they differ, put it right first; if they are as asked, reply done again with the same answer.")
+        elif _WHOLE_LIST.search(self._task) and self._more_below and self._priced_here():
+            # four of eight books were on the screen, and "0 cost less than 40" was the answer (books.toscrape.com)
+            why = ("below", "the page goes on below the window, and your task is about the whole list. Scroll down to its end and count "
+                            "or compare the rest too, then reply done.")
         elif self._on_engine():
             why = ("engine", "this is a search engine, not the site your task names. Go back to the site with action "
                              '"key" and keys "alt+left", and find it there.')
@@ -1156,6 +1203,8 @@ class Progress:
                               'closed. For OK use action "key" with keys "enter"; to cancel use keys "esc".')
             return
         wrote, self.wrote = self.wrote, ""
+        if wrote:
+            self._written.add(_key(wrote))
         site = _site(address)
         self._home = self._home or site
         if site and site != self._home and f"away {site}" not in self._warned and self._pressed and self._pressed[-1][0]:
@@ -1195,6 +1244,41 @@ class Progress:
                                          'Open the cart: its sign is at the top right of the page. Use action "key" with keys "ctrl+home" to get there.'))
         if have and want and have[1] != want and self._in_cart():
             self.next_line = self._wrong_quantity(have, want)
+
+    def _form_help(self, els: list[dict], acts: list) -> str:
+        """The parts of a form that the model walked past: a closed list, the boxes of a date, the circle that ticks a task, and a
+        button for sending below the window."""
+        names = [_name(e) for e in _real(els)]
+        pick = _CHOOSE.search(self._task)
+        if pick and not any(_words(pick[1]) in _words(n) for n in names):
+            closed = next((i for i, e in enumerate(els, 1) if _CLOSED_LIST.match(_name(e)) and e.get("role") in ("TextBox", "Dropdown", "Button")), None)
+            if closed:
+                # the heading "Dropdown List" was clicked nine times (the-internet.herokuapp.com)
+                return (f"{pick[1]!r} is in a list that is closed: click [{closed}] {_name(els[closed - 1])!r} to open it, then choose {pick[1]!r}.")
+        parts = [(i, _name(e).strip(" /-").lower()) for i, e in enumerate(els, 1) if _name(e).strip(" /-").lower() in _DATE_PARTS]
+        if parts and re.search(r"\b(1[89]|20)\d\d\b", self._task):
+            # a click opened a list of months over the other boxes; half a date was sent four times (timeanddate.com)
+            return ("these boxes of a date are still empty: " + ", ".join(f"[{i}] ({_DATE_PARTS[n]})" for i, n in parts[:6])
+                    + '. Fill each one with action "type", its element and the number; do not click them. Send the form only when none is empty.')
+        done = _COMPLETE.search(self._task)
+        if done and acts and acts[-1][0] == "click" and _key(acts[-1][1]) == _key(done[1]):
+            row = next((e for e in els if _key(_name(e)) == _key(done[1])), None)
+            if row:
+                b = row["bounds"]
+                sign = [(x["bounds"]["x"], i) for i, x in enumerate(els, 1) if x.get("role") in ("Icon", "Checkbox", "Radio", "Toggle")
+                        and x["bounds"]["width"] <= 60 and x["bounds"]["x"] < b["x"] + 5
+                        and b["x"] - x["bounds"]["x"] <= 120
+                        and abs(x["bounds"]["y"] + x["bounds"]["height"] / 2 - b["y"] - b["height"] / 2) <= 16]
+                if sign:
+                    # the words were clicked ten times; the circle before them ticks the task (todomvc.com)
+                    return f"clicking the words {done[1]!r} does not tick it. Click the sign before them: [{max(sign)[1]}]."
+        if (re.search(r"\b(form|submit)\b", self._task, re.I) and self._typed_here.get(self._address, 0) >= 2 and not self.box
+                and acts and acts[-1][0] in ("type", "click")
+                and not any(e.get("role") in ("Button", "Icon", "TextBox") and _SENDS.search(_name(e)) and len(_name(e)) <= 30 for e in els)):
+            # an advert lay over "Submit", and a heading was clicked instead, twelve times (automationexercise.com)
+            return ("no button that sends the form is on this screen; it stands below the last box, perhaps behind an advert. When all boxes "
+                    'are filled, scroll down and click "Submit" or "Send". A heading does not send anything.')
+        return ""
 
     def _in_cart(self) -> bool:
         return bool(re.search(r"\b(cart|basket)\b", f"{self._title} {self._address}", re.I))
@@ -1852,9 +1936,15 @@ class Progress:
                 self.next_line = f"[{by_name[0]}] {by_name[1]!r} is a list by name, where you find {list_name[1]!r}: click it."
         if self._nowhere:
             # an item of the list was taken for a text box and named again and again; the real field had taken words before (todomvc.com)
-            field = next((i for i, e in enumerate(els, 1) if _key(_name(e)) in self._took), None) or search_field(els, self._title) or next(
+            printed = self._took_none[-1] if self._took_none and _amount_of(_name(self._took_none[-1])) is not None else None
+            field = None if printed else next((i for i, e in enumerate(els, 1) if _key(_name(e)) in self._took), None) or search_field(els, self._title) or next(
                 (i for i, e in enumerate(els, 1) if e.get("role") == "TextBox" and _name(e) != "(document body)"
                  and not any(_near(e, x, 12) for x in self._took_none)), None)
+            if printed:
+                # 14 times into the table of results, with the boxes of the form above the window (calculator.net)
+                field = None
+                self.next_line = (f"{_name(printed)!r} is a number printed on the page, not a box, so nothing was written. The boxes of the form "
+                                  'are somewhere else, mostly further up: scroll up and use a box that has a frame.')
             if field and not holds_words(els, self._nowhere):
                 self.next_line = (f"{self._nowhere!r} stands in no field, so there is nothing to send yet. Type it again: action "
                                   f'"type" with element {field}.')
@@ -1896,6 +1986,10 @@ class Progress:
         example = self._example_here(els)
         if example:
             self.next_line = f"the example your task means is [{example[0]}] {example[1]!r}: click it."
+        if acts and acts[-1][0] == "type" and acts[-1][2] == "Done":
+            self._typed_here[self._address] = self._typed_here.get(self._address, 0) + 1
+        if address and (help_line := self._form_help(els, acts)):
+            self.next_line = help_line
         self._assist(els, address)
         self._remember(els)
         self._more_below = bool(window_bottom and not self._bottom_reached and self.cut_off(els, window_bottom))

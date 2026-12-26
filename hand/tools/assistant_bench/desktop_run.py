@@ -287,7 +287,8 @@ _BROWSER_HAS_IT = re.compile(r"\W*(menu|open (application )?menu|close|back|forw
 def by_place(e: dict) -> bool:
     """The click goes to the place alone: the hand cannot look this one up again."""
     # the number on a cart's sign is read now as "0", now as nothing: seven clicks on it were lost (lambdatest)
-    return bool(e.get("_synthetic") or not e.get("id") or e.get("role") == "Icon" and re.fullmatch(r"\d{1,2}", (e.get("label") or "").strip()))
+    # and a sign without a name cannot be looked up at all: six clicks on the cart were refused (practicesoftwaretesting.com)
+    return bool(e.get("_synthetic") or not e.get("id") or e.get("role") == "Icon" and re.fullmatch(r"(\d{1,2})?", (e.get("label") or "").strip()))
 
 
 def browser_menu_open(els: list[dict]) -> bool:
@@ -738,7 +739,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
             prompt = (
                 f"Task: {task['prompt']}\n{plan.lines() if plan else ''}Step {step} of {task['steps']}.\n"
                 f"Done so far: {'; '.join(history) or 'nothing'}\nLast result: {last}\n"
-                f"{wb.notes_line(thoughts)}"
+                f"{wb.findings_line(thoughts) if live else ''}{wb.notes_line(thoughts)}"
                 f"{(hint + chr(10)) if hint else ''}{news}{openers.left_open_line(els)}{confirmed}"
                 f"{wb.task_words(task['prompt'], els)}\n{wb.form_line(els) if live else ''}"
                 f"Webpage ({title.rsplit(' — ', 1)[0] if live else 'SightBench'})"
@@ -1023,7 +1024,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     act_item = {**act_item, "amount": -5}
                     entry["held"] = True
                     acted_on_thought, early_choice = False, bool(thought)
-                if (a == "click" and openers.knows(e) and wb.open_list_under(e, els) and not chosen
+                if (a == "click" and openers.knows(e) and wb.open_list_under(e, els) and not chosen and not progress.wrote_it(e)
                         and not openers.left_open(e)):
                     # E22: clicking a Dropdown whose list is open only closes it (calendar run
                     # 2026-12-22_0648 t2 re-clicked "Choose start time" 9 times), so scroll the
@@ -1036,7 +1037,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     if live and history and history[-1].startswith("scroll ") and history[-1].endswith("-> Done"):
                         # a long page: 11 of 14 steps went into scrolling the module index (real sites)
                         req["scroll"] = max(abs(req["scroll"]), 7) * (1 if req["scroll"] > 0 else -1)
-                    opts = wb.open_list_options(e, els) if openers.knows(e) else []
+                    # a task just added to a list is no list control: "All", "Active" and "Completed" came under it (todomvc.com)
+                    opts = wb.open_list_options(e, els) if openers.knows(e) and not progress.wrote_it(e) else []
                     # a middle option: the ones at the list's edges can be cut off and not found again
                     opt = opts[len(opts) // 2] if opts else None
                     if opt:  # scroll the open list, not the closed Dropdown's button

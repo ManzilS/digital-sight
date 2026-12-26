@@ -1668,3 +1668,82 @@ def test_after_the_message_box_of_a_form_the_top_is_named():
     p.box = "Press OK to proceed!"
     p.look([el("TextLabel", "SUBSCRIPTION", 20, 300)], title="Contact us", address="shop.example.org/contact_us")
     assert "ctrl+home" in p.next_line and "Do not send the form again" in p.next_line
+
+
+def test_a_number_must_be_the_one_typed():
+    from progress import words_in_box
+    box = el("Button", "$400,000.00", 669, 109, 94, 19)
+    assert not words_in_box([box], "$300,000.00", box["bounds"])
+    assert words_in_box([{**box, "label": "$300,000"}], "300000", box["bounds"])
+    assert words_in_box([{**box, "label": "6%|"}], "6", box["bounds"])
+
+
+def test_a_printed_number_is_no_box():
+    p = Progress("Work out the payment of a loan. Report it.")
+    page = [el("Button", "House Price", 500, 109), el("Button", "$400,000.00", 669, 109, 94, 19), el("TextBox", "Search", 900, 40)]
+    p.look(page, title="Mortgage Calculator", address="calc.example.org/m")
+    p.acted("type", "$400,000.00", "Done")
+    p.typed_nowhere("$300,000", page[1])
+    p.look(page, title="Mortgage Calculator", address="calc.example.org/m")
+    assert "printed on the page" in p.next_line and "scroll up" in p.next_line
+
+
+def test_a_line_of_text_under_a_heading_is_no_menu():
+    p = Progress("Send the contact form.")
+    head = el("Button", "FEEDBACK FOR US", 800, 240, 180, 20)
+    rest = [el("Button", f"Link {i}", 20, 60 + 30 * i) for i in range(8)]
+    p.look([head, *rest], title="Contact", address="shop.example.org/c")
+    p.acted("click", "FEEDBACK FOR US", "Done", el=head) if "el" in Progress.acted.__code__.co_varnames else p.acted("click", "FEEDBACK FOR US", "Done", None, head)
+    p.look([head, el("TextLabel", "to our website.", 800, 290), *rest], title="Contact", address="shop.example.org/c")
+    assert "a menu is open" not in p.next_line
+
+
+def test_a_closed_list_is_named_when_the_choice_is_not_in_sight():
+    p = Progress("On this test site, open the Dropdown example and choose Option 2. Report which option is chosen then.")
+    page = [el("TextBox", "Dropdown List", 20, 100), el("TextBox", "Please select an option", 20, 140)]
+    p.look(page, title="The Internet", address="example.org/dropdown")
+    assert "click [2]" in p.next_line
+    p.look([*page, el("Button", "Option 2", 20, 180)], title="The Internet", address="example.org/dropdown")
+    assert "is closed" not in p.next_line
+
+
+def test_empty_boxes_of_a_date_are_named():
+    p = Progress("With this calculator, find out which date is 90 days after 15 February 2025. Report the date.")
+    p.look([el("Button", "02", 29, 481), el("Button", "dd", 106, 481), el("Button", "yyyy", 175, 481)], title="Dates", address="t.example.org/d")
+    assert "[2] (day), [3] (year)" in p.next_line
+
+
+def test_the_sign_before_a_task_ticks_it():
+    p = Progress("In this to-do list, add Buy milk and Call the dentist. Mark Call the dentist as completed, then show only the active tasks.")
+    page = [el("Icon", "0", 470, 262, 30, 30), el("Button", "Buy milk", 525, 267), el("Icon", "", 470, 320, 30, 30), el("Button", "Call the dentist", 525, 325)]
+    p.look(page, title="TodoMVC", address="todo.example.org/x")
+    p.acted("click", "Call the dentist", "Done")
+    p.look(page, title="TodoMVC", address="todo.example.org/x")
+    assert "[3]" in p.next_line
+
+
+def test_a_form_without_a_button_in_sight():
+    p = Progress("This contact form is for practice. Send it with the name Alex Test and the subject Hello. Report what the site says afterwards.")
+    page = [el("TextBox", "Alex Test", 20, 100), el("TextBox", "Hello", 20, 140), el("Button", "FEEDBACK FOR US", 800, 100)]
+    for _ in range(3):
+        p.look(page, title="Contact", address="shop.example.org/c")
+        p.acted("type", "Subject", "Done")
+    p.look(page, title="Contact", address="shop.example.org/c")
+    assert "scroll down" in p.next_line
+    p.acted("type", "Subject", "Done")
+    p.look([*page, el("Button", "Submit", 20, 300)], title="Contact", address="shop.example.org/c")
+    assert "no button that sends" not in p.next_line
+
+
+def test_what_was_found_is_kept():
+    from progress import findings_line
+    said = ["I have found Flask's version (3.1.3).", "I have not found the license 2.", "a", "b", "c"]
+    assert findings_line(said) == "What you wrote down as found earlier: I have found Flask's version (3.1.3).\n"
+    assert findings_line(said[:2]) == ""
+
+
+def test_words_written_are_no_list():
+    p = Progress("Add Buy milk.")
+    p.wrote = "Buy milk"
+    p.look([el("Button", "Buy milk", 20, 100)], title="T", address="todo.example.org/x")
+    assert p.wrote_it(el("Button", "Buy milk")) and not p.wrote_it(el("Button", "All"))
