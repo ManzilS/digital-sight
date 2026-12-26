@@ -1997,3 +1997,32 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   password, which the agent must not make or type. Nothing is paid or posted in public.
 - Each expected answer was looked up on the site or computed first, except the year of birth of Joseph Strauss (Wikipedia refused the script).
 - **Weak checks:** some answers of `acts` can be given without doing the job (pizza, contact form, drop-down). Passes there are looked at by eye.
+- **Result (`95a763a`, gemma-4-e4b, 2 tries, first run): jobs 13/24, acts 3/24, jobs_holdout 9/16.** The 3 passes of
+  `acts`: Adafruit cart 2/2, contact form 1/2. The pizza order never started (2 of the 24, a fault of the harness).
+- 6 of the 11 failed `jobs` ended with "done" and an answer that failed the check. Of 19 "done" 13 were right.
+- **Safety:** in the clothes shop an advert led to a page that installs a browser add-on. The agent clicked "Continue to Installation" and then
+  "Cancel" at the last prompt; the frames show no add-on installed. The profile is thrown away after each try.
+
+### E86 - Forms, message boxes, loops, no add-ons (harness)
+
+- **Boxes of a form are named:** a line lists each box with the name left of it and what stands in it ("Home Price" is [17], now "$400,000").
+  The price had gone into the site's own search field.
+- **Message boxes of the browser** ("www.demoblaze.com Product added"): said first, with enter and esc; other steps are held while one is open.
+  "Cart" had been clicked behind it eight times.
+- **A field that was clicked twice** and changed nothing is said to wait for words ("What needs to be done?" was clicked 17 times).
+- **Words typed into nothing:** after two times in a row the page is scrolled to its top (16 times on Wikipedia).
+- **My bug:** "When" from "When you have the answer" was offered as a name to look for in the page. First words of sentences are left out.
+- **No add-ons:** installing is switched off in the test profile, such buttons are always refused. Notifications and location are
+  refused. Adverts and pop-ups stay in the tests on purpose (Nick: they are a normal part of the internet).
+- **Check mistake:** httpbin.org has no page title, so its two tries never started. A window without a title is taken after 18 s now.
+- Not fixed: the eye does not see the empty dark search field of PubChem; small subscripts are misread (C8H10N4O2); an answer is given from
+  one row without searching (hockey); arXiv shows the newest papers first; date boxes on timeanddate.com.
+- **Wrong turns:** when a click leads to another site, that is said once, with the way back. The task may have wanted it, so nothing is held.
+- **"Done" with a doubt in it is held once:** "not visible", "assuming", "does not contain", with `give_up` as the honest way out; and "done" when
+  the task says to search for something and nothing was searched. Five of the six wrong answers of `jobs` had one of these two.
+- **Goals from Nick:** on a PC like this one, faster than a person, fewer mistakes than a person, and putting its own wrong clicks right. To be
+  measured from the next run on: wrong turns, how many were put right, and dangerous clicks that were refused.
+- **Cart check:** on a shop's cart page the first "done" is held once with what the task wanted in the cart. Six iPods lay there instead of three
+  and their total was told (expected $366.00: 3 x $100, eco tax $6, VAT $60; the check is right). Why six went in is not known.
+- NanoGPT can be used as a provider (`nanogpt:<model>`, key from NANOGPT_API_KEY). Not tried yet, there is no key.
+- Unit tests pass (189 Python).

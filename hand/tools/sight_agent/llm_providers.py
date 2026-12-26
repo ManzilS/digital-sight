@@ -52,6 +52,13 @@ PROVIDERS: dict[str, Provider] = {
         "OPENROUTER_API_KEY",
         "create a key at https://openrouter.ai/settings/keys",
     ),
+    "nanogpt": Provider(
+        "nanogpt",
+        "https://api.nano-gpt.com/api/v1",
+        "NANOGPT_BASE_URL",
+        "NANOGPT_API_KEY",
+        "create a key at https://nano-gpt.com/api with billing mode 'Subscription only'",
+    ),
     "openai": Provider(
         "openai",
         "https://api.openai.com/v1",

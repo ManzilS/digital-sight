@@ -312,6 +312,74 @@ def _gives_consent(name: str, els: list[dict]) -> bool:
                 or _OKAY.match(name) and re.search(r"\bcookies?\b", said, re.I))
 
 
+_UNSURE = re.compile(r"\b(assum(e|ed|ing)|does(n't| not) match|not (visible|shown|found|available|listed|clearly)|could not|couldn't|cannot (find|see|confirm)|no exact match|"
+                     r"(does|do|did) not (contain|show|list|have)|appears to be missing|unclear|I will use this data)\b", re.I)
+_SEARCH_FOR = re.compile(r"\bsearch for ([A-Z][\w'-]*(?: [A-Z][\w'-]*)*)")
+_PUT_IN_CART = re.compile(r"\b(?:put|add) (.{3,80}?) (?:in|into|to) the (?:cart|basket)\b", re.I)
+_INSTALL = re.compile(r"^\W*(continue to install(ation)?|install|add (to firefox|extension)|allow( and install)?|download( now)?|add)\W*$", re.I)
+_ADDON = re.compile(r"\b(add-?ons?|browser extension|(this|the|install\w*|add) (\w+ ){0,5}extension)\b", re.I)
+# a second press of these does something
+_PRESSED = re.compile(r"^\W*(add|next|more|load|show|calculate|submit|send|search|plus|increase|menu|cart|continue|ok)\b|^\W*$", re.I)
+
+
+def _site(address: str) -> str:
+    """The last two parts of the host, three for "gov.uk" and the like."""
+    host = re.split(r"[/:?#]", re.sub(r"^\W+", "", address.lower()))[0]
+    host = re.sub(r"^www\.", "", host)
+    parts = host.split(".")
+    if len(parts) < 2 or not re.fullmatch(r"[\w.-]+\.[a-z]{2,}", host):
+        return ""
+    return ".".join(parts[-3 if len(parts) > 2 and len(parts[-1]) == 2 and len(parts[-2]) <= 3 else -2:])
+
+
+def message_box(els: list[dict], address: str) -> str:
+    """What the browser's own message box says ("www.demoblaze.com Product added"): it blocks the page behind it."""
+    site = re.sub(r"^www\.", "", address.partition("/")[0]).lower()
+    if "." not in site:
+        return ""
+    for e in _real(els):
+        b, m = e["bounds"], re.match(rf"\W*(?:www\.)?{re.escape(site)}\b(?!/)\W*(.*)$", _name(e), re.I | re.S)
+        if not m or b["y"] < 100:
+            continue
+        under = [x for x in _real(els) if x is not e and 0 < x["bounds"]["y"] - b["y"] <= 110 and -30 <= x["bounds"]["x"] - b["x"] <= 260]
+        said = m[1].strip() or next((_name(x) for x in under if len(_name(x)) > 3 and abs(x["bounds"]["x"] - b["x"]) <= 40), "")
+        if said and (m[1].strip() and len(m[1]) <= 80 or any(re.match(r"\W*(ok|cancel)\W*$", _name(x), re.I) for x in under)):
+            return " ".join(said.split())[:120]
+    return ""
+
+
+_VALUE = re.compile(r"^\W*(\$|\u20ac|\u00a3)?\s?[\d.,o]*\d[\d.,o]*\s?%?\W*$|^\W*\$o\W*$|^\W*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\W*$|"
+                    r"^\W*(dd|mm|yyyy|hh)\W*$|^$", re.I)
+_SENDS = re.compile(r"^\W*(calculate|compute|submit|send|convert|apply|continue|save)\b", re.I)
+
+
+def form_fields(els: list[dict]) -> list[tuple[str, int, str]]:
+    """(name, element, what stands in it) of the boxes of a form: the name stands left of its box. "Home Price" and "$400,000" were
+    two things among sixty, and the price went into the site's search (calculator.net)."""
+    if not any(_SENDS.search(_name(e)) and e.get("role") in ("Button", "Icon", "TextBox") for e in els):
+        return []
+    out = []
+    for i, v in enumerate(els, 1):
+        b = v["bounds"]
+        if (v.get("role") not in ("Button", "Dropdown", "TextBox") or not _VALUE.match(_name(v)) or b["width"] > 320 or b["height"] > 60
+                or str(v.get("group") or "").startswith("table-row")):
+            continue
+        mid = b["y"] + b["height"] / 2
+        left = [x for x in _real(els) if x is not v and re.search(r"[A-Za-z]{3}", _name(x)) and len(_name(x)) <= 40 and not _VALUE.match(_name(x))
+                and abs(x["bounds"]["y"] + x["bounds"]["height"] / 2 - mid) <= 10
+                and -12 <= b["x"] - x["bounds"]["x"] - x["bounds"]["width"] <= 110 and not str(x.get("group") or "").startswith("table-row")]
+        if left:
+            name = _name(max(left, key=lambda x: x["bounds"]["x"]))
+            out.append((name.strip(" .:-"), i, _name(v)))
+    return out if len(out) >= 2 else []
+
+
+def form_line(els: list[dict]) -> str:
+    fields = form_fields(els)
+    return ("Boxes of the form on this screen: " + "; ".join(f"{n!r} is [{i}]" + (f", now {v!r}" if v else ", empty") for n, i, v in fields[:12])
+            + '. To change one, use action "type" with its element and the new value: it replaces the old one. Do not click it first.\n') if fields else ""
+
+
 def usual_place(task: str, names: list[str]) -> str | None:
     """The control among `names` behind which a site mostly keeps what the task asks for."""
     for asked, places in _USUAL_PLACE:
@@ -578,6 +646,10 @@ class Progress:
         self._found_link = ""  # address of the link these words stand in
         self._arrived: tuple[str, str] | None = None  # (address, control) when the page asked for was opened by its name
         self.find_offered = ""  # the words the model was told to look for in the page
+        self._sent_any = False  # a search was sent in this task
+        self._home = ""  # the site the task began on
+        self._pressed: list[tuple[str, str]] = []  # (name clicked or "", address), one per action
+        self.box = ""  # what a message box of the browser says that is open now
         self._none_of_kind: tuple[str, str] | None = None  # (kind, name) when no result on screen says the kind
         self._forms: set[str] = set()  # links to pages that a wiki does not have
         self._ends_seen: set[str] = set()  # addresses whose very end was jumped to
@@ -592,6 +664,7 @@ class Progress:
             self._dead_spots.append(el)
         self._spot = el if action == "click" else None
         self._acts.append((action, label or "", status, amount or 0))
+        self._pressed.append((label or "" if action == "click" else "", self._address))
         if action == "key" and label and label.lower() == "end":
             self._ends_seen.add(self._address)
         if action == "click" and label:
@@ -626,6 +699,7 @@ class Progress:
                    and 0 <= p["bounds"]["y"] - b["y"] <= 400 for _, _, p in priced_items(self._prev or []))
 
     def sent_search(self, words: str) -> None:
+        self._sent_any = True
         """The words just typed were sent: they stay in the field, and are neither a result nor unsent."""
         self._sent_search, self._searched = True, words
 
@@ -679,6 +753,10 @@ class Progress:
         """Always: accepting cookies, tracking or terms. "Accept additional cookies" was clicked on
         GOV.UK (real sites, R1) for a task that only looks something up."""
         els = self._prev or []
+        if el and _INSTALL.match(_name(el)) and _ADDON.search(" ".join(_name(e) for e in _real(els))):
+            # an advert led to a page that wants to install an add-on; "Continue to Installation" was clicked
+            return (f"not clicked: {_name(el)!r} installs something in the browser, which you must not do. This page is an advert. Go back "
+                    'with action "key" and keys "alt+left".')
         if not el or not _gives_consent(_name(el), els):
             return None
         no = self._refusal(els)
@@ -888,6 +966,19 @@ class Progress:
             # "The chemical symbol for tungsten is visible in text label 38." (real sites, Wikipedia)
             why = ("points", "nobody but you sees the element numbers. Reply done again and write the answer "
                              "itself in your thought, in words or figures, without an element number.")
+        elif _ASKS.search(self._task) and _UNSURE.search(answer):
+            # "The license was not visible. I will report both findings now.", "Assuming this was also the cheapest"
+            why = ("unsure", "your own words say that a part of the answer is missing or assumed. An answer must be read on the screen. Find the "
+                             "missing part: another page, a search, or back to where you saw it. If it cannot be found, reply with action "
+                             '"give_up" and say what is missing: that is better than a wrong answer.')
+        elif (words := _SEARCH_FOR.search(self._task)) and not self._sent_any:
+            # 44 wins in 1990 was the first row of a list of all teams; nothing had been searched (scrapethissite.com)
+            why = ("search", f"your task says to search for {words[1]!r}, and you have searched for nothing yet, so you may not have seen "
+                             "everything. Type it into the search field of this page first; it may stand further up.")
+        elif (put := _PUT_IN_CART.search(self._task)) and re.search(r"\b(cart|basket)\b", f"{self._title} {self._address}", re.I):
+            # asked for 3, six lay in the cart, and their total was reported (lambdatest playground)
+            why = ("cart", f"before you report, compare the cart with your task: it asks for {put[1].strip()!r}. Read the quantity and the items on "
+                           "this screen. If they differ, put it right first; if they are as asked, reply done again with the same answer.")
         elif self._on_engine():
             why = ("engine", "this is a search engine, not the site your task names. Go back to the site with action "
                              '"key" and keys "alt+left", and find it there.')
@@ -947,6 +1038,38 @@ class Progress:
             return None
         return next(((i, _name(e)) for i, e in enumerate(els, 1)
                      if e.get("role") in ("Button", "TextLabel") and _words(_name(e)) == want), None)
+
+    def _assist(self, els: list[dict], address: str) -> None:
+        """What goes before every other hint: a message box in front, a field that was clicked and waits for words."""
+        self.box = message_box(els, address)
+        if self.box:
+            self.next_line = (f"a message box of the browser is open and says {self.box!r}. Nothing else on the page reacts until it is "
+                              'closed. For OK use action "key" with keys "enter"; to cancel use keys "esc".')
+            return
+        site = _site(address)
+        self._home = self._home or site
+        if site and site != self._home and f"away {site}" not in self._warned and self._pressed and self._pressed[-1][0]:
+            # an advert on the way to "Products" led to a page that installs an add-on; seven steps were spent there
+            self._warned.add(f"away {site}")
+            self.next_line = (f"your click on {self._pressed[-1][0]!r} left {self._home!r}: this is another site, {site!r}. If your task did not "
+                              "send you here, it was an advert or a wrong click: use nothing on this page and go back with action \"key\" and "
+                              'keys "alt+left".')
+            return
+        last = self._pressed[-2:]
+        if (len(last) == 2 and last[0] == last[1] and _key(last[0][0]) and last[0][1] == address
+                and re.search(r"\b(add|fill|enter|type|set|search|with the name|for a)\b", self._task, re.I)):
+            again = next((i for i, e in enumerate(els, 1) if _key(_name(e)) == _key(last[1][0])), None)
+            if again and not _PRESSED.search(last[1][0]):
+                # "What needs to be done?" was clicked 17 times, with the cursor blinking in it (todomvc.com)
+                self.next_line = (f"clicking {last[1][0]!r} again changes nothing. If it is a text field, it is ready for your words now: use "
+                                  f'action "type" with element {again} and the text, then action "key" with keys "enter" if it needs sending.')
+
+    def check_box(self, action: str, keys: str = "", label: str = "") -> str | None:
+        """Always: with a message box in front only enter, esc or its own buttons do anything."""
+        if not self.box or re.match(r"\W*(ok|cancel|yes|no)\W*$", label, re.I) or action in ("done", "give_up", "wait") or action == "key" and re.match(r"\s*(enter|return|esc(ape)?|space)\s*$", keys, re.I):
+            return None
+        return (f"not sent: a message box of the browser is in front and says {self.box!r}. Close it first: action \"key\" with keys "
+                '"enter" for OK, or "esc" to cancel.')
 
     def link_to_find(self, els: list[dict]) -> str:
         """The word in the link to the page the task asks for by name, when the page was scrolled once and does not show it."""
@@ -1530,7 +1653,8 @@ class Progress:
             self.next_line = ""  # "P" of an index is the way to the entry, never the end of it
         if (self._scrolled_here == 2 or at_letter) and not self.next_line and not self._bottom_reached and not self._searched:
             # the entry stood 14 screens down an index; it gave up after three (MathWorld)
-            name = re.findall(r"(?:[A-Z][\w'-]{3,}(?: (?=[A-Z]))?)+", _ON_SITE.sub("", self._task))
+            # not a word that only begins a sentence: "When" of "When you have the answer" was searched for, seven times
+            name = re.findall(r"(?<=[a-z,] )(?:[A-Z][\w'-]{3,}(?: (?=[A-Z]))?)+", _ON_SITE.sub("", self._task))
             body = next((i for i, e in enumerate(els, 1) if _name(e) == "(document body)"), None)
             if name and body and not any(_key(name[-1]) in _key(_name(e)) for e in _real(els)):
                 self.find_offered = name[-1].strip()
@@ -1582,6 +1706,7 @@ class Progress:
         if len(recalled) == 1 and recalled[0].count(" (in ") == 1 and not self.next_line:
             # went back and forth between the mail and the empty field (returns, seeds 13 and 15)
             self.next_line = recalled[0] + " Type it there."
+        self._assist(els, address)
         self._remember(els)
         self._more_below = bool(window_bottom and not self._bottom_reached and self.cut_off(els, window_bottom))
         if self._compare and table_rows(els) and not self._more_below and self._rows:

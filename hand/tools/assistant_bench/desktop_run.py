@@ -54,6 +54,9 @@ user_pref("toolkit.telemetry.enabled", false);
 user_pref("app.update.auto", false);
 user_pref("app.update.enabled", false);
 user_pref("browser.sessionstore.resume_from_crash", false);
+user_pref("xpinstall.enabled", false);
+user_pref("permissions.default.desktop-notification", 2);
+user_pref("permissions.default.geo", 2);
 user_pref("browser.tabs.warnOnClose", false);
 user_pref("browser.warnOnQuit", false);
 user_pref("browser.uitour.enabled", false);
@@ -144,8 +147,9 @@ def _open_firefox(url: str) -> tuple[subprocess.Popen, str, int]:
     while time.time() < deadline and not hwnd:
         time.sleep(0.4)
         for h, title in _firefox_windows().items():
-            if h not in before and not title.lower().startswith("mozilla firefox"):
-                hwnd = h  # has a page title, so the app finished loading
+            if h not in before and (not title.lower().startswith("mozilla firefox")
+                                    or time.time() > deadline - 12 and runs_profile(window_pid(h), profile)):
+                hwnd = h  # has a page title, so the app finished loading; some pages never get one (httpbin.org)
                 break
     if not hwnd:
         # a page without a title (a site that is down): its window belongs to another process than the one
@@ -716,7 +720,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 f"Done so far: {'; '.join(history) or 'nothing'}\nLast result: {last}\n"
                 f"{wb.notes_line(thoughts)}"
                 f"{(hint + chr(10)) if hint else ''}{news}{openers.left_open_line(els)}{confirmed}"
-                f"{wb.task_words(task['prompt'], els)}\n"
+                f"{wb.task_words(task['prompt'], els)}\n{wb.form_line(els) if live else ''}"
                 f"Webpage ({title.rsplit(' — ', 1)[0] if live else 'SightBench'})"
                 f"{(' at ' + address[:120]) if address else ''}:\n{formatted}"
                 f"{(chr(10) * 2 + 'Now: ' + (to_choose or progress.next_line)) if to_choose or progress.next_line else ''}"
@@ -932,6 +936,17 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     # selected the whole page and scrolled away from the search sign (MathWorld, 14 times)
                     wait, why = ("not typed: '(document body)' is the page itself and no field. Click the search sign or a "
                                  "field first; if there is none, look for a link or a heading that leads there."), "no field"
+                if not wait and live:
+                    wait, why = progress.check_box(a, req.get("keys") or "", (e or {}).get("label") or ""), "a message box is open"
+                if (not wait and live and a == "type" and len(history) >= 2 and history[-1] == history[-2]
+                        and history[-1].startswith(f"type {req.get('text')!r}") and history[-1].endswith("NoEffect")):
+                    # the same words went nowhere sixteen times, at the foot of the page (Wikipedia)
+                    wb.focus_window(hwnd)
+                    rig.act({"do": "key", "keys": "esc", "timeout_ms": 3000, "window": guard})
+                    rig.act({"do": "key", "keys": "ctrl+home", "timeout_ms": 3000, "window": guard})
+                    entry["by_harness"] = "to the top of the page"
+                    wait, why = ("not typed: these words went nowhere twice. The page was scrolled to its top instead. Look for the "
+                                 "search field or its sign there."), "went to the top of the page"
                 if not wait and live and a == "key":
                     wait, why = progress.check_keys(req["keys"]), "the address bar"
                 if not wait and a == "click":

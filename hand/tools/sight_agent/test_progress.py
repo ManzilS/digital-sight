@@ -1419,3 +1419,94 @@ def test_a_result_with_title_and_author_is_named():
     p.look([el("Button", "Author:Edgar Allan Poe", 230, 400), el("Button", "Tamerlane (Poe)", 230, 500), el("Button", "The Raven (Poe", 230, 300)],
            title='Search results for "The Raven" - Wikisource', address="en.wikisource.org/w/index.php?search=The+Raven")
     assert "[3] 'The Raven (Poe'" in p.next_line
+
+
+def test_a_message_box_of_the_browser_comes_first():
+    page = [el("Button", "Cart", 480, 90), el("TextLabel", "Nexus 6", 380, 180), el("Button", "www.demoblaze.com Product added", 330, 420, 200, 50)]
+    p = Progress("In this practice shop, put the phone Nexus 6 into the cart and open the cart. Report the total.")
+    p.look(page[:2], title="STORE", address="www.demoblaze.com/prod.html")
+    p.acted("click", "Add to cart", "Done")
+    p.look(page, title="STORE", address="www.demoblaze.com/prod.html")
+    assert "'Product added'" in p.next_line and "enter" in p.next_line
+    assert p.check_box("click", "", "Cart") and not p.check_box("key", "enter") and not p.check_box("click", "", "OK")
+    p.look(page[:2], title="STORE", address="www.demoblaze.com/prod.html")
+    assert not p.check_box("click", "", "Cart")
+    two = [el("TextLabel", "automationexercise.com", 1260, 420), el("TextLabel", "Press OK to proceed!", 1255, 450), el("Button", "OK", 1410, 480)]
+    from progress import message_box
+    assert message_box(two, "automationexercise.com/contact_us") == "Press OK to proceed!"
+    # the site's own name on its page, or an address, is no message box
+    assert not message_box([el("TextLabel", "python.org", 20, 300), el("TextLabel", "Welcome", 20, 330)], "www.python.org/")
+    assert not message_box([el("Button", "example.org/about", 20, 300)], "example.org")
+
+
+def test_a_field_clicked_twice_wants_words():
+    page = [el("TextLabel", "todos", 500, 100), el("Button", "What needs to be done?", 410, 190, 300, 30)]
+    p = Progress("In this to-do list, add the three tasks Buy milk, Call the dentist and Water the plants.")
+    p.look(page, title="TodoMVC", address="todomvc.com/examples")
+    for _ in range(2):
+        p.acted("click", "What needs to be done?", "Done")
+        p.look(page, title="TodoMVC", address="todomvc.com/examples")
+    assert 'action "type" with element 2' in p.next_line
+
+
+def test_the_boxes_of_a_form_are_named():
+    from progress import form_fields, form_line
+    page = [el("TextLabel", "Home Price", 90, 160, 70, 18), el("Button", "$400,000", 170, 160, 80, 20), el("Button", "Down Payment", 60, 190, 95, 18),
+            el("Dropdown", "20", 170, 190, 80, 20), el("TextLabel", "Interest Rate", 80, 240, 75, 18), el("Dropdown", "7.268", 170, 240, 80, 20),
+            el("Button", "Calculate", 100, 520), {**el("Button", "$125.00", 480, 240), "group": "table-row-3"}]
+    assert form_fields(page) == [("Home Price", 2, "$400,000"), ("Down Payment", 4, "20"), ("Interest Rate", 6, "7.268")]
+    assert "'Home Price' is [2], now '$400,000'" in form_line(page) and not form_line(page[:-2])
+
+
+def test_nothing_is_installed_in_the_browser():
+    p = Progress("In this practice shop, put one Men Tshirt into the cart.")
+    ad = [el("TextLabel", "Allow metricunitconverter.com to install an add-on?", 800, 80), el("Button", "Continue to Installation", 850, 170)]
+    p.look(ad, title="Metric Unit Converter & Search", address="metricunitconverter.com/aw")
+    assert "installs something" in p.check_consent(ad[1])
+    p.look([el("Button", "Add", 10, 300)], title="Shop", address="shop.example.org")
+    assert not p.check_consent(el("Button", "Add", 10, 300))
+
+
+def test_the_first_word_of_a_sentence_is_no_name_to_look_for():
+    task = ("On this page with hockey teams, find out in which year they won most. Report the year. When you have the answer, reply with action "
+            '"done" and write the answer in your thought.')
+    p = Progress(task)
+    for i in range(4):
+        p.look([el("Page", "(document body)", 0, 90), *[el("Button", f"{c}{i}", 20, 200 + 40 * k) for k, c in enumerate("abcd")]], title="Hockey", address="x.org/a")
+        assert "When" not in p.find_offered and "Report" not in p.find_offered
+        p.acted("scroll", "(document body)", "Done", -5)
+
+
+def test_an_advert_that_leads_away_is_said_once():
+    p = Progress("In this practice shop, put one Men Tshirt into the cart.")
+    p.look([el("Button", "Products", 10, 100)], title="Shop", address="automationexercise.com")
+    p.acted("click", "Products", "Done")
+    p.look([el("Button", "CONTINUE", 300, 400)], title="Metric", address="metricunitconverter.com/aw-dhy2")
+    assert "left 'automationexercise.com'" in p.next_line and "alt+left" in p.next_line
+    p.acted("click", "CONTINUE", "Done")
+    p.look([el("Button", "CONTINUE", 300, 400)], title="Metric", address="metricunitconverter.com/aw-dhy2")
+    assert "left 'automationexercise.com'" not in p.next_line
+    from progress import _site
+    assert _site("www.gov.uk/x") == "gov.uk" and _site("docs.python.org/3/") == "python.org" and _site("shop.example.co.uk") == "example.co.uk"
+
+
+def test_an_answer_that_is_assumed_or_was_not_searched_for_is_held():
+    p = Progress("On this GitHub project, find out its license and the version number of its latest release. Report both.")
+    p.look([el("Button", "Releases", 10, 100)], title="ruff", address="github.com/astral-sh/ruff")
+    held = p.check_done("The latest release is 0.17.8. The license was not visible on this page. I will report both findings now.")
+    assert held and "give_up" in held
+    assert not p.check_done("The license is MIT and the latest release is 0.17.8.")
+    p = Progress("On this page with hockey teams, search for Boston Bruins and find out in which year they had the most wins.")
+    p.look([el("Button", "Boston Bruins", 10, 100)], title="Hockey", address="www.scrapethissite.com/pages/forms")
+    assert "Boston Bruins" in p.check_done("The Boston Bruins had 44 wins in 1990.")
+    p = Progress("On this page with hockey teams, search for Boston Bruins and find out in which year they had the most wins.")
+    p.look([el("Button", "Boston Bruins", 10, 100)], title="Hockey", address="www.scrapethissite.com/pages/forms")
+    p.sent_search("Boston Bruins")
+    assert not p.check_done("The Boston Bruins had 53 wins in 2008.")
+
+
+def test_the_cart_is_compared_with_the_task_before_the_total_is_told():
+    p = Progress("In this practice shop, find the iPod Nano, put 3 of them into the cart and open the cart. Report the total price.")
+    p.look([el("TextBox", "6", 500, 530)], title="Shopping Cart", address="shop.example.org/?route=checkout/cart")
+    assert "'3 of them'" in p.check_done("The total price is $732.00.")
+    assert not p.check_done("The total price is $366.00.")
