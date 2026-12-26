@@ -122,6 +122,7 @@ def open_firefox(url: str) -> tuple[subprocess.Popen, str, int]:
     try:
         return _open_firefox(url)
     except RuntimeError:
+        time.sleep(30)  # loc.gov answered "Service Unavailable", four times within two minutes
         return _open_firefox(url)
 
 
@@ -147,10 +148,21 @@ def _open_firefox(url: str) -> tuple[subprocess.Popen, str, int]:
                 hwnd = h  # has a page title, so the app finished loading
                 break
     if not hwnd:
-        close_firefox(proc, profile, 0)
+        # a page without a title (a site that is down): its window belongs to another process than the one
+        # started, and four of them stayed open
+        ours = [h for h in _firefox_windows() if h not in before and runs_profile(window_pid(h), profile)]
+        close_firefox(proc, profile, ours[0] if ours else 0)
         raise RuntimeError("the Firefox benchmark window did not appear within 30 s")
     time.sleep(0.8)
     return proc, profile, hwnd
+
+
+def runs_profile(pid: int, profile: str) -> bool:
+    """This Firefox was started by this trial: its command line has the trial's own profile folder."""
+    out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                          f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"],
+                         capture_output=True, text=True, timeout=30).stdout
+    return pathlib.Path(profile).name in out
 
 
 def close_firefox(proc: subprocess.Popen, profile: str, hwnd: int) -> None:
@@ -788,7 +800,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     progress.scrolled_back(els)
                 rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
                 far = progress.far_down(els) if live and a == "scroll" else None
-                known = progress.link_to_find(els) if live and a == "scroll" and not far else ""
+                # before a search too: that found a user's page "About GeoGebra", not the site's own
+                known = progress.link_to_find(els) if live and a in ("scroll", "type") and not far else ""
                 if known and not finds.get((address, "'" + known)):
                     # the foot of the page has it, or a menu that was not opened (geogebra.org, redis.io)
                     finds[(address, "'" + known)] = 1
@@ -923,6 +936,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     wait, why = progress.check_keys(req["keys"]), "the address bar"
                 if not wait and a == "click":
                     wait, why = progress.check_name(e), "similar name"
+                if not wait and a == "click" and live:
+                    wait, why = progress.check_kind(e), "another of this name"
                 if not wait and a == "click" and live:
                     wait, why = progress.check_arrived(e), "already on that page"
                 if not wait and a == "click" and not progress.leave_now:

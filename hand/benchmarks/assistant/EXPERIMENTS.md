@@ -1967,3 +1967,21 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   without showing it, that word is looked for in links; only a link whose address has it as a part of its own counts.
 - Not fixed: Helm (goes to "How-to" instead of "Introduction"), Wikidata (another item of the same name), ORCID (human check, not touched).
 - Unit tests pass (178 Python, hand's Rust tests).
+- **First look (`14ed43b`, ten failing practice sites, 2 tries): 13/20.** These had 5/20 in E82 (picked for failing). 2/2: CRAN,
+  Crossref, European Union, Helm, Science Museum, USGS. 1/2: GeoGebra (its first pass). 0/2: Redis, Wikisource, Library of Congress.
+- Library of Congress was down ("Service Unavailable", seen in the window); both tries count as failed but say nothing about the agent.
+  **Clean-up mistake:** the four Firefox windows of these tries stayed open, since the window was only known once its page had a title.
+  Closed by their process ids; from now on the window is found by the trial's own profile folder, and the second start waits 30 s.
+
+### E84 - The usual place in a menu; title and author; the right one of several with a name (harness)
+
+- **Redis:** the open menu's hint named "Redis Iris" and "Try Redis" for "Docs", for the site's name in them. The site's name is left out
+  now, and with nothing fitting the usual place is named ("Devs" for docs).
+- **Wikisource:** "The Raven (Poe)" was the first result and was passed by. A result with the title and, in brackets, the author's last name
+  is named. "The poem The Raven" is no longer read as a kind of thing with that name.
+- **Wikidata:** the first Douglas Adams is an engineer; the hint said that none is a writer and was ignored. Such a click is held (twice
+  per task at most), and a result whose next line says "writer" is named. By Wikidata's own search the writer is the fourth result, and the
+  first for "Douglas Adams writer".
+- **GeoGebra try 2:** the site's search led to a user's page also called "About GeoGebra". The check is not loosened; the link of the
+  site itself is now looked for before such a search is typed.
+- Unit tests pass (181).

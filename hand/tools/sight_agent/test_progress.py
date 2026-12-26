@@ -1383,3 +1383,39 @@ def test_a_link_is_looked_for_when_a_scrolled_page_does_not_show_it():
     assert scrolled("On the Redis site, open the Docs.") == "Docs"
     assert scrolled("On the Redis site, open the Docs.", "Docs") == ""
     assert scrolled("On the site of the Science Museum, open the page about visiting.") == ""
+
+
+def test_a_result_of_the_same_name_but_another_kind_is_held_and_the_right_one_named():
+    p = Progress("On Wikidata, find the item of the English writer Douglas Adams and find out its identifier, a Q with a number.")
+    p.look([el("TextBox", "Search Wikidata", 300, 100)], title="Wikidata", address="www.wikidata.org/wiki/Main_Page")
+    p.acted("type", "Douglas Adams", "Done")
+    p.sent_search("Douglas Adams")
+    engineer = [el("Button", "Douglas Adams (Q28421831)", 52, 612), el("TextLabel", "American environmental engineer", 52, 636)]
+    at = {"title": 'Search results for "Douglas Adams" - Wikidata', "address": "www.wikidata.org/w/index.php?search=Douglas+Adams"}
+    p.look(engineer, **at)
+    assert "Scroll down" in p.next_line and "not clicked" in p.check_kind(engineer[0])
+    assert p.check_kind(engineer[0]) is None
+    p.acted("scroll", "(document body)", "Done", -5)
+    writer = [el("Button", "Douglas Adams (Q42)", 52, 300), el("TextLabel", "English science fiction writer and humorist", 52, 324)]
+    p.look(writer, **at)
+    assert "[1] 'Douglas Adams (Q42)' is the writer" in p.next_line and p.check_kind(writer[0]) is None
+
+
+def test_a_menu_that_opened_names_the_usual_place_and_not_the_sites_own_name():
+    p = Progress("On the Redis site, open the Docs.")
+    p.look([el("Button", "Menu", 1055, 135), *[el("TextLabel", f"text {i}", 20, 200 + 40 * i) for i in range(6)]],
+           title="Redis", address="redis.io")
+    p.acted("click", "Menu", "Done")
+    names = ["Redis Iris", "Platform", "Deploy", "Solutions", "Devs", "Resources", "Try Redis"]
+    p.look([el("TextLabel", n, 20, 200 + 70 * i) for i, n in enumerate(names)], title="Redis", address="redis.io")
+    assert "'Devs'" in p.next_line and "Try Redis" not in p.next_line and "'Resources'" not in p.next_line
+
+
+def test_a_result_with_title_and_author_is_named():
+    p = Progress("On Wikisource, open the poem The Raven by Edgar Allan Poe.")
+    p.look([el("TextBox", "Search Wikisource", 300, 100)], title="Wikisource", address="en.wikisource.org/wiki/Main_Page")
+    p.acted("type", "The Raven", "Done")
+    p.sent_search("The Raven")
+    p.look([el("Button", "Author:Edgar Allan Poe", 230, 400), el("Button", "Tamerlane (Poe)", 230, 500), el("Button", "The Raven (Poe", 230, 300)],
+           title='Search results for "The Raven" - Wikisource', address="en.wikisource.org/w/index.php?search=The+Raven")
+    assert "[3] 'The Raven (Poe'" in p.next_line

@@ -75,6 +75,7 @@ _PAGE_NAME = re.compile(r"\bopen (?:the |its )?(?:page |section |entry )?(?:(?-i
 # "the package named phoenix": one word, not the first of several ("the page called All releases")
 _CALLED = re.compile(r"\b(?:named|called) ([A-Za-z][\w.-]*\w)(?= and\b|[.,]? *$|[.,] )")
 # "the English writer Douglas Adams": what tells one of two with the same name from the other
+_BY_AUTHOR = re.compile(r"\b(?:poem|story|book|play|novel|essay|speech|song|text) ([A-Z][^.\"]*?) by (?:[A-Z][\w.]* )*([A-Z]\w+)\W*$")
 _KIND_OF = re.compile(r"\bthe (?:[A-Z][a-z]+ )?((?!page|site|box|section|entry|item|class)[a-z]{4,}) ([A-Z]\w+(?: [A-Z]\w+)+)")
 _ARTICLE = re.compile(r"\bopen the (?:article|page|entry) (?:about|of|on|for) (?:the )?([A-Z][\w' -]+?)(?= and\b|[.,])")
 _ENDING = re.compile(r"[a-z]?(ing|s|es|ed|er|ers|ation|ations)")
@@ -577,6 +578,7 @@ class Progress:
         self._found_link = ""  # address of the link these words stand in
         self._arrived: tuple[str, str] | None = None  # (address, control) when the page asked for was opened by its name
         self.find_offered = ""  # the words the model was told to look for in the page
+        self._none_of_kind: tuple[str, str] | None = None  # (kind, name) when no result on screen says the kind
         self._forms: set[str] = set()  # links to pages that a wiki does not have
         self._ends_seen: set[str] = set()  # addresses whose very end was jumped to
         self._dead_spots: list[dict] = []  # elements whose click did nothing on this address
@@ -967,10 +969,40 @@ class Progress:
         return bool(not _ASKS.search(self._task) and re.search(r"\bopen\b", self._task, re.I) and self._title
                     and self._title == self._start_title and self._address == self._start_address and self._same_names)
 
+    def _work_by(self, els: list[dict]) -> tuple[int, str] | None:
+        """"The Raven (Poe)" among the results is "The Raven by Edgar Allan Poe"; it was the first and was passed by (Wikisource)."""
+        m = _BY_AUTHOR.search(self._task)
+        if not m:
+            return None
+        return next(((i, _name(e)) for i, e in enumerate(els, 1) if e.get("role") in ("Button", "TextLabel")
+                     and re.match(rf"{re.escape(m[1])} \({re.escape(m[2])}\)?\W*$", _name(e), re.I)), None)
+
+    @staticmethod
+    def _of_kind(word: str, name: str, els: list[dict]) -> tuple[int, str] | None:
+        """The result with this name whose line right below says what it is."""
+        for i, e in enumerate(els, 1):
+            b = e["bounds"]
+            if e.get("role") == "Button" and _name(e).lower().startswith(name.lower()) and any(
+                    re.search(rf"\b{word}\b", _name(x), re.I) and 0 < x["bounds"]["y"] - b["y"] <= 40
+                    and abs(x["bounds"]["x"] - b["x"]) <= 30 for x in els):
+                return i, _name(e)
+        return None
+
+    def check_kind(self, el: dict | None) -> str | None:
+        """Twice per task: a result with the right name, where none on the screen says the right kind."""
+        if not self._none_of_kind or not el or self._none_of_kind[1].lower() not in _name(el).lower() or el.get("role") == "TextBox":
+            return None
+        held = f"kind {self._scrolled_here}"
+        if held in self._warned or sum(w.startswith("kind ") for w in self._warned) >= 2:
+            return None
+        self._warned.add(held)
+        return (f"not clicked: {_name(el)!r} may be another one of the same name, since {self._none_of_kind[0]!r} stands nowhere "
+                "on this screen. Scroll down to see the other results.")
+
     def _other_kind(self) -> tuple[str, str] | None:
         """(word, name): the task says what kind of thing the name stands for, and this page has the name
         but not that word. An American engineer was taken for the writer Douglas Adams (Wikidata)."""
-        m = _KIND_OF.search(self._task)
+        m = _KIND_OF.search(self._task) if not _BY_AUTHOR.search(self._task) else None
         shown = " ".join([self._title] + [_name(e) for e in self._prev or []] + self._facts).lower()
         return (m[1], m[2]) if m and m[2].lower() in shown and m[1] not in shown else None
 
@@ -1203,12 +1235,15 @@ class Progress:
                           and not any(_key(_name(p)) == _key(_name(e)) for p in _real(prev))]
             if action == "click" and still < 0.8 and same_page and len(new_things) >= 4 and not _SEARCH.search(label):
                 # "your click opened this page" was said of a menu that opened (who.int)
-                mine = _page_stems(self._task)
+                # without the site's name: "Redis Iris" and "Try Redis" were named for "Docs" (redis.io)
+                mine = _page_stems(_ON_SITE.sub("", self._task))
                 fits = [(i, n) for i, n in new_things if len(n) <= 40 and _page_stems(n.capitalize() if n.isupper() else n) & mine
                         # "About WHO ^" is the opener itself, "ABOUT US" under "ABOUT" is not (usgs.gov)
                         and not (_key(n).startswith(_key(label)) and len(_key(n)) <= len(_key(label)) + 1)]
                 twin = self._same_name_in_menu(label, els, prev)
                 fits = [twin, *fits] if twin else fits
+                usual = usual_place(self._task, [n for _, n in new_things]) if not fits else None
+                fits = fits or [(i, n) for i, n in new_things if n == usual][:1]
                 self.next_line = (f"the address is still {address!r}, so your click on {label!r} opened no other page, but "
                                   "a menu or another part of this one. The link you need may be in it"
                                   + (": " + " or ".join(f"[{i}] {n!r}" for i, n in fits[:4]) if fits else "") + ".")
@@ -1476,12 +1511,18 @@ class Progress:
                 # "Get" leads to "Getting LaTeX"; it went to "About" (latex-project.org)
                 self.next_line = (f"nothing here is called {wanted_page(self._task)!r}. The nearest name is "
                                   + " or ".join(f"[{i}] {n!r}" for i, n in near) + ".")
-        kind = _KIND_OF.search(self._task)
+        kind = _KIND_OF.search(self._task) if not _BY_AUTHOR.search(self._task) else None  # its author tells it apart
+        self._none_of_kind = None
         if (kind and self._searched and _key(self._searched) == _key(kind[2])
                 and _SEARCH.search(self._title) and kind[1] not in " ".join(_name(e) for e in _real(els)).lower()):
             # the first of two with this name was an engineer (Wikidata)
-            self.next_line = (f"none of these says {kind[1]!r}, and several can have the name {kind[2]!r}. Search again for "
-                              f"{kind[2] + ' ' + kind[1]!r}, or scroll down.")
+            self.next_line = (f"none of these says {kind[1]!r}, and several can have the name {kind[2]!r}. Scroll down to see "
+                              f"the others, or search again for {kind[2] + ' ' + kind[1]!r}.")
+            self._none_of_kind = (kind[1], kind[2])
+        elif _SEARCH.search(self._title) and (work := self._work_by(els)):
+            self.next_line = f"[{work[0]}] {work[1]!r} is the title and the author your task names: click it."
+        elif kind and self._searched and _SEARCH.search(self._title) and (one := self._of_kind(kind[1], kind[2], els)):
+            self.next_line = f"[{one[0]}] {one[1]!r} is the {kind[1]}: click it."
         letter = self._way_in.strip()
         at_letter = (moved and len(letter) == 1 and letter.isalpha() and not self._searched
                      and wanted_page(self._task)[:1].upper() == letter.upper())
