@@ -67,6 +67,7 @@ _ENGINE_HOST = re.compile(r"^(www\.)?(google|bing|duckduckgo|search\.yahoo)\.[a-
 _ADDRESS_BAR = re.compile(r"\s*(ctrl ?\+ ?[lk]|alt ?\+ ?d|f6)\b", re.I)
 _NEWEST_FIRST = re.compile(r"\b(newest|latest|most recent) first\b", re.I)
 _OLDEST_FIRST = re.compile(r"\b(oldest|earliest) first\b", re.I)
+_SITE_CLAUSE = re.compile(r"^\s*(on|in|at|from) the site of [^,]*,\s*", re.I)  # whose site it is, not what to open there
 _ON_SITE = re.compile(r"^\s*(on|in|at) [^,]*,\s*", re.I)
 # "open the page Get FreeBSD", "open the Install page", "open the page of the class KMeans"
 _PAGE_NAME = re.compile(r"\bopen (?:the |its )?(?:page |section |entry )?(?:(?-i:of|about|called|named|with) )?(?:the |its )?"
@@ -129,7 +130,7 @@ def _words(text: str) -> str:
 
 def _named_in(task: str, els: list[dict]) -> list[tuple[str, int, str]]:
     """(words, number, label) of the labels of two or more words that the task says exactly."""
-    said = f" {_words(task)} "
+    said = f" {_words(_SITE_CLAUSE.sub('', task))} "
     # of a title in quotation marks only the whole counts: "All You Need" is in fifty others (arXiv)
     if sought := _words(wanted_title(task)):
         said = said.replace(f" {sought} ", f" {sought.replace(' ', '_')} ")
@@ -572,6 +573,7 @@ class Progress:
         self._nowhere = ""  # words typed last that went into no field
         self._found = ""  # words that were just looked for in the page and found
         self._nearest: set[str] = set()  # controls named to the model as nearest to the page's name
+        self._found_exact = False  # that link is the one of this very name
         self._found_link = ""  # address of the link these words stand in
         self._arrived: tuple[str, str] | None = None  # (address, control) when the page asked for was opened by its name
         self.find_offered = ""  # the words the model was told to look for in the page
@@ -711,6 +713,13 @@ class Progress:
     def check_keys(self, keys: str) -> str | None:
         """Always: the address bar sends words to a search engine. The year the Golden Gate Bridge opened was
         read off Google, not Wikipedia (real sites)."""
+        if (re.match(r"\s*alt ?\+ ?left\b", keys or "", re.I) and self._scrolled_here >= 2 and not self._bottom_reached
+                and self._address and self._address not in self._ends_seen and "end first" not in self._warned
+                and not self._unwritten()):
+            # it turned back one screen above the foot of the page, where the link was (gnome.org)
+            self._warned.add("end first")
+            return ("not pressed: you have not seen the end of this page, and links to other parts and other sites mostly "
+                    'stand there. Press action "key" with keys "end" first, and go back if it is not there either.')
         if not _ADDRESS_BAR.match(keys or "") or not self._start_address:
             return None
         els = self._prev or []
@@ -788,14 +797,38 @@ class Progress:
         _, i, n = min(under)
         return f"{_name(spot)!r} is only a heading and no link. Its link stands under it: click [{i}] {n!r}."
 
+    def _menu_under(self, els: list[dict], prev: list[dict]) -> list[tuple[int, str]]:
+        """What opened right under the control clicked last. The hand called it "NoEffect" in 133 of 656 such clicks
+        with three or more new names on screen; the second click then closed the menu (mariadb.org, curl.se)."""
+        spot = self._spot
+        if not spot:
+            return []
+        b = spot["bounds"]
+        foot, before = b["y"] + b["height"], {_key(_name(p)) for p in _real(prev)}
+        new = sorted((e["bounds"]["y"], i, _name(e)) for i, e in enumerate(els, 1)
+                     if len(_key(_name(e))) >= 3 and _key(_name(e)) not in before and not e.get("_synthetic")
+                     and e.get("role") != "TextBox" and foot - 4 <= e["bounds"]["y"] <= foot + 450
+                     and b["x"] - 60 <= e["bounds"]["x"] <= b["x"] + b["width"] + 60)
+        if not new or new[0][0] > foot + 60 or len(new) < 2 and " " not in new[0][2]:
+            return []
+        rows = [new[0]]
+        for n in new[1:]:
+            if n[0] - rows[-1][0] > 60:
+                break
+            rows.append(n)
+        return [(i, n) for _, i, n in rows]
+
     def _same_name_in_menu(self, label: str, els: list[dict], prev: list[dict]) -> tuple[int, str] | None:
         """The part of the menu that opened has a link of the same name ("VISIT" under "VISIT >", sciencemuseum.org.uk)."""
         spot = self._spot
         if not spot or len(_key(label)) < 3:
             return None
-        return next(((i, _name(e)) for i, e in enumerate(els, 1)
-                     if _key(_name(e)) == _key(label) and not e.get("_synthetic") and not _near(e, spot, 14)
-                     and not any(_near(e, p, 14) and _key(_name(p)) == _key(label) for p in _real(prev))), None)
+        same = [(e["bounds"]["y"], i, _name(e), e) for i, e in enumerate(els, 1)
+                if _words(_name(e)) == _words(label) and not e.get("_synthetic")]
+        was = [p for p in _real(prev) if _words(_name(p)) == _words(label)]
+        if len(same) <= max(1, len(was)):  # else there is one more: the lowest, as the opener itself can move (freebsd.org)
+            same = [s for s in same if not _near(s[3], spot, 14) and not any(_near(s[3], p, 14) for p in was)]
+        return max(same, key=lambda s: s[0])[1:3] if same else None
 
     def check_been_there(self, el: dict | None) -> str | None:
         """Once per label: the click leads to a page that was already seen and scrolled through."""
@@ -850,6 +883,8 @@ class Progress:
         elif self._on_engine():
             why = ("engine", "this is a search engine, not the site your task names. Go back to the site with action "
                              '"key" and keys "alt+left", and find it there.')
+        elif self._unwritten():
+            why = ("unwritten", self._unwritten())
         elif self._not_left():
             fits = [(i, n) for i, n in self.untried(self._prev or [], limit=40)
                     if len(n) <= 40 and _page_stems(n) & _page_stems(_ON_SITE.sub("", self._task))][:3]
@@ -879,6 +914,27 @@ class Progress:
             return None
         self._done_held.add(why[0])
         return "not done yet: " + why[1]
+
+    def _is_wanted(self) -> bool:
+        """Title or end of the address say the name of the page to open, and the start page's title did not. Kotlin's
+        documentation was open and seven more things were clicked."""
+        def alike(stems: set[str]) -> set[str]:
+            return {"docs" if s == "docum" else s for s in stems}
+
+        path = re.split(r"[?#]", self._address)[0].rstrip("/")
+        if (self._address == self._start_address or re.search(r"search|[?&]q(uery)?=", self._address)
+                or _ASKS.search(self._task) or longer_name(self._task, self._title)):
+            return False
+        want = alike(_page_stems(wanted_page(self._task))) - alike(set(_stems(self._start_title)))
+        return bool(want) and (want <= alike(set(_page_stems(self._title)))
+                               or want <= alike(path_words("x/" + path.rpartition("/")[2]) if "/" in path else set()))
+
+    def _unwritten(self) -> str:
+        """A wiki offers to write a page it does not have; that was taken for the page itself (Wikisource)."""
+        if not re.match(r"Creating \S", self._title) or not re.search(r"action=edit|redlink=1|index\.php|wik", self._address):
+            return ""
+        return ("this site has no page of this name: what you see is the form to write a new one. Write nothing. Go back with "
+                'action "key" and keys "alt+left", and search with fewer words: the title alone, without the author.')
 
     def _not_left(self) -> bool:
         """The task asks to open a page, and title and address are those of the first one. The menu
@@ -917,9 +973,19 @@ class Progress:
                     return True
         return False
 
-    def found(self, words: str, link: str = "") -> None:
-        """The page was just scrolled to a place that has these words, `link` if they stand in one."""
-        self._found, self._found_link = words, link
+    def far_down(self, els: list[dict]) -> tuple[int, str] | None:
+        """(element of the page itself, name) when a page was scrolled twice for something the task calls by one name
+        that is not in sight: it is looked for instead of scrolled to."""
+        name = _CALLED.search(self._task)
+        if not name or self._scrolled_here < 2 or any(_key(name[1]) == _key(_name(e)) for e in _real(els)):
+            return None
+        body = next((i for i, e in enumerate(els, 1) if _name(e) == "(document body)"), None)
+        return (body, name[1]) if body else None
+
+    def found(self, words: str, link: str = "", exact: bool = False) -> None:
+        """The page was just scrolled to a place that has these words, `link` if they stand in one, `exact` if that
+        link's address has them as a part of its own."""
+        self._found, self._found_link, self._found_exact = words, link, exact
 
     def is_searched(self, el: dict | None) -> bool:
         """The field that holds the words searched for last: it is the search field, however far its
@@ -1063,6 +1129,12 @@ class Progress:
                 # the hand missed it, and the model clicked the chosen time again, which opened its
                 # list once more (calendar, development seeds 6 and 12)
                 last = f"Done: it worked, {real[0][0]!r} is now {real[0][1]!r}"
+            menu = self._menu_under(els, prev) if action == "click" and address and not moved and still >= 0.4 else []
+            if menu and status == "NoEffect" and not real:
+                last = f"Done: it worked, a menu opened under {label!r}"
+                self._idle = 0
+                self._dead_spots = [e for e in self._dead_spots if e is not self._spot]
+                status = "Done"
             self._follow_final(acts, still, messages, self._idle == 0)
             again, times = self._again
             self._again = (label, times + 1 if label == again else 1) if (
@@ -1107,13 +1179,17 @@ class Progress:
             if action == "click" and still < 0.8 and same_page and len(new_things) >= 4 and not _SEARCH.search(label):
                 # "your click opened this page" was said of a menu that opened (who.int)
                 mine = _page_stems(self._task)
-                fits = [(i, n) for i, n in new_things if len(n) <= 40 and _page_stems(n) & mine
-                        and not _key(n).startswith(_key(label))]  # "About WHO ^" is the opener itself
+                fits = [(i, n) for i, n in new_things if len(n) <= 40 and _page_stems(n.capitalize() if n.isupper() else n) & mine
+                        # "About WHO ^" is the opener itself, "ABOUT US" under "ABOUT" is not (usgs.gov)
+                        and not (_key(n).startswith(_key(label)) and len(_key(n)) <= len(_key(label)) + 1)]
                 twin = self._same_name_in_menu(label, els, prev)
                 fits = [twin, *fits] if twin else fits
                 self.next_line = (f"the address is still {address!r}, so your click on {label!r} opened no other page, but "
                                   "a menu or another part of this one. The link you need may be in it"
                                   + (": " + " or ".join(f"[{i}] {n!r}" for i, n in fits[:4]) if fits else "") + ".")
+            if menu and "The link you need may be in it:" not in self.next_line:
+                self.next_line = (f"a menu is open under {label!r}: " + ", ".join(f"[{i}] {n!r}" for i, n in menu[:8])
+                                  + f". Choose from it if one fits. Do not click {label!r} again, that closes it.")
             if action == "click" and address and not moved and self._link_under(els):
                 self.next_line = self._link_under(els)
             if action == "click" and still < 0.5 and not same_page and re.search(r"\bopen\b", self._task, re.I) and not _LEAVE.search(label):
@@ -1265,6 +1341,12 @@ class Progress:
             if picked and self._cheapest_named:
                 self.next_line = (f"this is the page of the item you chose, and {self._cheapest_named} was the cheapest "
                                   "of the whole list. Your task is finished: reply done now.")
+            elif self._unwritten():
+                self.next_line = self._unwritten()
+            elif self._is_wanted():
+                self.next_line = self.next_line or (
+                    f"you are now on the page {self._title.rsplit(' — ', 1)[0]!r} at {self._address!r}. That is the page your "
+                    f"task asks for ({wanted_page(self._task)!r}). Your task is finished: reply done now and open nothing further.")
             elif by_address:
                 self.next_line = self.next_line or (
                     f"the address bar says you are now at {self._address!r}. If that is the page your task asks to open, "
@@ -1403,7 +1485,7 @@ class Progress:
         if self._found:
             hits = [(e.get("role") == "TextLabel", i, _name(e)) for i, e in enumerate(els, 1)
                     if not e.get("_synthetic") and re.search(rf"\b{re.escape(self._found)}\b", _name(e), re.I)]
-            if hits:
+            if hits and not self._found_exact:
                 self.next_line = (f"the page was scrolled to {self._found!r}: "
                                   + " or ".join(f"[{i}] {n[:60]!r}" for _, i, n in sorted(hits)[:4])
                                   + ". Click the one your task asks for, or look for the same words again to see the next place.")

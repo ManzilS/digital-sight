@@ -104,3 +104,25 @@ def test_what_counts_visitors_is_no_part_of_the_address():
     assert real_sites.plain_url("https://a.org/about?_gl=1*nt*_up*MQ..&utm_source=x") == "https://a.org/about"
     assert real_sites.plain_url("https://a.org/s?q=1&_gl=2#top") == "https://a.org/s?q=1#top"
     assert real_sites.plain_url("https://a.org/about/#us") == "https://a.org/about/#us"
+    assert real_sites.plain_url("https://a.org/docs/home.html#") == "https://a.org/docs/home.html"
+
+
+def test_an_unnamed_button_in_the_corner_is_the_menu():
+    import desktop_run
+
+    def el(role, label, x, y, w=60, h=30):
+        return {"role": role, "label": label, "bounds": {"x": x, "y": y, "width": w, "height": h}}
+
+    bare = el("Button", None, 10, 95, 99, 60)
+    named = desktop_run.name_corner_menu({"elements": [bare, el("Icon", "Crossref", 1091, 86, 77, 81)]})["elements"]
+    assert named[0]["label"] == "Menu" and named[0]["_synthetic"] and named[1]["label"] == "Crossref"
+    for other in (el("Button", "Menu", 1000, 110), el("TextLabel", "Logo", 30, 110)):
+        assert desktop_run.name_corner_menu({"elements": [bare, other]})["elements"][0]["label"] is None
+
+
+def test_the_link_of_exactly_that_name():
+    import desktop_run
+
+    assert desktop_run.link_is("ggplot2", "cran.r-project.org/web/packages/ggplot2/index.html")
+    assert not desktop_run.link_is("ggplot2", "cran.r-project.org/web/packages/ggplot2movies/index.html")
+    assert not desktop_run.link_is("json", "json.org/about")

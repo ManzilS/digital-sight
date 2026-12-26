@@ -546,10 +546,10 @@ SETS = {"tune": _TUNE, "tune2": _TUNE2, "tune3": _TUNE3, "tune4": _TUNE4, "tune5
 
 def plain_url(url: str) -> str:
     """Without what sites add to count their visitors ("/about?_gl=1*ntipvj", bodleian.ox.ac.uk)."""
-    head, sep, rest = url.partition("?")
-    query, mark, part = rest.partition("#")
+    url, mark, part = url.partition("#")
+    head, sep, query = url.partition("?")
     kept = "&".join(q for q in query.split("&") if q and not re.match(r"(_gl|_ga|_gid|utm_\w+|gclid|fbclid|mc_[ce]id)(=|$)", q))
-    return head + (sep + kept if kept else "") + mark + part
+    return head + (sep + kept if kept else "") + (mark + part if part else "")
 
 
 def make_check(page: str | None, answer: str | None):

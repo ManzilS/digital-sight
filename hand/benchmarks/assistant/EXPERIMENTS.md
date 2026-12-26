@@ -1901,3 +1901,36 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   score without the agent being better.
 - Not fixed: Crossref 0/2 (the eye does not read "Menu" beside its sign).
 - Unit tests pass (166).
+- **Result (`7d7c159`, gemma-4-e4b, 2 tries): tune8 79/88 (73/88 corrected on its first try), tune7 73/78 (71/78 corrected), tune6 34/40
+  (35/40), tune5 36/40 (39/40), held out 15/20 (14/20).** The four practice sets together 222/244 against 218/244. ICRC, MSF, Planetary
+  Society and Science Museum went from 0/2 to 2/2. The rest is within chance, the held-out sites too.
+- **Harm done:** on FreeBSD the "same name" hint pointed at the button that opens the menu, not at the item in it (clicked four times,
+  failed). Fixed in E82.
+- "Only necessary" or "only essential" was clicked 3 times on tune8 and tune7; no button that gives full consent was sent.
+
+### E82 - A menu that opened is no "no effect"; forms for new wiki pages; the foot of a page (harness)
+
+- **Shared cause:** of 656 practice clicks the hand called "NoEffect", 133 (20%, MariaDB, curl, Kotlin, PyPI and more) had three or more
+  new names on the next screen. This counts names, not menus, so it is an upper guess. Told that nothing happened, the model clicked again
+  and closed the menu. Now names that are new right under the control are listed as an open menu, and the click counts as done.
+- MariaDB: "On the site of the MariaDB Foundation" says whose site it is; the similar-name guard sent the model to the logo for it. That
+  part of the task is no longer compared with names on screen.
+- Wikisource (31 steps, one site): the form to write a new page ("Creating The Raven by ...") was taken for the page. It is named as such
+  and "done" is held once there.
+- Library of Congress: its own words in the search field were clicked five times; they were typed without naming the field. They are sent now.
+- GNOME Foundation: it turned back one screen above the foot of the page. Going back from a page scrolled twice whose end was not seen is
+  held once per task.
+- **Check mistake:** an address that ends in a bare "#" was refused. Kotlin try 2 in E80 did end on "Kotlin docs", so tune7 there is
+  71/78 as corrected (70/78 as run). Applies to all sets from here on, held out too.
+- **CRAN (0/2 in every run):** two causes. The page of 20,000 names was still loading when it was searched, and Firefox takes no keys then;
+  and the search stopped at the first of 242 places with "ggplot2". Now loading is waited for (up to 25 s) and a name of one word is
+  looked for in links only (4 places, the package first; tried by hand). A page scrolled twice for something called by one name is searched
+  instead of scrolled a third time. In practice 134 steps were a fourth scroll in a row or later.
+- **Crossref:** the eye finds the menu button but reads no name on it, and unnamed buttons are left out of the list. One unnamed button in an
+  upper corner of a site is now listed as "Menu".
+- USGS: "ABOUT US" in the menu under "ABOUT" was left out of the hint, because its name begins like the opener's.
+- **The page asked for is named as such** when its title or the end of its address says the name and the start page's title did not; before,
+  "if your task only asks to open this page". Over the practice frames the looser first form of this rule was right for 1319 pages and
+  wrong for 101, most of these misread addresses or pages of search results, which are left out now. Known wrong: pages below the wanted
+  one that keep its name in the title.
+- Unit tests pass (175).

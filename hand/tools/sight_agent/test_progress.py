@@ -1252,3 +1252,97 @@ def test_the_sites_own_name_is_not_clicked_on_its_start_page():
     p.look(page, title="Resources", address="www.geogebra.org/materials")
     p._warned.clear()
     assert p.check_logo(page[0]) is None
+
+
+def test_a_menu_that_opened_is_no_click_without_effect():
+    p = Progress("On the site of the MariaDB Foundation, open the page About MariaDB Server.")
+    page = [el("Button", "mariaDB FOUNDATION", 40, 90), el("Button", "Download", 40, 130), el("Button", "About", 370, 130),
+            el("TextLabel", "MariaDB Server: the innovative", 180, 220), el("Button", "Reject all", 530, 500)]
+    menu = [*page, el("Button", "About MariaDB Foundation", 380, 158), el("Button", "Governance Overview", 380, 188),
+            el("Button", "Contact", 380, 218), el("Button", "Far away", 380, 700)]
+    p.look(page, title="MariaDB", address="mariadb.org")
+    p.acted("click", "About", "NoEffect", el=page[2])
+    _, last = p.look(menu, title="MariaDB", address="mariadb.org")
+    assert last.startswith("Done") and "menu" in last
+    assert "[6] 'About MariaDB Foundation'" in p.next_line and "Far away" not in p.next_line
+    assert p.check_name(menu[5]) is None  # "MariaDB Foundation" is whose site it is, not the page
+    p.acted("click", "About", "NoEffect", el=menu[2])
+    _, last = p.look(menu, title="MariaDB", address="mariadb.org")
+    assert last is None
+
+
+def test_the_form_for_a_new_wiki_page_is_not_the_page():
+    p = Progress("On Wikisource, open the poem The Raven by Edgar Allan Poe.")
+    p.look([el("Button", "Search", 300, 90)], title="Wikisource", address="en.wikisource.org/wiki/Main_Page")
+    p.acted("click", "The Raven by Edgar Allan Poe", "Done")
+    p.look([el("TextLabel", "Creating The Raven by Edgar Allan Poe", 30, 130)],
+           title="Creating The Raven by Edgar Allan Poe - Wikisource",
+           address="en.wikisource.org/w/index.php?title=The_Raven_by_Edgar_Allan_Poe&action=edit&redlink=1")
+    assert "alt+left" in p.next_line and "no page of this name" in p.next_line
+    assert "no page of this name" in p.check_done("The poem is open.")
+
+
+def test_the_foot_of_a_page_is_looked_at_before_turning_back():
+    p = Progress("From the GNOME site, open the site of the GNOME Foundation.")
+    p.look([el("Button", "About Us", 400, 90)], title="GNOME", address="www.gnome.org")
+    assert p.check_keys("alt+left") is None
+    for n in ("Google", "Red Hat", "Support Us"):
+        p.acted("scroll", "(document body)", "Done", -5)
+        p.look([el("Button", n, 300, 300), el("Button", n + " more", 500, 300)], title="GNOME", address="www.gnome.org")
+    assert '"end"' in p.check_keys("alt+left")
+    assert p.check_keys("alt+left") is None  # once
+
+
+def test_the_item_in_the_menu_not_the_button_that_opens_it():
+    p = Progress("On the FreeBSD site, open the page Get FreeBSD.")
+    rest = [el("Button", n, 20, 300 + 30 * i) for i, n in enumerate(("Community", "Developers", "Support", "Donate"))]
+    page = [el("Button", "Get FreeBSD", 20, 180), *rest]
+    menu = [el("Button", "Get FreeBSD", 20, 160), el("Button", "Get FreeBSD-", 20, 190),
+            *[el("Button", n, 20, 220 + 30 * i) for i, n in enumerate(("Release Information", "Release Engineering", "Ports", "EoL"))],
+            *[{**e, "bounds": {**e["bounds"], "y": e["bounds"]["y"] + 200}} for e in rest]]
+    p.look(page, title="FreeBSD", address="www.freebsd.org")
+    p.acted("click", "Get FreeBSD", "Done", el=page[0])
+    p.look(menu, title="FreeBSD", address="www.freebsd.org")
+    assert "it: [2]" in p.next_line or "[1]" not in p.next_line
+
+
+def test_about_us_under_about_is_named():
+    p = Progress("On the USGS site, open the page About Us.")
+    page = [el("Button", "ABOUT", 700, 90), el("TextLabel", "Old headline here", 200, 250)]
+    menu = [page[0], *[el("Button", n, 20, 130 + 20 * i) for i, n in enumerate(("ABOUT US", "Who We Are", "Our History", "Regions"))]]
+    p.look(page, title="USGS.gov", address="www.usgs.gov")
+    p.acted("click", "ABOUT", "Done", el=page[0])
+    p.look(menu, title="USGS.gov", address="www.usgs.gov")
+    assert "[2] 'ABOUT US'" in p.next_line
+
+
+def test_the_page_that_was_asked_for_ends_the_task():
+    def at(task, title, address, start="Kotlin Programming Language"):
+        p = Progress(task)
+        p.look([el("Button", "Docs", 300, 90)], title=start, address="kotlinlang.org")
+        p.acted("click", "Docs", "Done")
+        p.look([el("Button", "Home", 20, 200)], title=title, address=address)
+        return "is finished" in p.next_line
+
+    docs = "On the Kotlin site, open the documentation."
+    assert at(docs, "Kotlin Docs | Kotlin Documentation", "kotlinlang.org/docs/home.html")
+    assert not at(docs, "Kotlin Multiplatform", "kotlinlang.org/multiplatform")
+    assert not at(docs, "Search: documentation", "kotlinlang.org/search/?query=documentation")
+    assert not at("On the site of Creative Commons, open the page CC licenses.", "Deed - Attribution 4.0",
+                  "creativecommons.org/licenses/by/4.0", start="Homepage")
+
+
+def test_a_name_far_down_a_list_is_looked_for():
+    p = Progress("On CRAN, open the page of the package named ggplot2.")
+    pages = [[el("Page", "(document body)", 0, 90), *[el("Button", f"{c}pack{i}", 20, 200 + 30 * i) for i in range(5)]] for c in "abcd"]
+    p.look(pages[0], title="Packages", address="cran.r-project.org/list.html")
+    assert p.far_down(pages[0]) is None
+    for x in pages[1:3]:
+        p.acted("scroll", "(document body)", "Done", -5)
+        p.look(x, title="Packages", address="cran.r-project.org/list.html")
+    assert p.far_down(pages[2]) == (1, "ggplot2")
+    p.acted("scroll", "ggplot2", "Done", -5)
+    p.found("ggplot2", "cran.r-project.org/web/packages/ggplot2/index.html", exact=True)
+    last = [*pages[3], el("TextLabel", "Extensions to 'ggplot2'", 200, 600)]
+    p.look(last, title="Packages", address="cran.r-project.org/list.html")
+    assert 'keys "enter"' in p.next_line

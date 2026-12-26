@@ -189,11 +189,34 @@ LIVE_WINDOW = "Mozilla Firefox"
 LIVE_CHROME_H = 84
 
 
+def name_corner_menu(obs: dict) -> dict:
+    """A button without a readable name in an upper corner of a site is mostly its menu. Unnamed buttons are left out
+    of the list, so "Menu" beside its three lines was never offered (crossref.org)."""
+    els = obs.get("elements") or []
+    if any(re.match(r"\W*menu\b", e.get("label") or "", re.I) and e["bounds"]["y"] <= 175 for e in els):
+        return obs
+
+    def corner(e: dict) -> bool:
+        b = e["bounds"]
+        x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+        return (e.get("role") == "Button" and not (e.get("label") or "").strip() and 90 <= y <= 175 and (x <= 110 or x >= 1070)
+                and 30 <= b["width"] <= 140 and 20 <= b["height"] <= 75
+                and not any((o.get("label") or "").strip() and b["x"] <= o["bounds"]["x"] + o["bounds"]["width"] / 2
+                            <= b["x"] + b["width"] and b["y"] <= o["bounds"]["y"] + o["bounds"]["height"] / 2
+                            <= b["y"] + b["height"] for o in els))
+
+    hits = [e for e in els if corner(e)]
+    if len(hits) != 1:
+        return obs
+    # by its place, as the name is a guess that the hand must not check
+    return {**obs, "elements": [{**e, "label": "Menu", "_synthetic": True} if e is hits[0] else e for e in els]}
+
+
 def look_at(rig) -> dict:
     obs = rig.observe()
     if getattr(rig, "chrome_h", 0) != LIVE_CHROME_H:
         return drop_browser_chrome(obs)
-    return {**drop_status_bubble(drop_browser_chrome(obs, LIVE_CHROME_H)), "address": address_of(obs),
+    return {**name_corner_menu(drop_status_bubble(drop_browser_chrome(obs, LIVE_CHROME_H))), "address": address_of(obs),
             "address_parts": [e for e in obs.get("elements", []) if 40 <= e["bounds"]["y"] + e["bounds"]["height"] / 2 <= 90
                               and 200 <= e["bounds"]["x"] <= 850]}
 
@@ -270,6 +293,38 @@ def try_search_fields(wb, rig, guard: str, words: str, els: list[dict], title: s
         if res.get("status") == "Done" and typed_in(wb, rig, words, box):
             return True
     return False
+
+
+_LOADING = re.compile(r"\W*(transferring data|waiting for|read|connected to|connecting to|looking up|performing a tls)\b.*\w\.\w", re.I)
+
+
+def wait_loaded(rig, seconds: float = 25.0) -> None:
+    """While Firefox still says what it is loading (lower left corner) it takes no keys: the list of 20,000
+    packages was searched before it was there (cran.r-project.org)."""
+    end = time.time() + seconds
+    while time.time() < end and any(_LOADING.match(e.get("label") or "") and e["bounds"]["x"] <= 14 and e["bounds"]["y"] >= 800
+                                    for e in rig.observe()["elements"]):
+        time.sleep(1.0)
+
+
+def find_link(rig, guard: str, words: str, times: int = 1) -> str:
+    """Firefox's search in links only (the key '): of 242 places with "ggplot2" on CRAN's list 4 are links, the package
+    itself first. Returns the address of the link found and leaves it with the focus."""
+    wait_loaded(rig)
+    rig.act({"do": "type", "text": "'" + words, "timeout_ms": 3000, "window": guard})
+    time.sleep(0.8)
+    for _ in range(times - 1):
+        rig.act({"do": "key", "keys": "f3", "timeout_ms": 3000, "window": guard})
+        time.sleep(0.4)
+    missing = any(re.search(r"phrase not f", e.get("label") or "", re.I) for e in look_at(rig)["elements"])
+    rig.act({"do": "key", "keys": "esc", "timeout_ms": 3000, "window": guard})
+    time.sleep(0.4)
+    return "" if missing else shown_link(rig.observe())
+
+
+def link_is(words: str, link: str) -> bool:
+    """A part of the link's address is exactly these words: ".../packages/ggplot2/index.html"."""
+    return words.strip().lower() in [p.lower() for p in re.split(r"[/?#=\s]", link)[1:]]
 
 
 def find_in_page(rig, guard: str, words: str, times: int = 1) -> bool:
@@ -517,6 +572,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
 
     proc, profile, hwnd = open_firefox(url)
     tracker = wb.StuckTracker()
+    wrote = ""  # the words typed last, wherever they went
     lists = wb.OpenListScroller()  # which way each open list is being scrolled
     prev_els: list[dict] | None = None
     openers = wb.ListOpeners()  # controls seen to open a list
@@ -705,6 +761,13 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     prev_els = els
                     progress.scrolled_back(els)
                 rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
+                far = progress.far_down(els) if live and a == "scroll" else None
+                if far and not finds.get((address, far[1].lower())):
+                    # sixteen screens down an index of 20,000 names, in a list by the alphabet (cran.r-project.org)
+                    a, n = "type", far[0]
+                    act_item = {"action": "type", "element": n, "text": far[1]}
+                    req = {"do": "type", "timeout_ms": 3000, "window": guard}
+                    entry["scroll_to_find"] = progress.find_offered = far[1]
                 if a == "click" and typed and isinstance(n, int) and 1 <= n <= len(els) and is_field(els[n - 1], typed):
                     # its own words in the search field were taken for a result and clicked five times
                     # (real sites, PyPI): the field has the focus, so send them
@@ -713,6 +776,15 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     req = {"do": "key", "timeout_ms": 3000, "window": guard}
                     entry["sent_the_search"] = typed[0]
                     typed = None
+                elif (live and a == "click" and isinstance(n, int) and 1 <= n <= len(els) and els[n - 1].get("role") == "TextBox"
+                      and wrote and (els[n - 1].get("label") or "").strip().lower() == wrote.strip().lower()):
+                    # typed without naming the field, so its place was not known: clicked five times (loc.gov)
+                    wb.focus_window(hwnd)
+                    rig.act({"do": "click", "timeout_ms": 3000, "window": guard, "target": target_of(els[n - 1], rev)})
+                    a, n = "key", None
+                    act_item = {**act_item, "keys": "enter"}
+                    req = {"do": "key", "timeout_ms": 3000, "window": guard}
+                    entry["sent_the_search"], wrote = wrote, ""
                 if a == "type" and live and "@" not in (act_item.get("text") or ""):
                     field = progress.opened_field or wb.search_field(els, title)
                     aimed = els[n - 1] if isinstance(n, int) and 1 <= n <= len(els) else None
@@ -772,7 +844,10 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         key = (address, words.lower())
                         finds[key] = finds.get(key, 0) + 1
                         before = shown_link(rig.observe())
-                        there = find_in_page(rig, guard, words, finds[key])
+                        # a name of one word: its link, if the page has one
+                        link = find_link(rig, guard, words, finds[key]) if re.fullmatch(r"[\w.-]{3,}", words) else ""
+                        there = link_is(words, link) or find_in_page(rig, guard, words, finds[key])
+                        entry["found_link"] = link
                         entry["found_in_page"] = there
                         last = (f"Done: looked for {words!r} in the page and scrolled to it" if there else
                                 f"NoEffect: {words!r} is nowhere on this page. Try another word or another page")
@@ -780,7 +855,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         history.append(f"look for {words!r} in the page -> {'found' if there else 'not there'}")
                         progress.acted("scroll" if there else "type", words, entry["hand_status"], -5)
                         if there:
-                            progress.found(words, focused_link(rig, before))
+                            progress.found(words, link if link_is(words, link) else focused_link(rig, before),
+                                           exact=link_is(words, link))
                         run["actions"].append(entry)
                         log(entry)
                         break
@@ -950,6 +1026,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     elif e and searching:
                         typed = (words, e["bounds"])
                 if a == "type":
+                    wrote = req.get("text") or ""
                     target_lbl = (e.get("label") if e else None) or "focused"
                     history.append(f"type {req.get('text')!r} into {target_lbl!r} -> {st}")
                 else:
