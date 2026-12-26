@@ -2054,3 +2054,16 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   ("Total: $20.00", "born 1846", "A000141 Catalan numbers"). Numbers that are not in the task are dropped, other words of its own are left to "look".
 - `--planner <model>` lets another model make the plan. Not tried yet.
 - Compared on the same commit, with and without `--plan`, on `acts` and `jobs`.
+- **First tries on the desktop (five carts, once each, with the plan): 2/5** (demoblaze, Adafruit). The model ticked goals off late, so it is asked for the
+  number of the step it is at. Demoblaze took 52 s with the plan and 36-40 s without.
+
+### E89 - No key leaves the browser; the way to the cart (harness)
+
+- **Safety hole:** in the clothes shop the page never loaded and the try began on an empty tab. The agent pressed win+d (all windows of the user were put
+  away) and win+r (the box that starts programs). The words typed next went into Firefox, no program was started. In all earlier practice transcripts
+  still on disk no such key was pressed (holdout sets not looked at). Keys with win, alt+tab, alt+f4, ctrl+w/t/n and the like are always refused now, and the
+  address bar also when no address was read.
+- **A try begins only when the page's own title is there,** not with "New Tab"; Firefox is started once more otherwise.
+- **The way to the cart:** once one thing lies in the cart, its sign is named, or ctrl+home when it is not on the screen (up to four times).
+- The small number on a cart's sign is clicked by its place: read differently each time, it was "lost".
+- Unit tests pass.

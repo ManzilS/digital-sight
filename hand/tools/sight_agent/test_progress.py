@@ -1529,6 +1529,30 @@ def test_the_site_says_it_went_into_the_cart():
     assert p.check_added(add) and not p.check_added(add)  # twice at most
 
 
+def test_the_way_to_the_cart_is_said_once_the_thing_is_in_it():
+    add = el("Button", "Add to cart", 300, 800)
+    page = [el("TextLabel", "Combination Pliers", 300, 280), el("Icon", "1", 970, 200, 14, 14), add]
+    p = Progress(SHOP)
+    p.look(page, title="Pliers", address="shop.example.org/p/1")
+    assert "in the cart now" not in p.next_line
+    p.acted("click", "Add to cart", "NoEffect", None, add)
+    p.look([*page, el("Button", "Product added to shopping cart.", 900, 120)], title="Pliers", address="shop.example.org/p/1")
+    assert "click [2] '1'" in p.next_line and "does not hold 2" in p.next_line
+    p.look([add], title="Pliers", address="shop.example.org/p/1")
+    assert "ctrl+home" in p.next_line
+    p.look([el("TextLabel", "Item", 20, 300)], title="Checkout", address="shop.example.org/cart")
+    assert "in the cart now" not in p.next_line
+
+
+def test_no_key_leaves_the_browser():
+    p = Progress(SHOP)
+    for keys in ("win+r", "win+d", "alt+tab", "alt+f4", "ctrl+w", "ctrl+t", "ctrl+n", "ctrl+shift+n", "ctrl+alt+p", "Win + E", "f12", "win", "ctrl+esc"):
+        assert p.check_keys(keys), keys
+    assert p.check_keys("ctrl+l")  # also before any address was read
+    for keys in ("enter", "alt+left", "ctrl+home", "ctrl+a", "end", "esc", "tab", "page_down", "shift+tab", "f5"):
+        assert not p.check_keys(keys), keys
+
+
 def test_the_quantity_in_the_cart_is_compared():
     from progress import wanted_quantity
     assert wanted_quantity(SHOP) == 2 and wanted_quantity("put one Men Tshirt and one Winter Top into the cart") is None

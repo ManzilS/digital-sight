@@ -147,7 +147,7 @@ def _open_firefox(url: str) -> tuple[subprocess.Popen, str, int]:
     while time.time() < deadline and not hwnd:
         time.sleep(0.4)
         for h, title in _firefox_windows().items():
-            if h not in before and (not title.lower().startswith("mozilla firefox")
+            if h not in before and not title.lower().startswith("new tab") and (not title.lower().startswith("mozilla firefox")
                                     or time.time() > deadline - 12 and runs_profile(window_pid(h), profile)):
                 hwnd = h  # has a page title, so the app finished loading; some pages never get one (httpbin.org)
                 break
@@ -286,7 +286,8 @@ _BROWSER_HAS_IT = re.compile(r"\W*(menu|open (application )?menu|close|back|forw
 
 def by_place(e: dict) -> bool:
     """The click goes to the place alone: the hand cannot look this one up again."""
-    return bool(e.get("_synthetic") or not e.get("id"))
+    # the number on a cart's sign is read now as "0", now as nothing: seven clicks on it were lost (lambdatest)
+    return bool(e.get("_synthetic") or not e.get("id") or e.get("role") == "Icon" and re.fullmatch(r"\d{1,2}", (e.get("label") or "").strip()))
 
 
 def browser_menu_open(els: list[dict]) -> bool:

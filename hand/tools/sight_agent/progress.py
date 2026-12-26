@@ -316,6 +316,7 @@ _UNSURE = re.compile(r"\b(assum(e|ed|ing)|does(n't| not) match|not (visible|show
                      r"(does|do|did) not (contain|show|list|have)|appears to be missing|unclear|I will use this data)\b", re.I)
 _SEARCH_FOR = re.compile(r"\bsearch for ([A-Z][\w'-]*(?: [A-Z][\w'-]*)*)")
 _PUT_IN_CART = re.compile(r"\b(?:put|add) (.{3,80}?) (?:in|into|to) the (?:cart|basket)\b", re.I)
+_LEAVES_BROWSER = re.compile(r"\b(win|windows|super|meta|cmd|command)\b|\balt ?\+ ?(tab|f4|space|esc)|\bctrl ?\+ ?(alt|esc|shift|[wtnqojhu]\b|f4)|\bf1[12]\b", re.I)
 _ADDS = re.compile(r"\badd to (your |the |my )?(shopping )?(cart|basket|bag)\b", re.I)
 _ADDED = re.compile(r"\b(added to (your |the )?(shopping )?(cart|basket|bag)|(product|item) (was |has been )?added|you have added)\b", re.I)
 _CART_SIGN = re.compile(r"^\W*(view |open |my |shopping |your )*(cart|basket)\W*\d*\W*$", re.I)
@@ -684,6 +685,7 @@ class Progress:
         self._last_spot: dict | None = None  # the element clicked last, kept over a look
         self._added: list[tuple[str, dict]] = []  # (address, button) of what went into the cart
         self._added_held: dict[str, int] = {}
+        self._to_cart = 0  # times the way to the cart was said
         self.box = ""  # what a message box of the browser says that is open now
         self._none_of_kind: tuple[str, str] | None = None  # (kind, name) when no result on screen says the kind
         self._forms: set[str] = set()  # links to pages that a wiki does not have
@@ -830,7 +832,11 @@ class Progress:
 
     def check_keys(self, keys: str) -> str | None:
         """Always: the address bar sends words to a search engine. The year the Golden Gate Bridge opened was
-        read off Google, not Wikipedia (real sites)."""
+        read off Google, not Wikipedia (real sites). And nothing that leaves the page: on an empty tab win+d put away
+        all windows of the user, and win+r opened the box that starts programs."""
+        if _LEAVES_BROWSER.search(keys or ""):
+            return ("not pressed: this key leaves the web page, and your task is done inside it. Use the page itself, or go back with action "
+                    '"key" and keys "alt+left".')
         if (re.match(r"\s*alt ?\+ ?left\b", keys or "", re.I) and self._scrolled_here >= 2 and not self._bottom_reached
                 and self._address and self._address not in self._ends_seen and "end first" not in self._warned
                 and not self._unwritten()):
@@ -838,7 +844,7 @@ class Progress:
             self._warned.add("end first")
             return ("not pressed: you have not seen the end of this page, and links to other parts and other sites mostly "
                     'stand there. Press action "key" with keys "end" first, and go back if it is not there either.')
-        if not _ADDRESS_BAR.match(keys or "") or not self._start_address:
+        if not _ADDRESS_BAR.match(keys or ""):
             return None
         els = self._prev or []
         field = search_field(els, self._title)
@@ -1112,6 +1118,13 @@ class Progress:
             self.next_line = (f"{wrote!r} stands in its field but was not sent, and no button to send it is on this screen. If the page should "
                               'take it, use action "key" with keys "enter" now, before anything else.')
         have, want = cart_quantity(els), wanted_quantity(self._task)
+        if self._added and want and not self._in_cart() and self._to_cart < 4:
+            # one thing only is wanted and it lies in the cart: nine more steps went by on its page (tool shop, iPod)
+            self._to_cart += 1
+            sign = cart_sign(els)
+            self.next_line = ("it is in the cart now. " + ("Do not add it again" + (f"; if the cart does not hold {want}, change the number there" if want > 1 else "")
+                              + ". ") + (f"Open the cart: click [{sign[0]}] {sign[1]!r}." if sign else
+                                         'Open the cart: its sign is at the top right of the page. Use action "key" with keys "ctrl+home" to get there.'))
         if have and want and have[1] != want and self._in_cart():
             self.next_line = self._wrong_quantity(have, want)
 
@@ -1789,7 +1802,6 @@ class Progress:
         if len(recalled) == 1 and recalled[0].count(" (in ") == 1 and not self.next_line:
             # went back and forth between the mail and the empty field (returns, seeds 13 and 15)
             self.next_line = recalled[0] + " Type it there."
-        self._assist(els, address)
         said = self._site_says(els, acts)
         if said:
             last = f"Done: it worked, the site says {said!r}"
@@ -1797,6 +1809,7 @@ class Progress:
             spot = self._last_spot
             if spot and not any(a == self._address and _near(b, spot, 12) for a, b in self._added):
                 self._added.append((self._address, spot))
+        self._assist(els, address)
         self._remember(els)
         self._more_below = bool(window_bottom and not self._bottom_reached and self.cut_off(els, window_bottom))
         if self._compare and table_rows(els) and not self._more_below and self._rows:
