@@ -1985,3 +1985,15 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - **GeoGebra try 2:** the site's search led to a user's page also called "About GeoGebra". The check is not loosened; the link of the
   site itself is now looked for before such a search is typed.
 - Unit tests pass (181).
+- **First look (`19e37d7`, five practice sites, 2 tries): 5/10.** Wikidata 2/2, GeoGebra 2/2, Wikisource 1/2, Redis 0/2, Library of Congress
+  0/2 (still "Service Unavailable" in Firefox). Redis try 2: E82's hint was wrong again, "Redis Cloud | Docs" was named as the page for "the Docs".
+  Wikisource try 1: nothing said that the results stand below the window. Both still to be fixed.
+
+### E85 - Whole jobs instead of "open this page" (tasks only, the agent is unchanged)
+
+- **Why:** Nick asked for real, complete tasks. Most tasks so far end when a page is open.
+- **`jobs` (12):** search, filter, compare over several pages, report. **`jobs_holdout` (8):** the same kinds with other contents, totals only.
+- **`acts` (12):** carts, an order form, a to-do list, a route, calculators, a contact form on a practice site. No accounts: they need a
+  password, which the agent must not make or type. Nothing is paid or posted in public.
+- Each expected answer was looked up on the site or computed first, except the year of birth of Joseph Strauss (Wikipedia refused the script).
+- **Weak checks:** some answers of `acts` can be given without doing the job (pizza, contact form, drop-down). Passes there are looked at by eye.

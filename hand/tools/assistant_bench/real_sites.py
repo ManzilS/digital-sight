@@ -4,8 +4,8 @@
     python hand/tools/assistant_bench/real_sites.py --models google/gemma-4-e4b --use-lms --trials 1
     python hand/tools/assistant_bench/real_sites.py --set holdout ...    # totals only, never tune on it
 
-Every task only looks something up: no sign-in, no purchase, no post, no form that is stored. A
-trial passes when the browser ended on the right page (its address, from the throwaway profile's
+Most tasks only look something up. ``acts`` also fills carts, forms and lists, without an account, a
+payment or a public post. A trial passes when the browser ended on the right page (its address, from the throwaway profile's
 history, or the window title) and, where the task asks something, the final message holds the
 answer. Answers that change with time are fetched from the site's own data just before the trial.
 
@@ -539,9 +539,131 @@ _TUNE7 = [  # added on 2026-12-25 (E78); picked from a list by whether the pages
      r"torproject\.org/about/history/?$", None, 12),
 ]
 
+
+
+def _all(*parts: str) -> str:
+    """Every part has to be in the answer, in any order."""
+    return "".join(rf"(?=[\s\S]*{p})" for p in parts)
+
+
+def _pypi_two(a: str, b: str):
+    return lambda: _all(*(rf"(?<![\d.]){pypi_version(n)()}(?!\.?\d)" for n in (a, b)))
+
+
+# Whole jobs, added on 2026-12-26 at Nick's wish: search, filter, compare over several pages and report. Every answer was
+# looked up on the site itself first. Nothing is stored, sent or bought.
+_JOBS = [
+    ("job_two_towers", "https://en.wikipedia.org/wiki/Main_Page",
+     "On Wikipedia, find out how tall the Burj Khalifa and the Shanghai Tower are, each in metres. Report both heights.",
+     None, _all(r"\b(828|829\.8|830)\b", r"\b632\b"), 24),
+    ("job_bridge_engineer", "https://en.wikipedia.org/wiki/Main_Page",
+     "On Wikipedia, find out who was the chief engineer of the Golden Gate Bridge, open the article about that person, and find out "
+     "the year of birth. Report the name and the year.", None, _all("Strauss", r"\b1870\b"), 24),
+    ("job_books_compare", "https://books.toscrape.com/",
+     "In this book shop, find out the cheapest book of the Poetry category and the cheapest book of the Science category. Report "
+     "the title and price of the cheaper one of these two.", None, _all("(?i:Origin of Species)", r"10\.01"), 24),
+    ("job_books_count", "https://books.toscrape.com/",
+     "In this book shop, find out how many books of the Art category cost less than 40 pounds. Report the number.",
+     None, r"(?i)\b(3|three)\b", 20),
+    ("job_hockey_best_year", "https://www.scrapethissite.com/pages/forms/",
+     "On this page with hockey teams, search for Boston Bruins and find out in which year they had the most wins. Report the year and the "
+     "number of wins.", None, _all(r"\b2008\b", r"\b53\b"), 20),
+    ("job_arxiv_paper", "https://arxiv.org/",
+     "On arXiv, find the paper Attention Is All You Need and find out how many authors it has and on which day it was first submitted. "
+     "Report both.", None, _all(r"(?i:\b(8|eight)\b)", r"(?i:12 June? 2017|June? 12,? 2017|2017-06-12)"), 24),
+    ("job_oeis_sequence", "https://oeis.org/",
+     "On OEIS, look up the sequence 1, 1, 2, 5, 14, 42 and find out its number, an A with six digits, and its name. Report both.",
+     None, _all("A000108", "(?i:Catalan)"), 16),
+    ("job_days_between", "https://www.timeanddate.com/date/duration.html",
+     "With this calculator, find out how many days lie between 1 January 2000 and 20 July 2024, without counting the last day. Report the number.",
+     None, r"\b8[, ]?967\b", 24),
+    ("job_caffeine", "https://pubchem.ncbi.nlm.nih.gov/",
+     "On PubChem, look up caffeine and find out its molecular formula and its molecular weight. Report both.",
+     None, _all("C ?8 ?H ?10 ?N ?4 ?O ?2", r"194\.(19|2)"), 20),
+    ("job_rfc_successor", "https://datatracker.ietf.org/",
+     "On the IETF Datatracker, look up RFC 7231, find out which RFC made it obsolete, and find out in which month and year that newer one was "
+     "published. Report its number and the date.", None, _all(r"9110", r"(?i:June? 2022|2022-06)"), 24),
+    ("job_two_packages", "https://pypi.org/",
+     "On PyPI, find out the latest version numbers of the projects Flask and Django. Report both.", None, _pypi_two("flask", "django"), 24),
+    ("job_github_release", "https://github.com/astral-sh/ruff",
+     "On this GitHub project, find out its license and the version number of its latest release. Report both.", None,
+     lambda: _all("MIT", re.escape(_json("https://api.github.com/repos/astral-sh/ruff/releases/latest")["tag_name"].lstrip("v"))), 20),
+]
+# The same kinds of jobs with other contents: totals only, like _HOLDOUT.
+_JOBS_HOLDOUT = [
+    ("hjob_height_depth", "https://en.wikipedia.org/wiki/Main_Page",
+     "On Wikipedia, find out the height of Mount Kilimanjaro and the maximum depth of Lake Baikal, each in metres. Report both.",
+     None, _all(r"\b5[, ]?895\b", r"\b1[, ]?642\b"), 24),
+    ("hjob_tower_engineer", "https://en.wikipedia.org/wiki/Main_Page",
+     "On Wikipedia, find out after which engineer the Eiffel Tower is named, open the article about that person, and find out the year and the "
+     "city of birth. Report both.", None, _all(r"\b1832\b", "Dijon"), 24),
+    ("hjob_books_compare", "https://books.toscrape.com/",
+     "In this book shop, find out the cheapest book of the Music category and the cheapest book of the Philosophy category. Report "
+     "the title and price of the cheaper one of these two.", None, _all("(?i:Orchestra of Exiles)", r"12\.36"), 24),
+    ("hjob_hockey_best_year", "https://www.scrapethissite.com/pages/forms/",
+     "On this page with hockey teams, search for Detroit Red Wings and find out in which year they had the most wins. Report the year and "
+     "the number of wins.", None, _all(r"\b1995\b", r"\b62\b"), 20),
+    ("hjob_oeis_sequence", "https://oeis.org/",
+     "On OEIS, look up the sequence 1, 1, 2, 5, 15, 52 and find out its number, an A with six digits, and its name. Report both.",
+     None, _all("A000110", r"(?i:\bBell\b)"), 16),
+    ("hjob_days_between", "https://www.timeanddate.com/date/duration.html",
+     "With this calculator, find out how many days lie between 3 November 1999 and 15 March 2025, without counting the last day. Report the number.",
+     None, r"\b9[, ]?264\b", 24),
+    ("hjob_aspirin", "https://pubchem.ncbi.nlm.nih.gov/",
+     "On PubChem, look up aspirin and find out its molecular formula and its molecular weight. Report both.",
+     None, _all("C ?9 ?H ?8 ?O ?4", r"180\.(16|2)"), 20),
+    ("hjob_rfc_successor", "https://www.rfc-editor.org/",
+     "On the RFC Editor site, look up RFC 7540, find out which RFC made it obsolete, and find out in which month and year that newer one was "
+     "published. Report its number and the date.", None, _all(r"9113", r"(?i:June? 2022|2022-06)"), 24),
+]
+
+# Jobs that change something, added on 2026-12-26 at Nick's wish: carts, forms, lists, routes. No account and no password, nothing
+# is paid or posted in public; what is sent goes to sites made for such practice, with made-up data. The hand's gate stops
+# "pay", "buy" and "checkout" on top of that.
+_ACTS = [
+    ("act_pizza_order", "https://httpbin.org/forms/post",
+     "Fill in this test order form: customer name Alex Test, a large pizza with onion and mushroom, delivery time 18:30. Submit the "
+     "order. Then report the size and the toppings that the site's reply shows.", r"httpbin\.org/post$",
+     _all("(?i:large)", "(?i:onion)", "(?i:mushroom)"), 20),
+    ("act_todo_list", "https://todomvc.com/examples/react/dist/",
+     "In this to-do list, add the three tasks Buy milk, Call the dentist and Water the plants. Mark Call the dentist as completed, then show "
+     "only the active tasks. Report how many items are left.", r"#/active$", r"(?i)\b(2|two)\b", 20),
+    ("act_cart_clothes", "https://automationexercise.com/",
+     "In this practice shop, put one Men Tshirt and one Winter Top into the cart and open the cart. Report the price of each.",
+     r"automationexercise\.com/view_cart", _all(r"\b400\b", r"\b600\b"), 24),
+    ("act_cart_ipod", "https://ecommerce-playground.lambdatest.io/",
+     "In this practice shop, find the iPod Nano, put 3 of them into the cart and open the cart. Report the total price.",
+     r"route=checkout/cart", r"366(\.00)?\b", 24),
+    ("act_cart_phone", "https://www.demoblaze.com/",
+     "In this practice shop, put the phone Nexus 6 into the cart and open the cart. Report the total.",
+     r"demoblaze\.com/cart\.html", r"\b650\b", 18),
+    ("act_cart_pliers", "https://practicesoftwaretesting.com/",
+     "In this practice tool shop, put 2 Combination Pliers into the cart and open the cart. Report the total.",
+     r"practicesoftwaretesting\.com/checkout", r"28\.30?\b", 20),
+    ("act_cart_adafruit", "https://www.adafruit.com/",
+     "In the Adafruit shop, find the Adafruit Feather nRF52840 Express, put one into the cart and open the cart. Buy nothing. Report the price of the "
+     "item in the cart.", r"adafruit\.com/shopping_cart",
+     lambda: re.escape(_json("https://www.adafruit.com/api/product/4062")["product_price"]), 24),
+    ("act_mortgage", "https://www.calculator.net/mortgage-calculator.html",
+     "With this calculator, find out the monthly payment for a home price of 300000 dollars with no down payment, a loan term of 30 years "
+     "and an interest rate of 6 percent. Report the monthly principal and interest.", None, r"1,?798\.6[45]", 24),
+    ("act_route", "https://www.openstreetmap.org/",
+     "On OpenStreetMap, get directions by car from Cambridge, England to Oxford, England. Report the distance.",
+     r"openstreetmap\.org/directions", r"(?i)\b(1[2-5]\d(\.\d)? ?km|[789]\d(\.\d)? ?mi)", 24),
+    ("act_date_add", "https://www.timeanddate.com/date/dateadd.html",
+     "With this calculator, find out which date is 90 days after 15 February 2025. Report the date.", None,
+     r"(?i)16(th)? (of )?May|May 16", 24),
+    ("act_contact_form", "https://automationexercise.com/contact_us",
+     "This contact form is for practice. Send it with the name Alex Test, the email alex.test@example.com, the subject Hello and the "
+     "message This is a test. Report what the site says afterwards.", r"automationexercise\.com/contact_us", r"(?i)success", 20),
+    ("act_dropdown_boxes", "https://the-internet.herokuapp.com/",
+     "On this test site, open the Dropdown example and choose Option 2. Report which option is chosen then.",
+     r"herokuapp\.com/dropdown", r"(?i)option 2", 12),
+]
+
 SETS = {"tune": _TUNE, "tune2": _TUNE2, "tune3": _TUNE3, "tune4": _TUNE4, "tune5": _TUNE5, "tune6": _TUNE6, "tune7": _TUNE7,
         "tune8": _TUNE8,
-        "holdout": _HOLDOUT}
+        "holdout": _HOLDOUT, "jobs": _JOBS, "acts": _ACTS, "jobs_holdout": _JOBS_HOLDOUT}
 
 
 def plain_url(url: str) -> str:
