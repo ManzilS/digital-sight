@@ -921,7 +921,7 @@ class Progress:
         self._done_held.add(why[0])
         return "not done yet: " + why[1]
 
-    def _is_wanted(self) -> bool:
+    def _is_wanted(self, els: list[dict]) -> bool:
         """Title or end of the address say the name of the page to open, and the start page's title did not. Kotlin's
         documentation was open and seven more things were clicked."""
         def alike(stems: set[str]) -> set[str]:
@@ -934,6 +934,25 @@ class Progress:
         want = alike(_page_stems(wanted_page(self._task))) - alike(set(_stems(self._start_title)))
         return bool(want) and (want <= alike(set(_page_stems(self._title)))
                                or want <= alike(path_words("x/" + path.rpartition("/")[2]) if "/" in path else set()))
+
+    def _named_link(self, els: list[dict]) -> tuple[int, str] | None:
+        """The page to open has its own link here and this page has another name: "Principles, countries, history" was
+        taken for "History of the EU", which stood in its menu (europa.eu)."""
+        want = _words(re.sub(r"^the ", "", wanted_page(self._task), flags=re.I))
+        if len(want.split()) < 2 or want in _words(self._title) or want in _words(self._opened or ""):
+            return None
+        if not _page_stems(self._title) - _page_stems(want) - set(_stems(self._start_title)) or f"link {self._address}" in self._warned:
+            return None
+        return next(((i, _name(e)) for i, e in enumerate(els, 1)
+                     if e.get("role") in ("Button", "TextLabel") and _words(_name(e)) == want), None)
+
+    def link_to_find(self, els: list[dict]) -> str:
+        """The word in the link to the page the task asks for by name, when the page was scrolled once and does not show it."""
+        want = wanted_page(self._task)
+        word = "About" if re.match(r"About\b", want) else want if re.fullmatch(r"[A-Z][a-z]{3,}", want) else ""
+        if not word or self._scrolled_here < 1 or any(_key(_name(e)) in (_key(want), _key(word)) for e in _real(els)):
+            return ""
+        return word
 
     def _unwritten(self) -> str:
         """A wiki offers to write a page it does not have; that was taken for the page itself (Wikisource)."""
@@ -1342,6 +1361,7 @@ class Progress:
             # the title of git-scm.com stays "Git" on every page; its address says "about"
             site = set(_stems(re.sub(r"[-.]", " ", self._address.partition("/")[0])))
             by_address = (path_words(self._address) - path_words(self._start_address) - site) & _page_stems(self._task)
+            better = self._named_link(els)
             # "I am on a product page and must return": the cheapest book was open (real sites, books)
             picked = (self._bottom_reached_with and set(_stems(self._title)) & set(_stems(self._bottom_reached_with)))
             if picked and self._cheapest_named:
@@ -1351,7 +1371,11 @@ class Progress:
                 self.next_line = self._unwritten()
                 if acts and acts[-1][0] == "click" and acts[-1][1]:
                     self._forms.add(_key(acts[-1][1]))
-            elif self._is_wanted():
+            elif better:
+                self._warned.add(f"link {self._address}")
+                self.next_line = (f"this page is not yet the one your task asks for: [{better[0]}] {better[1]!r} leads there. "
+                                  "Click it.")
+            elif self._is_wanted(els):
                 self.next_line = self.next_line or (
                     f"you are now on the page {self._title.rsplit(' — ', 1)[0]!r} at {self._address!r}. That is the page your "
                     f"task asks for ({wanted_page(self._task)!r}). Your task is finished: reply done now and open nothing further.")

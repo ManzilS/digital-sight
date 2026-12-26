@@ -162,6 +162,7 @@ fn click_of(e: &UiElement, env: &ObservationEnvelope, timeout_ms: u64) -> ActReq
             rev: Some(RevRef::from(&env.revision)),
             region: e.region.clone(),
             part: None,
+            in_place: false,
             bounds: Some(e.bounds),
             role: None,
         }),

@@ -1351,3 +1351,35 @@ def test_a_name_far_down_a_list_is_looked_for():
     last = [*pages[3], el("TextLabel", "Extensions to 'ggplot2'", 200, 600)]
     p.look(last, title="Packages", address="cran.r-project.org/list.html")
     assert 'keys "enter"' in p.next_line
+
+
+def test_the_link_to_the_page_asked_for_goes_before_a_page_with_a_like_name():
+    task = "On the site of the European Union, open the page about the history of the EU."
+    p = Progress(task)
+    home = [el("Button", "Principles, countries, history", 100, 240), el("Button", "News and events", 800, 240)]
+    p.look(home, title="Your gateway to the EU | European Union", address="european-union.europa.eu/index_en")
+    p.acted("click", "Principles, countries, history", "Done")
+    menu = [*home, el("TextLabel", "History of the EU", 325, 467)]
+    p.look(menu, title="Principles, countries, history | European Union", address="european-union.europa.eu/principles-countries-history_en")
+    assert "[3] 'History of the EU' leads there" in p.next_line
+    p.acted("click", "History of the EU", "Done")
+    p.look(menu, title="History of the EU | European Union", address="european-union.europa.eu/principles-countries-history/history-eu_en")
+    assert "leads there" not in p.next_line
+
+
+def test_a_link_is_looked_for_when_a_scrolled_page_does_not_show_it():
+    def scrolled(task, *names):
+        p = Progress(task)
+        for i in range(2):
+            els = [el("Page", "(document body)", 0, 90), *[el("Button", f"{n}{i}", 20, 200 + 40 * k) for k, n in enumerate("abcd")],
+                   *[el("Button", n, 300, 200 + 40 * k) for k, n in enumerate(names)]]
+            p.look(els, title="Home", address="www.example.org")
+            if i == 0:
+                assert p.link_to_find(els) == ""
+                p.acted("scroll", "(document body)", "Done", -5)
+        return p.link_to_find(els)
+
+    assert scrolled("On the GeoGebra site, open the page About GeoGebra.") == "About"
+    assert scrolled("On the Redis site, open the Docs.") == "Docs"
+    assert scrolled("On the Redis site, open the Docs.", "Docs") == ""
+    assert scrolled("On the site of the Science Museum, open the page about visiting.") == ""

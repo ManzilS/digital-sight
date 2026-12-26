@@ -491,13 +491,14 @@ impl Hand {
                 // "Select": trust them only if the label is the only one, or still in its place.
                 let placed = t.rev == Some(rev_of(env))
                     || t.bounds.is_none_or(|b| center_in(&el.bounds, &b))
-                    || t.label.as_deref().is_some_and(|l| {
-                        env.elements
-                            .iter()
-                            .filter(|e| labels_match(e.label.as_deref(), l))
-                            .count()
-                            == 1
-                    });
+                    || !t.in_place
+                        && t.label.as_deref().is_some_and(|l| {
+                            env.elements
+                                .iter()
+                                .filter(|e| labels_match(e.label.as_deref(), l))
+                                .count()
+                                == 1
+                        });
                 if same && role_ok && placed {
                     let mut el = el.clone();
                     if let Some(kind) = t.part {
@@ -556,6 +557,10 @@ impl Hand {
         let mut candidates = answer.candidates;
         if let Some(region) = &t.region {
             candidates.retain(|c| c.region.as_deref() == Some(region.as_str()));
+        }
+        if t.in_place {
+            let place = t.bounds.map(|b| grow(&b, SAME_PLACE));
+            candidates.retain(|c| place.is_some_and(|p| center_in(&c.bounds, &p)));
         }
         if candidates.len() > 1 {
             // The same label elsewhere on screen: keep the ones still where the agent saw it.

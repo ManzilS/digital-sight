@@ -563,3 +563,26 @@ fn bounds_only_target_resolves_on_current_rev_and_is_stale_on_old_rev() {
     assert_eq!(r_stale.status, ActStatus::Stale);
     assert!(sent_stale.is_empty());
 }
+
+#[test]
+fn in_place_never_takes_the_same_name_elsewhere() {
+    // a new frame, the id gone; the only "Menu" left is the browser's own
+    let at = |x: f32| {
+        let eye = one(vec![button("t1:9", "Menu", x, 10.0)]);
+        let mut req = click("t1:1", "Menu");
+        let t = req.target.as_mut().unwrap();
+        t.bounds = Some(BoundingBox {
+            x: 400.0,
+            y: 10.0,
+            width: 100.0,
+            height: 20.0,
+        });
+        t.in_place = true;
+        act_on(&eye, req)
+    };
+    let (r, sent, _) = at(900.0);
+    assert_eq!(r.status, ActStatus::TargetLost);
+    assert!(sent.is_empty());
+    let (r, sent, _) = at(404.0);
+    assert!(!sent.is_empty(), "{}", r.detail);
+}

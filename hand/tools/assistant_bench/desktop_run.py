@@ -269,8 +269,8 @@ _BROWSER_HAS_IT = re.compile(r"\W*(menu|open (application )?menu|close|back|forw
 
 
 def by_place(e: dict) -> bool:
-    """The click goes to the place, not to whatever has this name now."""
-    return bool(e.get("_synthetic") or not e.get("id") or _BROWSER_HAS_IT.match(e.get("label") or ""))
+    """The click goes to the place alone: the hand cannot look this one up again."""
+    return bool(e.get("_synthetic") or not e.get("id"))
 
 
 def browser_menu_open(els: list[dict]) -> bool:
@@ -282,7 +282,7 @@ def target_of(e: dict, rev: dict) -> dict:
     if by_place(e):
         return {"bounds": e["bounds"], "rev": rev}
     return {"id": e["id"], "label": e.get("label"), "role": e.get("role"), "bounds": e["bounds"],
-            "region": e.get("region"), "rev": rev}
+            "region": e.get("region"), "rev": rev, "in_place": bool(_BROWSER_HAS_IT.match(e.get("label") or ""))}
 
 
 def typed_in(wb, rig, words: str, box: dict | None) -> bool:
@@ -317,7 +317,7 @@ def search_bar_open(els: list[dict], words: str) -> bool:
                and (e["bounds"]["x"] <= 260) for e in els)
 
 
-def find_link(rig, guard: str, words: str, times: int = 1) -> str:
+def find_link(rig, guard: str, words: str, times: int = 1, again: int = 2) -> str:
     """Firefox's search in links only (the key '): of 242 places with "ggplot2" on CRAN's list 4 are links, the package
     itself first. Returns the address of the link found and leaves it with the focus."""
     for _ in range(6):
@@ -335,6 +335,10 @@ def find_link(rig, guard: str, words: str, times: int = 1) -> str:
     missing = any(re.search(r"phrase not f", e.get("label") or "", re.I) for e in look_at(rig)["elements"])
     rig.act({"do": "key", "keys": "esc", "timeout_ms": 3000, "window": guard})
     time.sleep(0.4)
+    if missing and again:
+        # the part of the list with this name was not there yet (cran.r-project.org)
+        time.sleep(3.0)
+        return find_link(rig, guard, words, times, again - 1)
     return "" if missing else shown_link(rig.observe())
 
 
@@ -602,6 +606,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     address = ""  # what the address bar said at the last look
     typed: tuple[str, dict] | None = None  # words in a search field that were not sent yet, and where
     finds: dict[tuple[str, str], int] = {}  # (address, words) -> how often they were looked for in the page
+    linked: dict[tuple[str, str], int] = {}  # the same, how often their own link was found
+    refused: dict[tuple[str, str], int] = {}  # (address, name) -> clicks not sent
     dead: dict[str, int] = {}  # label -> clicks in a row that had no effect, for mark_dead_clicks
     lifeless: tuple[str, int] = ("", 0)  # (window title, clicks without effect in what looks like a popup)
     try:
@@ -782,7 +788,23 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     progress.scrolled_back(els)
                 rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
                 far = progress.far_down(els) if live and a == "scroll" else None
-                if far and not finds.get((address, far[1].lower())):
+                known = progress.link_to_find(els) if live and a == "scroll" and not far else ""
+                if known and not finds.get((address, "'" + known)):
+                    # the foot of the page has it, or a menu that was not opened (geogebra.org, redis.io)
+                    finds[(address, "'" + known)] = 1
+                    wb.focus_window(hwnd)
+                    link = find_link(rig, guard, known, again=0)
+                    entry["looked_for_link"] = [known, link]
+                    if link_is(known, link):
+                        entry["hand_status"] = "Done"
+                        last = f"Done: looked for {known!r} in the page and found its link"
+                        history.append(f"look for {known!r} in the page -> found")
+                        progress.acted("scroll", known, "Done", -5)
+                        progress.found(known, link, exact=True)
+                        run["actions"].append(entry)
+                        log(entry)
+                        break
+                if far and not linked.get((address, far[1].lower())) and finds.get((address, far[1].lower()), 0) < 4:
                     # sixteen screens down an index of 20,000 names, in a list by the alphabet (cran.r-project.org)
                     a, n = "type", far[0]
                     act_item = {"action": "type", "element": n, "text": far[1]}
@@ -828,8 +850,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     if e.get("_synthetic") or live and by_place(e) or a == "type" and field_box(e) != e["bounds"]:
                         req["target"] = {"bounds": field_box(e) if a == "type" else e["bounds"], "rev": rev}
                     else:
-                        req["target"] = {"id": e["id"], "label": e["label"], "role": e["role"],
-                                         "bounds": e["bounds"], "region": e.get("region"), "rev": rev}
+                        # a place alone was refused 18 times in one run: slideshows and videos never stand still
+                        req["target"] = target_of(e, rev)
                 elif a in ("click", "double_click", "right_click", "hover", "drag"):
                     run["invalid"] += 1
                     last = f"element {n!r} not in list"
@@ -865,7 +887,9 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         finds[key] = finds.get(key, 0) + 1
                         before = shown_link(rig.observe())
                         # a name of one word: its link, if the page has one
-                        link = find_link(rig, guard, words, finds[key]) if re.fullmatch(r"[\w.-]{3,}", words) else ""
+                        link = find_link(rig, guard, words, linked.get(key, 0) + 1) if re.fullmatch(r"[\w.-]{3,}", words) else ""
+                        if link_is(words, link):
+                            linked[key] = linked.get(key, 0) + 1
                         there = link_is(words, link) or find_in_page(rig, guard, words, finds[key])
                         entry["found_link"] = link
                         entry["found_in_page"] = there
@@ -914,6 +938,15 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     kept_values += 1
                     wait, why = (f"not clicked: {e.get('label')!r} is already chosen here, a click would only open "
                                  "its list again. Go on with the next part of the task."), "already chosen"
+                if wait and a == "click" and live and why != "gives consent":
+                    key = (address, (e or {}).get("label") or "")
+                    refused[key] = refused.get(key, 0) + 1
+                    if refused[key] >= 3:
+                        # asked for nine times in a row, with the results just below the window (Wikisource)
+                        entry["scrolled_instead_of"], entry["label"] = key[1], None
+                        a, n, e, wait = "scroll", None, None, None
+                        act_item = {"action": "scroll", "amount": -5}
+                        req = {"do": "scroll", "timeout_ms": 3000, "window": guard}
                 if wait:
                     last = wait
                     entry["held"] = True

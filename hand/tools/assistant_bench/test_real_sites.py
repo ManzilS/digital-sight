@@ -134,7 +134,8 @@ def test_a_name_the_browser_has_too_is_clicked_by_its_place():
     def el(label, y=300):
         return {"id": "e1", "role": "Button", "label": label, "bounds": {"x": 5, "y": y, "width": 40, "height": 20}}
 
-    assert "label" not in desktop_run.target_of(el("Menu"), {"epoch": 1})
+    menu = desktop_run.target_of(el("Menu"), {"epoch": 1})
+    assert menu["in_place"] and menu["label"] == "Menu" and menu["id"] == "e1"
     assert desktop_run.target_of(el("Menu of the day"), {"epoch": 1})["label"] == "Menu of the day"
     assert desktop_run.browser_menu_open([el("New Private Window"), el("Passwords")])
     assert not desktop_run.browser_menu_open([el("Passwords"), el("Menu")])

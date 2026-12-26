@@ -1944,3 +1944,26 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - CRAN try 2: the page was still loading and Firefox did not say so. The search is now repeated until its bar is there (six times at most).
 - Wikisource try 2: the link to the missing page was clicked six times. It is held every time now, with the shorter words to search for.
 - Unit tests pass (176).
+- **Result (`7f73ea6`, gemma-4-e4b, 2 tries): tune8 78/88 (79/88 in E81), tune7 76/78 (73/78), tune6 35/40 (34/40), tune5 37/40 (36/40),
+  held out 15/20 (15/20).** The four practice sets together 226/244 against 222/244: within chance, and no gain on unseen sites.
+  Of the ten sites of the first look, CRAN and Wikisource are back at 0/2.
+- **Harm done by the last change (clicks by place only):** the hand refuses a place without a name as soon as the picture is a newer one.
+  "Menu", "Search" and one "How-to" were refused 19 times on tune8 and tune6 (none in the runs before), on Science Museum, Crossref,
+  Redis, Library of Congress and Helm. Science Museum fell from 2/2 to 0/2. Fixed in E83.
+- Firefox's own menu was not seen open in these practice runs. Buttons that give full consent: not found in a search of the names clicked.
+
+### E83 - A name is clicked only where it was seen (hand); the page's own link goes before a like page; links looked for (harness)
+
+- **Hand:** a target can say `in_place`: it is looked up by name again on a moving page, but only a control at the place where it was seen
+  will do, also when it is the only one of that name. Used for all names that Firefox's controls have too. Replaces the clicks by place.
+- **European Union 0/2, caused by E82's hint:** "Principles, countries, history" was named as the page asked for ("the history of the EU").
+  When a link with the wanted page's whole name is on screen and the title is another one, that link is named instead, once per page.
+- **CRAN:** the search in links came before the list was loaded and found nothing, the plain search stopped at "Add to 'ggplot2'", and
+  that one search barred all later ones: twelve scrolls. The search in links is repeated when it finds nothing, and up to four
+  searches are allowed until the link itself was found.
+- **Wikisource:** the held link was asked for nine times, with the results just below the window. The third refusal of the same
+  click now scrolls instead. Consent buttons are left out of this: they stay refused.
+- **GeoGebra, Redis, Library of Congress:** when the task names a page "About ..." or one word ("Docs") and the page was scrolled once
+  without showing it, that word is looked for in links; only a link whose address has it as a part of its own counts.
+- Not fixed: Helm (goes to "How-to" instead of "Introduction"), Wikidata (another item of the same name), ORCID (human check, not touched).
+- Unit tests pass (178 Python, hand's Rust tests).

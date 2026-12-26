@@ -65,6 +65,10 @@ pub struct TargetRef {
     /// element, the one still at this place is used.
     #[serde(default)]
     pub bounds: Option<BoundingBox>,
+    /// Only an element at `bounds` will do, also when it is the only one of this name: another
+    /// window's own control can have the same name ("Menu").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_place: bool,
     /// Expected element role, forwarded as `role_hint` on re-query and checked on cached-id reuse.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<sight_core::ElementRole>,
