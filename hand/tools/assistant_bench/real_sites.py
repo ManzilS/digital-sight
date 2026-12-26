@@ -652,7 +652,7 @@ _ACTS = [
      r"openstreetmap\.org/directions", r"(?i)\b(1[2-5]\d(\.\d)? ?km|[789]\d(\.\d)? ?mi)", 24),
     ("act_date_add", "https://www.timeanddate.com/date/dateadd.html",
      "With this calculator, find out which date is 90 days after 15 February 2025. Report the date.", None,
-     r"(?i)16(th)? (of )?May|May 16", 24),
+     r"(?i)\b(16(th)? (of )?May|May 16(th)?),? 2025\b", 24),
     ("act_contact_form", "https://automationexercise.com/contact_us",
      "This contact form is for practice. Send it with the name Alex Test, the email alex.test@example.com, the subject Hello and the "
      "message This is a test. Report what the site says afterwards.", r"automationexercise\.com/contact_us", r"(?i)success", 20),
@@ -713,12 +713,14 @@ def main() -> None:
     ap.add_argument("--trials", type=int, default=1)
     ap.add_argument("--filter", default="")
     ap.add_argument("--use-lms", action="store_true")
+    ap.add_argument("--plan", action="store_true", help="ask for a plan of goals with checks first (E88)")
+    ap.add_argument("--planner", default="", help="another model that makes the plan, e.g. nanogpt:<model>; implies --plan")
     args = ap.parse_args()
     import desktop_run
 
     wb = bench.wb
     rows = [r for r in SETS[args.set] if args.filter in r[0]]
-    out = RESULTS_DIR / f"{dt.datetime.now():%Y-%m-%d_%H%M}_{args.set}"
+    out = RESULTS_DIR / f"{dt.datetime.now():%Y-%m-%d_%H%M}_{args.set}{'_plan' if args.plan or args.planner else ''}"
     (out / "transcripts").mkdir(parents=True, exist_ok=True)
     rig = wb.Rig(out, gate_mode=GUARDED)
     results: dict[str, list[dict]] = {}
@@ -728,6 +730,7 @@ def main() -> None:
             if args.use_lms and not bench.is_cloud_ref(key):
                 wb.lms("unload", "--all")
                 wb.lms("load", key, "--context-length", "8192", "--yes")
+            planner = wb.Model(args.planner, max_tokens=1500) if args.planner else model if args.plan else None
             runs = results.setdefault(key, [])
             with open(out / "transcripts" / f"{bench.safe_filename(key)}.jsonl", "w", encoding="utf-8") as tf:
                 def log(obj: dict) -> None:
@@ -742,7 +745,7 @@ def main() -> None:
                         try:
                             res = desktop_run.run_task_desktop(
                                 wb, rig, None, model, build(row), log,
-                                out / "frames" / bench.safe_filename(key), trial)
+                                out / "frames" / bench.safe_filename(key), trial, planner=planner)
                         except wb.ScreenBlocked:
                             raise
                         except Exception as exc:
@@ -759,7 +762,7 @@ def main() -> None:
     finally:
         rig.stop()
         (out / "results.json").write_text(json.dumps(
-            {"set": args.set, "trials": args.trials, "commit": bench._git_commit(), "results": results},
+            {"set": args.set, "plan": args.planner or args.plan, "trials": args.trials, "commit": bench._git_commit(), "results": results},
             indent=1), encoding="utf-8")
 
 

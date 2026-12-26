@@ -367,6 +367,7 @@ class Rig:
 
 sys.path.insert(0, str(ROOT / "tools" / "sight_agent"))
 from llm_providers import is_cloud_ref, resolve, response_text, response_usage, safe_filename  # noqa: E402
+from plan import PLAN_SCHEMA, PLAN_SYSTEM, Plan  # noqa: E402, F401  (for desktop_run.py)
 from progress import (  # noqa: E402, F401  (for desktop_run.py)
     Progress,
     find_row,
@@ -430,6 +431,9 @@ SCHEMA = {
     "required": ["thought", "actions"],
     "additionalProperties": False,
 }
+# with a plan (E88) the model also says whether the plan's current step is reached
+PLANNED_SCHEMA = {**SCHEMA, "properties": {"goal_done": {"type": "boolean"}, **SCHEMA["properties"]},
+                  "required": ["goal_done", *SCHEMA["required"]]}
 
 
 class Model:
@@ -443,9 +447,17 @@ class Model:
         self.no_think = "qwen3" in self.model_id.lower()
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "cost": 0.0, "calls": 0}
 
-    def ask(self, user: str, gate_mode: str = "strict") -> tuple[dict | None, str, float]:
+    def ask(self, user: str, gate_mode: str = "strict", planned: bool = False) -> tuple[dict | None, str, float]:
+        content, took = self._chat(build_system_prompt(gate_mode), user, PLANNED_SCHEMA if planned else SCHEMA)
+        return (None if content.startswith("HTTP ") else parse_reply(content)), content, took
+
+    def ask_plan(self, user: str) -> tuple[str, float]:
+        """The whole plan at once (E88): the raw reply and its seconds."""
+        return self._chat(PLAN_SYSTEM, user, PLAN_SCHEMA)
+
+    def _chat(self, system: str, user: str, schema: dict) -> tuple[str, float]:
         msgs = [
-            {"role": "system", "content": build_system_prompt(gate_mode)},
+            {"role": "system", "content": system},
             {"role": "user", "content": user + (" /no_think" if self.no_think else "")},
         ]
         body = {
@@ -458,23 +470,22 @@ class Model:
         if self.use_schema:
             body["response_format"] = {
                 "type": "json_schema",
-                "json_schema": {"name": "action", "strict": True, "schema": SCHEMA},
+                "json_schema": {"name": "action", "strict": True, "schema": schema},
             }
         t = time.time()
         status, resp = self.endpoint.chat(body, timeout=600)
         if status != 200 and self.use_schema:
             self.use_schema = False
-            return self.ask(user, gate_mode=gate_mode)
+            return self._chat(system, user, schema)
         took = time.time() - t
         if status != 200:
-            return None, f"HTTP {status}: {str(resp)[:200]}", took
+            return f"HTTP {status}: {str(resp)[:200]}", took
         u = response_usage(resp)
         self.usage["calls"] += 1
         for k in ("prompt_tokens", "completion_tokens"):
             self.usage[k] += int(u.get(k) or 0)
         self.usage["cost"] += float(u.get("cost") or 0.0)
-        content = response_text(resp)
-        return parse_reply(content), content, took
+        return response_text(resp), took
 
 
 TASKS = [

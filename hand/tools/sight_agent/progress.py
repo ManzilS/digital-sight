@@ -316,6 +316,11 @@ _UNSURE = re.compile(r"\b(assum(e|ed|ing)|does(n't| not) match|not (visible|show
                      r"(does|do|did) not (contain|show|list|have)|appears to be missing|unclear|I will use this data)\b", re.I)
 _SEARCH_FOR = re.compile(r"\bsearch for ([A-Z][\w'-]*(?: [A-Z][\w'-]*)*)")
 _PUT_IN_CART = re.compile(r"\b(?:put|add) (.{3,80}?) (?:in|into|to) the (?:cart|basket)\b", re.I)
+_ADDS = re.compile(r"\badd to (your |the |my )?(shopping )?(cart|basket|bag)\b", re.I)
+_ADDED = re.compile(r"\b(added to (your |the )?(shopping )?(cart|basket|bag)|(product|item) (was |has been )?added|you have added)\b", re.I)
+_CART_SIGN = re.compile(r"^\W*(view |open |my |shopping |your )*(cart|basket)\W*\d*\W*$", re.I)
+_SENDS_WORDS = re.compile(r"^\W*(add|go|ok|next|search|sign|log|post|create|update)\b", re.I)
+_NUMBERS = {w: i for i, w in enumerate("one two three four five six seven eight nine ten".split(), 1)} | {"a": 1, "an": 1}
 _INSTALL = re.compile(r"^\W*(continue to install(ation)?|install|add (to firefox|extension)|allow( and install)?|download( now)?|add)\W*$", re.I)
 _ADDON = re.compile(r"\b(add-?ons?|browser extension|(this|the|install\w*|add) (\w+ ){0,5}extension)\b", re.I)
 # a second press of these does something
@@ -583,6 +588,32 @@ def new_messages(prev: list[dict], cur: list[dict]) -> list[str]:
     return out
 
 
+def cart_sign(els: list[dict]) -> tuple[int, str] | None:
+    """What opens the cart: its name, or the small number on its sign at the top right."""
+    middle = max((e["bounds"]["x"] + e["bounds"]["width"] for e in els), default=0) / 2
+    named = [(i, _name(e)) for i, e in enumerate(els, 1) if e.get("role") in ("Button", "Icon", "Link") and _CART_SIGN.match(_name(e))]
+    badge = [(i, _name(e)) for i, e in enumerate(els, 1) if e.get("role") in ("Button", "Icon") and e["bounds"]["y"] < 260
+             and e["bounds"]["x"] > middle and re.fullmatch(r"\d{1,2}", _name(e))]
+    return (named or badge or [None])[0]
+
+
+def wanted_quantity(task: str) -> int | None:
+    """How many of one thing go into the cart; None when the task names several things."""
+    put = _PUT_IN_CART.search(task)
+    if not put or re.search(r"\band\b|,", put[1]):
+        return None
+    first = put[1].split()[0].lower()
+    return int(first) if first.isdigit() else _NUMBERS.get(first)
+
+
+def cart_quantity(els: list[dict]) -> tuple[int, int] | None:
+    """(element, number) under the heading "Quantity", when exactly one number stands there."""
+    heads = [e["bounds"] for e in _real(els) if re.fullmatch(r"\W*(quantity|qty)\W*", _name(e), re.I)]
+    under = {i: int(_name(e)) for i, e in enumerate(els, 1) if re.fullmatch(r"\d{1,3}", _name(e))
+             and any(0 < e["bounds"]["y"] - h["y"] <= 200 and abs(e["bounds"]["x"] - h["x"]) <= 130 for h in heads)}
+    return next(iter(under.items())) if len(under) == 1 else None
+
+
 class Progress:
     """Follows one task. Call `acted` after each action and `look` with each new element list."""
 
@@ -649,6 +680,10 @@ class Progress:
         self._sent_any = False  # a search was sent in this task
         self._home = ""  # the site the task began on
         self._pressed: list[tuple[str, str]] = []  # (name clicked or "", address), one per action
+        self.wrote = ""  # words typed last into a field and not sent
+        self._last_spot: dict | None = None  # the element clicked last, kept over a look
+        self._added: list[tuple[str, dict]] = []  # (address, button) of what went into the cart
+        self._added_held: dict[str, int] = {}
         self.box = ""  # what a message box of the browser says that is open now
         self._none_of_kind: tuple[str, str] | None = None  # (kind, name) when no result on screen says the kind
         self._forms: set[str] = set()  # links to pages that a wiki does not have
@@ -662,7 +697,9 @@ class Progress:
               el: dict | None = None) -> None:
         if el and action == "click" and status == "NoEffect":
             self._dead_spots.append(el)
-        self._spot = el if action == "click" else None
+        self._spot = self._last_spot = el if action == "click" else None
+        if el and action == "click" and status == "Done" and _ADDS.search(_name(el)):
+            self._added.append((self._address, el))
         self._acts.append((action, label or "", status, amount or 0))
         self._pressed.append((label or "" if action == "click" else "", self._address))
         if action == "key" and label and label.lower() == "end":
@@ -975,6 +1012,9 @@ class Progress:
             # 44 wins in 1990 was the first row of a list of all teams; nothing had been searched (scrapethissite.com)
             why = ("search", f"your task says to search for {words[1]!r}, and you have searched for nothing yet, so you may not have seen "
                              "everything. Type it into the search field of this page first; it may stand further up.")
+        elif ((have := cart_quantity(self._prev or [])) and (want := wanted_quantity(self._task)) and have[1] != want
+              and self._in_cart()):
+            why = (f"quantity {have[1]}", self._wrong_quantity(have, want))
         elif (put := _PUT_IN_CART.search(self._task)) and re.search(r"\b(cart|basket)\b", f"{self._title} {self._address}", re.I):
             # asked for 3, six lay in the cart, and their total was reported (lambdatest playground)
             why = ("cart", f"before you report, compare the cart with your task: it asks for {put[1].strip()!r}. Read the quantity and the items on "
@@ -1046,6 +1086,7 @@ class Progress:
             self.next_line = (f"a message box of the browser is open and says {self.box!r}. Nothing else on the page reacts until it is "
                               'closed. For OK use action "key" with keys "enter"; to cancel use keys "esc".')
             return
+        wrote, self.wrote = self.wrote, ""
         site = _site(address)
         self._home = self._home or site
         if site and site != self._home and f"away {site}" not in self._warned and self._pressed and self._pressed[-1][0]:
@@ -1063,6 +1104,46 @@ class Progress:
                 # "What needs to be done?" was clicked 17 times, with the cursor blinking in it (todomvc.com)
                 self.next_line = (f"clicking {last[1][0]!r} again changes nothing. If it is a text field, it is ready for your words now: use "
                                   f'action "type" with element {again} and the text, then action "key" with keys "enter" if it needs sending.')
+        # only what the task says to add: enter in a form whose button is below the window would send it half filled
+        if (wrote and re.search(rf"\badd\b[^.]*{re.escape(wrote)}", self._task, re.I) and any(_key(_name(e)) == _key(wrote) for e in _real(els))
+                and not any(e.get("role") in ("Button", "Icon") and (_SENDS.search(_name(e)) or _ADDS.search(_name(e)) or _SENDS_WORDS.search(_name(e)))
+                            for e in els)):
+            # "Buy milk" stood in its field for 18 steps; the list takes it only with enter (todomvc.com)
+            self.next_line = (f"{wrote!r} stands in its field but was not sent, and no button to send it is on this screen. If the page should "
+                              'take it, use action "key" with keys "enter" now, before anything else.')
+        have, want = cart_quantity(els), wanted_quantity(self._task)
+        if have and want and have[1] != want and self._in_cart():
+            self.next_line = self._wrong_quantity(have, want)
+
+    def _in_cart(self) -> bool:
+        return bool(re.search(r"\b(cart|basket)\b", f"{self._title} {self._address}", re.I))
+
+    @staticmethod
+    def _wrong_quantity(have: tuple[int, int], want: int) -> str:
+        return (f'the cart holds {have[1]}, but your task asks for {want}. Put that right first: use action "type" with element {have[0]} and '
+                f'text "{want}", then action "key" with keys "enter", or click the update sign beside it. Read the total only after that.')
+
+    @staticmethod
+    def _site_says(els: list[dict], acts: list) -> str:
+        """The site's own words that something went into the cart, after a click that is said to have done nothing."""
+        if not acts or acts[-1][0] != "click" or not _ADDS.search(acts[-1][1]):
+            return ""
+        return next((_name(e) for e in _real(els) if _ADDED.search(_name(e)) and len(_name(e)) <= 120), "")
+
+    def check_added(self, el: dict | None) -> str | None:
+        """Twice per page: the button was pressed and it worked. More and more pliers went into the cart, since the
+        hand had seen no change (practicesoftwaretesting.com)."""
+        if not el or not _ADDS.search(_name(el)) or not _PUT_IN_CART.search(self._task):
+            return None
+        held = self._added_held.get(self._address, 0)
+        if held >= 2 or not any(a == self._address and _near(b, el, 12) for a, b in self._added):
+            return None
+        self._added_held[self._address] = held + 1
+        sign = cart_sign(self._prev or [])
+        return (f"not clicked: {_name(el)!r} was clicked before and it worked. Each further click puts more into the cart. If you need "
+                "another number, change it in the cart. Go on with the next part of your task"
+                + (f"; [{sign[0]}] {sign[1]!r} opens the cart." if sign else
+                   ". The sign of the cart is mostly at the top right; scroll up if it is not on this screen."))
 
     def check_box(self, action: str, keys: str = "", label: str = "") -> str | None:
         """Always: with a message box in front only enter, esc or its own buttons do anything."""
@@ -1074,6 +1155,8 @@ class Progress:
     def link_to_find(self, els: list[dict]) -> str:
         """The word in the link to the page the task asks for by name, when the page was scrolled once and does not show it."""
         want = wanted_page(self._task)
+        example = re.search(r"\bopen the ([A-Z][a-z]{3,}) (?:example|demo)\b", self._task)
+        want = example[1] if example else want  # "the Dropdown example": its link says "Dropdown" (herokuapp)
         word = "About" if re.match(r"About\b", want) else want if re.fullmatch(r"[A-Z][a-z]{3,}", want) else ""
         if not word or self._scrolled_here < 1 or any(_key(_name(e)) in (_key(want), _key(word)) for e in _real(els)):
             return ""
@@ -1707,6 +1790,13 @@ class Progress:
             # went back and forth between the mail and the empty field (returns, seeds 13 and 15)
             self.next_line = recalled[0] + " Type it there."
         self._assist(els, address)
+        said = self._site_says(els, acts)
+        if said:
+            last = f"Done: it worked, the site says {said!r}"
+            self._idle = 0
+            spot = self._last_spot
+            if spot and not any(a == self._address and _near(b, spot, 12) for a, b in self._added):
+                self._added.append((self._address, spot))
         self._remember(els)
         self._more_below = bool(window_bottom and not self._bottom_reached and self.cut_off(els, window_bottom))
         if self._compare and table_rows(els) and not self._more_below and self._rows:

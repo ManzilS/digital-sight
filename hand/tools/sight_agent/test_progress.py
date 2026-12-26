@@ -1510,3 +1510,60 @@ def test_the_cart_is_compared_with_the_task_before_the_total_is_told():
     p.look([el("TextBox", "6", 500, 530)], title="Shopping Cart", address="shop.example.org/?route=checkout/cart")
     assert "'3 of them'" in p.check_done("The total price is $732.00.")
     assert not p.check_done("The total price is $366.00.")
+
+
+SHOP = "In this practice tool shop, put 2 Combination Pliers into the cart and open the cart. Report the total."
+
+
+def test_the_site_says_it_went_into_the_cart():
+    add = el("Button", "Add to cart", 300, 800)
+    page = [el("TextLabel", "Combination Pliers", 300, 280), el("Icon", "1", 970, 200, 14, 14), add]
+    p = Progress(SHOP)
+    p.look(page, title="Pliers", address="shop.example.org/p/1")
+    p.acted("click", "Add to cart", "NoEffect", None, add)
+    _, last = p.look([*page, el("Button", "Product added to shopping cart.", 900, 120)], title="Pliers", address="shop.example.org/p/1")
+    assert last.startswith("Done: it worked") and "Product added" in last
+    held = p.check_added(add)
+    assert "was clicked before" in held and "[2] '1'" in held
+    assert not p.check_added(el("Button", "Add to cart", 700, 300))  # another product of a list
+    assert p.check_added(add) and not p.check_added(add)  # twice at most
+
+
+def test_the_quantity_in_the_cart_is_compared():
+    from progress import wanted_quantity
+    assert wanted_quantity(SHOP) == 2 and wanted_quantity("put one Men Tshirt and one Winter Top into the cart") is None
+    cart = [el("TextLabel", "Quantity", 490, 480), el("Icon", "12", 502, 530, 14, 14), el("TextLabel", "$1,464.00", 1060, 740)]
+    p = Progress(SHOP)
+    p.look(cart, title="Shopping Cart", address="shop.example.org/cart")
+    assert "holds 12" in p.next_line and 'element 2 and text "2"' in p.next_line
+    assert "holds 12" in p.check_done("The total is $1,464.00.")
+    cart = [cart[0], el("Icon", "2", 502, 530, 14, 14), cart[2]]
+    p.look(cart, title="Shopping Cart", address="shop.example.org/cart")
+    assert "holds" not in p.next_line
+
+
+def test_words_that_were_typed_and_not_sent_are_said():
+    page = [el("TextLabel", "todos", 500, 100), el("Button", "Buy milk", 410, 190, 300, 30)]
+    p = Progress("In this to-do list, add the three tasks Buy milk, Call the dentist and Water the plants.")
+    p.look(page, title="TodoMVC", address="todomvc.com/x")
+    p.wrote = "Buy milk"
+    p.acted("type", "What needs to be done?", "Done")
+    p.look(page, title="TodoMVC", address="todomvc.com/x")
+    assert "was not sent" in p.next_line
+    p.wrote = "Buy milk"
+    p.look([*page, el("Button", "Submit", 410, 300)], title="TodoMVC", address="todomvc.com/x")
+    assert "was not sent" not in p.next_line
+    # a form whose button is below the window is not sent half filled
+    p = Progress("Send this contact form with the name Alex Test and the subject Hello.")
+    p.wrote = "Alex Test"
+    p.look([el("TextBox", "Alex Test", 410, 190, 300, 30)], title="Contact", address="shop.example.org/contact")
+    assert "was not sent" not in p.next_line
+
+
+def test_the_link_of_an_example_is_looked_for_by_its_own_name():
+    p = Progress("On this test site, open the Dropdown example and choose Option 2. Report which option is chosen then.")
+    page = [el("Button", "Custom Dropdown", 20, 300), el("Button", "Hovers", 20, 330)]
+    p.look(page, title="The Internet", address="example.org/")
+    p.acted("scroll", "", "Done", -5)
+    p.look([el("Button", "Canvas", 20, 300), el("Button", "Custom Dropdown", 20, 500)], title="The Internet", address="example.org/")
+    assert p.link_to_find([el("Button", "Custom Dropdown", 20, 500)]) == "Dropdown"

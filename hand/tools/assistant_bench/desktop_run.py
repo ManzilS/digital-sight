@@ -589,8 +589,16 @@ _REOBSERVE_WORDS = ("close", "dismiss", "review", "submit", "confirm", "tab", "k
                     "overview", "next", "continue", "verify", "apply", "save", "country", "select", "back")
 
 
+def make_plan(planner, plan, screen: str, log, step: int) -> None:
+    """Ask for the whole plan (E88). `planner` can be a larger model than the one that clicks."""
+    reply, took = planner.ask_plan(plan.ask_text(screen))
+    plan.usage.append((took, reply))
+    plan.take(reply)
+    log({"step": step, "plan_s": round(took, 2), "plan_raw": reply[:3000]})
+
+
 def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathlib.Path,
-                     trial: int) -> dict:
+                     trial: int, planner=None) -> dict:
     """One trial in visible Firefox with real input. Same prompt, scene text and checks as headless."""
     live = bool(task.get("live"))  # a real website (real_sites.py), not one of our pages
     if not live:
@@ -615,6 +623,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     clicked: dict | None = None  # the element of the last click
     last_click: str | None = None  # the last click that went through, for confirmation_line
     progress = wb.Progress(task["prompt"])  # what each action changed, and what is still untried
+    plan = wb.Plan(task["prompt"]) if planner else None
+    logged = 0  # events of the plan written to the transcript
     kept_values = 0  # clicks held back because the value was chosen already
     early_choice = False  # the newest note chose a row before the whole list was read
     acted_on_thought = False  # the newest note belongs to the step just taken
@@ -715,8 +725,17 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
             prev_els, last_click = els, None
             _save_frame(wb, rig, frames_dir / f"{stem}_s{step:02d}.jpg")
             hint = tracker.hint()
+            if plan:
+                plan.look(els, title, address)
+                if step == 1 or plan.needs_new():
+                    plan.replans += step > 1
+                    make_plan(planner, plan, f"Webpage ({title}) at {address[:120]}:\n{formatted}", log, step)
+                    plan.look(els, title, address)
+                for event in plan.events[logged:]:
+                    log({"step": step, "plan_event": event})
+                logged = len(plan.events)
             prompt = (
-                f"Task: {task['prompt']}\nStep {step} of {task['steps']}.\n"
+                f"Task: {task['prompt']}\n{plan.lines() if plan else ''}Step {step} of {task['steps']}.\n"
                 f"Done so far: {'; '.join(history) or 'nothing'}\nLast result: {last}\n"
                 f"{wb.notes_line(thoughts)}"
                 f"{(hint + chr(10)) if hint else ''}{news}{openers.left_open_line(els)}{confirmed}"
@@ -726,13 +745,17 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 f"{(chr(10) * 2 + 'Now: ' + (to_choose or progress.next_line)) if to_choose or progress.next_line else ''}"
             )
             (frames_dir / f"{stem}_s{step:02d}.txt").write_text(prompt, encoding="utf-8")
+            doubt = ""  # why the plan's step is not taken as reached
             if progress.leave_now:
                 # told twice to leave a screen where nothing works, the model stayed (calendar,
                 # development seeds 12 and 15: up to 13 steps on another event's page)
                 reply, raw, took = {"thought": "", "actions": [
                     {"action": "click", "element": progress.leave_now}]}, "", 0.0
             else:
-                reply, raw, took = model.ask(prompt, gate_mode=active_gate_mode)
+                reply, raw, took = model.ask(prompt, gate_mode=active_gate_mode, **({"planned": True} if plan and plan.steps else {}))
+            if plan and reply is not None:
+                doubt = plan.claimed() if reply.get("goal_done") is True else ""
+                plan.spent()
             waited = pause_key.hold(hwnd)
             if waited:
                 start += waited
@@ -767,6 +790,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 if progress.leave_now:
                     entry["by_harness"] = "left a dead screen"
                 wait = progress.check_done(thought) if a == "done" else None
+                if a == "done" and plan and not wait:
+                    wait = plan.check_done()
                 if wait:
                     last = wait
                     entry["held"] = True
@@ -963,6 +988,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     wait, why = progress.check_logo(e), "the site's own name"
                 if not wait and a == "click":
                     wait, why = progress.check_choice(e), "not in the task"
+                if not wait and a == "click" and live:
+                    wait, why = progress.check_added(e), "it is in the cart already"
                 chosen = a == "click" and openers.knows(e) and wb.already_chosen(e, thought, task["prompt"])
                 if not wait and chosen and not wb.open_list_under(e, els) and kept_values < 4:
                     kept_values += 1
@@ -1110,6 +1137,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         typed = (words, e["bounds"])
                 if a == "type":
                     wrote = req.get("text") or ""
+                    progress.wrote = wrote if live and st == "Done" and not entry.get("search_sent") else ""
                     target_lbl = (e.get("label") if e else None) or "focused"
                     history.append(f"type {req.get('text')!r} into {target_lbl!r} -> {st}")
                 else:
@@ -1123,6 +1151,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     bail_batch = wb.same_place_share(els, now) < 0.5
                 if bail_batch:
                     break
+            if doubt:
+                last += f"\nAbout your plan: {doubt}"
             if finished:
                 break
     finally:

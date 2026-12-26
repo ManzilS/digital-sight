@@ -2026,3 +2026,31 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   and their total was told (expected $366.00: 3 x $100, eco tax $6, VAT $60; the check is right). Why six went in is not known.
 - NanoGPT can be used as a provider (`nanogpt:<model>`, key from NANOGPT_API_KEY). Not tried yet, there is no key.
 - Unit tests pass (189 Python).
+- **Result (`618d24d`, gemma-4-e4b, 2 tries): acts 8/24 by the checks, 7/24 in truth (before: 3/24); jobs 11/24 (before: 13/24).** Each is one run of
+  24, so the drop in `jobs` can be chance. New passes: demoblaze cart 2/2, contact form 2/2, date calculator 1/2 by the check, pizza 1/2.
+- **Check mistake:** the date calculator's try 2 said "May 16, 2026" for a task about 2025 and passed. The year is part of the check now.
+- Wrong turns said (frames with the hint "left '...'"): 2 in `acts`, 0 in `jobs`. "Buy milk" was stopped by the gate as a purchase once.
+
+### E87 - What the site says counts; the cart's number; words not sent (harness)
+
+- **"NoEffect" was wrong:** the tool shop said "Product added to shopping cart" while the model was told that its click did nothing. It pressed
+  the button up to eight times more. The site's own words count now, and a second press of the same "Add to cart" is held (twice per page).
+- **iPods:** 12 in the cart, then 33. One try of a plain browser gave 3 for one press, so the site counts right. Why the first press of ours
+  counts double is still not known (enter in the quantity box adds too, but none was sent by the log). The number in the cart is compared with the
+  task now, and the model is told how to put it right.
+- **To-do list:** "Buy milk" stood in its field for 18 steps; enter was never pressed. That is said now, only for things the task says to add: in a form,
+  enter would send it half filled.
+- **"The Dropdown example"** is looked for by its own name; "Custom Dropdown" was taken.
+- Not fixed: signs without a name (directions on OpenStreetMap), PubChem's search field, date boxes, the advert over the clothes shop.
+- Unit tests pass (193 Python).
+
+### E88 - A plan of goals with checks first (harness, a switch: `--plan`)
+
+- **Nick's idea:** ask for the whole way at once, with what should change and how to verify it, and go on only when that is checked off.
+- **How:** one question before the first step. Each step has a goal, the expected change and a check (words on the screen, title, address, or "look").
+  Clicks are not planned, since the next page is not known. The program ticks a goal off when its check passes; a check that passed before anything
+  was done proves nothing, then the model has to say it. "Done" is held while goals are open (twice). After 6 turns on one goal a new plan is made (twice).
+- **First look at the plans (24 tasks, no desktop):** 5-15 s each, 23 of 24 usable, mostly sensible goals. But the checks held made-up answers
+  ("Total: $20.00", "born 1846", "A000141 Catalan numbers"). Numbers that are not in the task are dropped, other words of its own are left to "look".
+- `--planner <model>` lets another model make the plan. Not tried yet.
+- Compared on the same commit, with and without `--plan`, on `acts` and `jobs`.
