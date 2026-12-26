@@ -51,6 +51,14 @@ def test_a_claim_against_the_check_is_refused_once():
     assert not p.claimed() and p.now == 1
 
 
+def test_the_model_says_at_which_step_it_is():
+    p = plan(("a", "look", ""), ("b", "look", ""), ("The quantity is 3", "text", "3"), ("c", "look", ""), ("Report the total", "look", ""))
+    p.look([el("Shop")], "Home", "shop.example.org")
+    assert not p.at(None) and not p.at(1) and p.now == 0
+    assert "its check fails" in p.at(4) and p.now == 2  # two at once, then the check says no
+    assert not p.at(9) and p.now == 4  # said again; the report itself is never skipped
+
+
 def test_done_is_held_while_goals_are_open():
     p = plan(*CART)
     p.look([], "Home", "shop.example.org")

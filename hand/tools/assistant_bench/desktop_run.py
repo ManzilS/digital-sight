@@ -754,7 +754,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
             else:
                 reply, raw, took = model.ask(prompt, gate_mode=active_gate_mode, **({"planned": True} if plan and plan.steps else {}))
             if plan and reply is not None:
-                doubt = plan.claimed() if reply.get("goal_done") is True else ""
+                doubt = plan.at(reply.get("plan_step"))
                 plan.spent()
             waited = pause_key.hold(hwnd)
             if waited:

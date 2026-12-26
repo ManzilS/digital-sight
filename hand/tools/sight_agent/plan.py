@@ -178,6 +178,16 @@ class Plan:
         self._tick("word" if self._refused else "look")
         return ""
 
+    def at(self, step: object) -> str:
+        """The model says at which step (from 1) it is: those before it are claimed as reached. The first doubt, or ""."""
+        if not isinstance(step, int) or isinstance(step, bool):
+            return ""
+        while self.now < min(step - 1, len(self.steps)) and not self._is_report(self.now):
+            doubt = self.claimed()
+            if doubt:
+                return doubt
+        return ""
+
     def spent(self) -> None:
         self.turns += 1
 
@@ -193,7 +203,7 @@ class Plan:
         self._done_held += 1
         self.events.append({"done_held": rest})
         return ("not done yet: these steps of your plan are not checked off: " + "; ".join(repr(g) for g in rest[:4])
-                + ". Do them first. If this screen shows that they are reached, set goal_done to true.")
+                + ". Do them first. If this screen shows that they are reached, set plan_step to the step after them.")
 
     @staticmethod
     def _check_words(step: dict) -> str:
@@ -207,11 +217,11 @@ class Plan:
         out = ["Your plan:"]
         for i, s in enumerate(self.steps):
             if i < self.now:
-                out.append(f"  [reached] {s['goal']}")
+                out.append(f"  {i + 1}. [reached] {s['goal']}")
             elif i == self.now:
-                out.append(f"  [NOW] {s['goal']} (should change: {s['change'] or 'unknown'}; check: {self._check_words(s)})")
+                out.append(f"  {i + 1}. [NOW] {s['goal']} (should change: {s['change'] or 'unknown'}; check: {self._check_words(s)})")
             else:
-                out.append(f"  [later] {s['goal']}")
-        out.append('Work on the step marked NOW. Set "goal_done" to true only if this screen shows that this step is reached already; '
-                   "then choose the action for the step after it.")
+                out.append(f"  {i + 1}. [later] {s['goal']}")
+        out.append('First compare this screen with the plan: set "plan_step" to the number of the first step that is not reached yet, and choose '
+                   f"the action for that step. It was {min(self.now + 1, len(self.steps))} before your last action; go on to the next number as soon as a step is reached.")
         return "\n".join(out) + "\n"

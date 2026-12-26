@@ -431,9 +431,9 @@ SCHEMA = {
     "required": ["thought", "actions"],
     "additionalProperties": False,
 }
-# with a plan (E88) the model also says whether the plan's current step is reached
-PLANNED_SCHEMA = {**SCHEMA, "properties": {"goal_done": {"type": "boolean"}, **SCHEMA["properties"]},
-                  "required": ["goal_done", *SCHEMA["required"]]}
+# with a plan (E88) the model also says at which step of the plan it is
+PLANNED_SCHEMA = {**SCHEMA, "properties": {"plan_step": {"type": "integer"}, **SCHEMA["properties"]},
+                  "required": ["plan_step", *SCHEMA["required"]]}
 
 
 class Model:
