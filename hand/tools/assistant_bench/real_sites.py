@@ -18,7 +18,9 @@ import argparse
 import datetime as dt
 import json
 import re
+import shutil
 import sys
+import tempfile
 import time
 import urllib.request
 
@@ -562,6 +564,18 @@ def build(row: tuple) -> dict:
             "prompt": prompt + (ANSWER_HINT if answer else ""), "check": make_check(page, answer)}
 
 
+MIN_FREE = 3 * 1024 ** 3
+
+
+def check_space(*places) -> None:
+    """Stop the run when a disk is nearly full: nothing seen or saved then says anything about the agent."""
+    for place in places:
+        free = shutil.disk_usage(place).free
+        if free < MIN_FREE:
+            raise SystemExit(f"stopped: only {free / 1024 ** 3:.1f} GB free at {place}; "
+                             "the tries so far count, the rest were not run")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--models", nargs="+", required=True)
@@ -592,6 +606,7 @@ def main() -> None:
 
                 for trial in range(1, args.trials + 1):
                     for row in rows:
+                        check_space(out, tempfile.gettempdir())
                         print(f"  [real  ] {row[0]} (trial {trial}/{args.trials})...", flush=True)
                         log({"task": row[0], "trial": trial, "start": True})
                         try:

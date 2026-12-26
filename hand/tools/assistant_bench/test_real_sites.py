@@ -2,7 +2,10 @@
 import pathlib
 import sys
 
+import pytest
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import real_sites
 from desktop_run import address_of, field_box, pick_page, start_of_line, went_back_last
 
 
@@ -86,3 +89,12 @@ def test_the_address_is_read_wherever_the_eye_puts_it():
     assert bar(el("Button", "scikit-learn.org/stable/a.html", 7, 47, 832, 38)) == "scikit-learn.org/stable/a.html"
     assert bar(el("Button", "mail.example.org", 300, 120, 90, 20)) == ""  # on the page, not in the bar
     assert bar(el("Radio", "VPN", 1002, 55, 18, 18), el("Button", "2 trackers blocked-", 237, 50, 90, 30)) == ""
+
+
+def test_a_full_disk_stops_the_run(monkeypatch, tmp_path):
+    usage = real_sites.shutil._ntuple_diskusage
+    monkeypatch.setattr(real_sites.shutil, "disk_usage", lambda p: usage(10 ** 12, 10 ** 12 - 10 ** 7, 10 ** 7))
+    with pytest.raises(SystemExit, match="stopped: only"):
+        real_sites.check_space(tmp_path)
+    monkeypatch.setattr(real_sites.shutil, "disk_usage", lambda p: usage(10 ** 12, 0, 10 ** 12))
+    real_sites.check_space(tmp_path)

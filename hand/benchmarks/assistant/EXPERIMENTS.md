@@ -1865,7 +1865,7 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 
 ### E80 - The address is read wherever the eye puts it; a picture of a popup; pages seen only at their top (harness)
 
-- **Cause shared by many sites:** in 165 of 4849 practice steps of the day (3.4%, 18 sites) the harness had no address although the eye had read it:
+- **Cause shared by many sites:** in 165 of 4849 practice steps of the day (3.4%, 21 sites) the harness had no address although the eye had read it:
   it hung on the switch beside it, on a box that began at the window's edge, was called a "Dropdown", or had its sign read as "O" or "Q".
   Every hint that goes by the address was silent then. Replaying those 165 frames, 164 now give an address. Some have wrong letters
   ("wwwkenel.og"), and a still frame can be read better than the live window, so the live count decides.
@@ -1875,4 +1875,9 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   that was never scrolled now says so; one that was scrolled is held once. Seen on 2 sites of 142.
 - New set `tune8`: 44 sites, no host used in another set, chosen like tune7 (sites behind a bot check are missing). First run: a
   first-try score.
-- Unit tests pass (160). Real sites with these: pending.
+- Unit tests pass (160).
+- **Result so far (`c64c546`, gemma-4-e4b, 2 tries): tune8, first try on 44 new sites, 70/88 (80%).** tune7 70/78 (69/78 before).
+  The address was unread in 0 of 624 steps of these two runs (3.4% before).
+- **The disk filled up at 20:06** (12 MB free on C:), in the second round of tune6: its 27/40, tune5's 1/40 and the held-out run (never
+  started) say nothing about the agent and are run again. What filled it is not known; about 7 GB came free by itself. 21 GB of old build
+  output of these experiments was moved to `D:\digital-sight-scratch`. The run now stops by itself below 3 GB free.
