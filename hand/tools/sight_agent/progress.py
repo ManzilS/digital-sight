@@ -577,6 +577,7 @@ class Progress:
         self._found_link = ""  # address of the link these words stand in
         self._arrived: tuple[str, str] | None = None  # (address, control) when the page asked for was opened by its name
         self.find_offered = ""  # the words the model was told to look for in the page
+        self._forms: set[str] = set()  # links to pages that a wiki does not have
         self._ends_seen: set[str] = set()  # addresses whose very end was jumped to
         self._dead_spots: list[dict] = []  # elements whose click did nothing on this address
         self._spot: dict | None = None  # the element clicked last
@@ -833,6 +834,11 @@ class Progress:
     def check_been_there(self, el: dict | None) -> str | None:
         """Once per label: the click leads to a page that was already seen and scrolled through."""
         key = _key(_name(el)) if el else ""
+        if key and key in self._forms and el.get("role") != "TextBox":
+            short = re.split(r"\s+by\s+", _name(el))[0].strip(" |")
+            field = search_field(self._prev or [], self._title)
+            return (f"not clicked: {_name(el)!r} leads to the form for a new page, not to the page you want. Search again with fewer "
+                    f"words: action \"type\" with " + (f"element {field} and " if field else "") + f"text {short!r}.")
         to = self._led.get(key, "")
         if (not to or to in (self._address, self._start_address) or to not in self._scrolled_at or f"been {key}" in self._warned
                 or _ASKS.search(self._task)):
@@ -1343,6 +1349,8 @@ class Progress:
                                   "of the whole list. Your task is finished: reply done now.")
             elif self._unwritten():
                 self.next_line = self._unwritten()
+                if acts and acts[-1][0] == "click" and acts[-1][1]:
+                    self._forms.add(_key(acts[-1][1]))
             elif self._is_wanted():
                 self.next_line = self.next_line or (
                     f"you are now on the page {self._title.rsplit(' — ', 1)[0]!r} at {self._address!r}. That is the page your "

@@ -1934,3 +1934,13 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   wrong for 101, most of these misread addresses or pages of search results, which are left out now. Known wrong: pages below the wanted
   one that keep its name in the title.
 - Unit tests pass (175).
+- **First look (`58f2ab9`, the ten hardest practice sites, 2 tries): 16/20.** The same sites had 5/20 in E81, but they were picked for
+  failing, so part of that would have come anyway. 2/2: Crossref, Kotlin, MariaDB, USGS, FreeBSD, GNOME, Numba. 1/2: CRAN, Wikisource.
+  0/2: Library of Congress.
+- **Firefox's own menu was opened by the agent, in 6 practice runs of the last two days (Library of Congress, USGS, KDE).** On the Library
+  of Congress a popup came over the page while "Menu" was clicked, the hand looked for the name again and found Firefox's menu button.
+  Clicked in there: "Find in Page" twice and "Tab groups" once, nothing else. Now a name that Firefox's controls have too is clicked by its
+  place only, and Firefox's menu is closed when it is seen open. Held-out runs were not looked at, so for those it is not known.
+- CRAN try 2: the page was still loading and Firefox did not say so. The search is now repeated until its bar is there (six times at most).
+- Wikisource try 2: the link to the missing page was clicked six times. It is held every time now, with the shorter words to search for.
+- Unit tests pass (176).

@@ -262,8 +262,24 @@ def shown_link(obs: dict) -> str:
                  and re.match(r"\W*(https?:|[\w-]+(\.[\w-]+)+)", e.get("label") or "")), "")
 
 
+# Names that Firefox's own controls have too. A popup came over loc.gov as "Menu" was clicked; the hand looked for the
+# name again and opened Firefox's menu, with "Exit" and "Passwords" in it.
+_BROWSER_HAS_IT = re.compile(r"\W*(menu|open (application )?menu|close|back|forward|re(load|fresh)|new tab|add|home|search|bookmark|"
+                             r"star|extensions|account|minimize|maximize|restore|vpn)\W*$", re.I)
+
+
+def by_place(e: dict) -> bool:
+    """The click goes to the place, not to whatever has this name now."""
+    return bool(e.get("_synthetic") or not e.get("id") or _BROWSER_HAS_IT.match(e.get("label") or ""))
+
+
+def browser_menu_open(els: list[dict]) -> bool:
+    names = {(e.get("label") or "").strip().lower() for e in els}
+    return "new private window" in names and bool(names & {"extensions and themes", "passwords", "more tools", "help and report"})
+
+
 def target_of(e: dict, rev: dict) -> dict:
-    if e.get("_synthetic") or not e.get("id"):
+    if by_place(e):
         return {"bounds": e["bounds"], "rev": rev}
     return {"id": e["id"], "label": e.get("label"), "role": e.get("role"), "bounds": e["bounds"],
             "region": e.get("region"), "rev": rev}
@@ -295,24 +311,24 @@ def try_search_fields(wb, rig, guard: str, words: str, els: list[dict], title: s
     return False
 
 
-_LOADING = re.compile(r"\W*(transferring data|waiting for|read|connected to|connecting to|looking up|performing a tls)\b.*\w\.\w", re.I)
-
-
-def wait_loaded(rig, seconds: float = 25.0) -> None:
-    """While Firefox still says what it is loading (lower left corner) it takes no keys: the list of 20,000
-    packages was searched before it was there (cran.r-project.org)."""
-    end = time.time() + seconds
-    while time.time() < end and any(_LOADING.match(e.get("label") or "") and e["bounds"]["x"] <= 14 and e["bounds"]["y"] >= 800
-                                    for e in rig.observe()["elements"]):
-        time.sleep(1.0)
+def search_bar_open(els: list[dict], words: str) -> bool:
+    """Firefox's search bar stands at the bottom of the window with the words or its answer in it."""
+    return any(e["bounds"]["y"] >= 800 and re.search(rf"{re.escape(words)}\W*$|\bmatch(es)?\b|phrase not f", e.get("label") or "", re.I)
+               and (e["bounds"]["x"] <= 260) for e in els)
 
 
 def find_link(rig, guard: str, words: str, times: int = 1) -> str:
     """Firefox's search in links only (the key '): of 242 places with "ggplot2" on CRAN's list 4 are links, the package
     itself first. Returns the address of the link found and leaves it with the focus."""
-    wait_loaded(rig)
-    rig.act({"do": "type", "text": "'" + words, "timeout_ms": 3000, "window": guard})
-    time.sleep(0.8)
+    for _ in range(6):
+        rig.act({"do": "type", "text": "'" + words, "timeout_ms": 3000, "window": guard})
+        time.sleep(0.8)
+        els = rig.observe()["elements"]
+        if search_bar_open(els, words) or any((e.get("label") or "").endswith("'" + words) and e.get("role") == "TextBox" for e in els):
+            break  # or the words went into a field of the page
+        # a list of 20,000 packages was not loaded yet, and Firefox takes no keys then (cran.r-project.org)
+        rig.act({"do": "key", "keys": "esc", "timeout_ms": 3000, "window": guard})
+        time.sleep(3.0)
     for _ in range(times - 1):
         rig.act({"do": "key", "keys": "f3", "timeout_ms": 3000, "window": guard})
         time.sleep(0.4)
@@ -604,6 +620,10 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
             time.sleep(0.3)
             if live:
                 obs = settle(wb, rig, hwnd, leaving=leaving)
+                if browser_menu_open(obs["elements"]):
+                    log({"step": step, "closed": "the browser's own menu"})
+                    rig.act({"do": "key", "keys": "esc", "timeout_ms": 3000, "window": LIVE_WINDOW})
+                    obs = settle(wb, rig, hwnd)
                 leaving = ""
                 title = window_title(hwnd)
             else:
@@ -805,7 +825,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     e = els[n - 1]
                     entry["label"] = e.get("label")
                     entry["bounds"] = e.get("bounds")
-                    if e.get("_synthetic") or a == "type" and field_box(e) != e["bounds"]:
+                    if e.get("_synthetic") or live and by_place(e) or a == "type" and field_box(e) != e["bounds"]:
                         req["target"] = {"bounds": field_box(e) if a == "type" else e["bounds"], "rev": rev}
                     else:
                         req["target"] = {"id": e["id"], "label": e["label"], "role": e["role"],

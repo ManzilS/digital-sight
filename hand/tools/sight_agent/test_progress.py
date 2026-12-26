@@ -1280,6 +1280,11 @@ def test_the_form_for_a_new_wiki_page_is_not_the_page():
            address="en.wikisource.org/w/index.php?title=The_Raven_by_Edgar_Allan_Poe&action=edit&redlink=1")
     assert "alt+left" in p.next_line and "no page of this name" in p.next_line
     assert "no page of this name" in p.check_done("The poem is open.")
+    results = [el("TextBox", "Search Wikisource", 200, 90), el("Button", "The Raven by Edgar Allan Poe", 30, 200)]
+    p.acted("key", "alt+left", "Done")
+    p.look(results, title="Search results - Wikisource", address="en.wikisource.org/w/index.php?search=raven")
+    for _ in range(2):  # every time: it was clicked six times
+        assert "'The Raven'" in p.check_been_there(results[1])
 
 
 def test_the_foot_of_a_page_is_looked_at_before_turning_back():
