@@ -366,6 +366,7 @@ class Rig:
 
 
 sys.path.insert(0, str(ROOT / "tools" / "sight_agent"))
+from ahead import ASK as ASK_AHEAD, Ahead, with_next  # noqa: E402, F401  (Ahead for desktop_run.py)
 from llm_providers import is_cloud_ref, resolve, response_text, response_usage, safe_filename  # noqa: E402
 from plan import PLAN_SCHEMA, PLAN_SYSTEM, Plan  # noqa: E402, F401  (for desktop_run.py)
 from progress import (  # noqa: E402, F401  (for desktop_run.py)
@@ -458,8 +459,9 @@ class Model:
         self.no_think = "qwen3" in self.model_id.lower()
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "cost": 0.0, "calls": 0}
 
-    def ask(self, user: str, gate_mode: str = "strict", planned: bool = False) -> tuple[dict | None, str, float]:
-        content, took = self._chat(build_system_prompt(gate_mode), user, PLANNED_SCHEMA if planned else SCHEMA)
+    def ask(self, user: str, gate_mode: str = "strict", planned: bool = False, ahead: bool = False) -> tuple[dict | None, str, float]:
+        schema = PLANNED_SCHEMA if planned else SCHEMA
+        content, took = self._chat(build_system_prompt(gate_mode) + (ASK_AHEAD if ahead else ""), user, with_next(schema) if ahead else schema)
         return (None if content.startswith("HTTP ") else parse_reply(content)), content, took
 
     def ask_plan(self, user: str) -> tuple[str, float]:

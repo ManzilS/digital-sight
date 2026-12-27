@@ -2239,3 +2239,16 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   120 to 169 km. No earlier failure changes by this: none of them had reported a distance read from the site.
 - Not fixed: signs without a name on OpenStreetMap.
 - Result: to come (with E94, all models on this version, the local one as well).
+
+### E96 - Steps ahead: the model says what comes next, the program does it while it fits (`--ahead`, off)
+
+- Idea (Nick): the numbers change, but the things stay; compare them by name and place, let the model give several steps at once and ask it again only when something is
+  not as expected. E88 asked for a plan too but still called the model at every step, so it could save nothing.
+- **Counted first (E92, E93 logs, gemma):** the same thing had another number on the next look in 50 % and 48 % of the cases. In passed tasks the next target was already on the
+  screen before, once, in 45 of 99 and 50 of 101 cases; several of that name 9 and 9; not there yet 45 and 42.
+- **How:** with its actions the model gives up to five further steps: words that will have appeared, what to press by its name, and whose it is ("Add to cart" of "Winter Top").
+  A step is done without asking only if the one before worked, there is a sign of it (its words are new, or the button is, or the page is another one, or typed words were
+  read back), and exactly one thing of that name is there. No step ahead for done, pay, order, delete, accept and the like. An error on the page ends the list.
+  Actions that were cut off because the screen changed go on by name.
+- Tried on five saved screens with GLM 5.4 and DeepSeek V4.1 Flash: mostly one or two sensible steps each ("Submit", "Continue Shopping", "Calculate New Date").
+- Result: to come. To be compared with E94 on the same tasks: success, model calls and seconds per task.

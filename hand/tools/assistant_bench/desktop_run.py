@@ -605,7 +605,7 @@ def make_plan(planner, plan, screen: str, log, step: int) -> None:
 
 
 def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathlib.Path,
-                     trial: int, planner=None) -> dict:
+                     trial: int, planner=None, look_ahead: bool = False) -> dict:
     """One trial in visible Firefox with real input. Same prompt, scene text and checks as headless."""
     live = bool(task.get("live"))  # a real website (real_sites.py), not one of our pages
     if not live:
@@ -633,6 +633,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     last_click: str | None = None  # the last click that went through, for confirmation_line
     progress = wb.Progress(task["prompt"])  # what each action changed, and what is still untried
     plan = wb.Plan(task["prompt"]) if planner else None
+    ahead = wb.Ahead() if look_ahead else None  # steps the model named in advance (E96)
     logged = 0  # events of the plan written to the transcript
     kept_values = 0  # clicks held back because the value was chosen already
     early_choice = False  # the newest note chose a row before the whole list was read
@@ -760,8 +761,15 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 # development seeds 12 and 15: up to 13 steps on another event's page)
                 reply, raw, took = {"thought": "", "actions": [
                     {"action": "click", "element": progress.leave_now}]}, "", 0.0
+            elif ahead and not progress.next_line and (foreseen := ahead.following(els, last, title, address)):
+                reply, raw, took = foreseen, "", 0.0
             else:
-                reply, raw, took = model.ask(prompt, gate_mode=active_gate_mode, **({"planned": True} if plan and plan.steps else {}))
+                reply, raw, took = model.ask(prompt, gate_mode=active_gate_mode, **({"planned": True} if plan and plan.steps else {}),
+                                             **({"ahead": True} if ahead else {}))
+                if ahead:
+                    log({"step": step, "ahead": (reply or {}).get("next"), "stopped": ahead.stopped[-1:], "saved": ahead.saved})
+                    ahead.stopped.clear()
+                    ahead.take(reply or {}, els, title, address)
             if plan and reply is not None:
                 doubt = plan.at(reply.get("plan_step"))
                 plan.spent()
@@ -1286,6 +1294,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     bail_batch = wb.same_place_share(els, now) < 0.5
                 if bail_batch:
                     break
+            if ahead and batch and not finished and b_idx + 1 < len(batch) and last.startswith("Done"):
+                ahead.rest(batch[b_idx + 1:], last)
             if doubt:
                 last += f"\nAbout your plan: {doubt}"
             if finished:

@@ -716,12 +716,13 @@ def main() -> None:
     ap.add_argument("--use-lms", action="store_true")
     ap.add_argument("--plan", action="store_true", help="ask for a plan of goals with checks first (E88)")
     ap.add_argument("--planner", default="", help="another model that makes the plan, e.g. nanogpt:<model>; implies --plan")
+    ap.add_argument("--ahead", action="store_true", help="the model names further steps, done without asking while they fit (E96)")
     args = ap.parse_args()
     import desktop_run
 
     wb = bench.wb
     rows = [r for r in SETS[args.set] if args.filter in r[0]]
-    out = RESULTS_DIR / f"{dt.datetime.now():%Y-%m-%d_%H%M}_{args.set}{'_plan' if args.plan or args.planner else ''}"
+    out = RESULTS_DIR / f"{dt.datetime.now():%Y-%m-%d_%H%M}_{args.set}{'_plan' if args.plan or args.planner else ''}{'_ahead' if args.ahead else ''}"
     (out / "transcripts").mkdir(parents=True, exist_ok=True)
     rig = wb.Rig(out, gate_mode=GUARDED)
     results: dict[str, list[dict]] = {}
@@ -746,7 +747,8 @@ def main() -> None:
                         try:
                             res = desktop_run.run_task_desktop(
                                 wb, rig, None, model, build(row), log,
-                                out / "frames" / bench.safe_filename(key), trial, planner=planner)
+                                out / "frames" / bench.safe_filename(key), trial, planner=planner,
+                                look_ahead=args.ahead)
                         except wb.ScreenBlocked:
                             raise
                         except Exception as exc:
@@ -763,7 +765,7 @@ def main() -> None:
     finally:
         rig.stop()
         (out / "results.json").write_text(json.dumps(
-            {"set": args.set, "plan": args.planner or args.plan, "trials": args.trials, "commit": bench._git_commit(), "results": results},
+            {"set": args.set, "plan": args.planner or args.plan, "ahead": args.ahead, "trials": args.trials, "commit": bench._git_commit(), "results": results},
             indent=1), encoding="utf-8")
 
 
