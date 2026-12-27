@@ -1575,6 +1575,15 @@ class Progress:
             return ""
         return word
 
+    def name_to_find(self, thought: str, els: list[dict]) -> str:
+        """A name of the task that the model scrolls for and that is not on this screen. "Winter Top" stood in the second row of a shop and
+        was scrolled over, down and up again, 19 times (automationexercise.com). A person presses ctrl+f."""
+        shown = " ".join(_key(_name(e)) for e in _real(els))
+        names = re.findall(r"\b[A-Z][\w'-]+(?: [A-Z][\w'-]+)+", self._task) + re.findall(r"[\"\u201c]([^\"\u201d]{4,40})[\"\u201d]", self._task)
+        wanted = [n for n in names if n.lower() in thought.lower() and _key(n) not in shown
+                  and _key(n) not in _key(f"{self._title} {self._address}") and _key(n) not in _key(self._searched)]
+        return max(wanted, key=lambda n: thought.lower().rfind(n.lower())) if wanted else ""
+
     def _example_here(self, els: list[dict]) -> tuple[int, str] | None:
         """"the Dropdown example" has the link "Dropdown"; it was on the screen and passed by (herokuapp)."""
         example = re.search(r"\bopen the ([A-Z][a-z]{3,}) (?:example|demo)\b", self._task)

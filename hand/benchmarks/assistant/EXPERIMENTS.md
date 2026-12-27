@@ -2233,5 +2233,9 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - **A reply with anything after its JSON lost its thought,** and with it the answer. Now read; if a reply is really cut off, the thought is kept and the raw text logged.
 - From E93 (gemma): the row of "Buy milk" was read as an empty box and typed at ten times; the field that took words before is used. A filled form that was not sent is
   scrolled in small steps, an advert covered the lower third and "Submit" was jumped over 16 times.
+- **Check of the four failed tasks (45af05a):** hockey and packages solved. In the shop the right button was pressed at once, then "Winter Top", one row further down, was scrolled
+  over 19 times. A name of the task the model scrolls for is now looked for in the page (ctrl+f), once per page.
+- **The check of the directions task was too narrow:** GLM reported 161 km, which is what the site shows between the two city centres; only 120 to 159 were allowed. Now
+  120 to 169 km. No earlier failure changes by this: none of them had reported a distance read from the site.
 - Not fixed: signs without a name on OpenStreetMap.
 - Result: to come (with E94, all models on this version, the local one as well).

@@ -877,6 +877,20 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         run["actions"].append(entry)
                         log(entry)
                         break
+                named = progress.name_to_find(thought, els) if live and a == "scroll" and b_idx == 0 and not far else ""
+                if named and not finds.get((address, named.lower())):
+                    finds[(address, named.lower())] = 1
+                    wb.focus_window(hwnd)
+                    there = find_in_page(rig, guard, named)
+                    entry["looked_for_name"] = [named, there]
+                    if there:
+                        entry["hand_status"] = "Done"
+                        last = f"Done: instead of scrolling, {named!r} was looked for in the page and scrolled to"
+                        history.append(f"look for {named!r} in the page -> found")
+                        progress.acted("scroll", named, "Done", -5)
+                        run["actions"].append(entry)
+                        log(entry)
+                        break
                 if far and not linked.get((address, far[1].lower())) and finds.get((address, far[1].lower()), 0) < 4:
                     # sixteen screens down an index of 20,000 names, in a list by the alphabet (cran.r-project.org)
                     a, n = "type", far[0]
@@ -1168,6 +1182,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 # "input sent" after a scroll was taken for a form that was sent (automationexercise.com)
                 plain = {"scroll": "scrolled", "type": "the words were typed, nothing was sent yet", "key": "the key was pressed"}
                 last = f"{st}: {plain.get(a, detail_txt) if detail_txt == 'input sent' else detail_txt}"
+                if entry.get("looked_for_name"):
+                    last += f"; the page was also searched: {named!r} is not in it so far. It may be on another page, or under another name"
                 if entry.get("held"):
                     bail_batch = True
                     last += (" (not clicked: the list went on below the window and all of it must be compared"

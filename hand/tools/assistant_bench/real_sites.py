@@ -649,7 +649,7 @@ _ACTS = [
      "and an interest rate of 6 percent. Report the monthly principal and interest.", r"calculator\.net/mortgage-calculator\.html", r"1,?798\.6[45]", 24),
     ("act_route", "https://www.openstreetmap.org/",
      "On OpenStreetMap, get directions by car from Cambridge, England to Oxford, England. Report the distance.",
-     r"openstreetmap\.org/directions", r"(?i)\b(1[2-5]\d(\.\d)? ?km|[789]\d(\.\d)? ?mi)", 24),
+     r"openstreetmap\.org/directions", r"(?i)\b(1[2-6]\d(\.\d)? ?km|([789]\d|10[0-5])(\.\d)? ?mi)", 24),  # 161 km from centre to centre, by the site itself
     ("act_date_add", "https://www.timeanddate.com/date/dateadd.html",
      "With this calculator, find out which date is 90 days after 15 February 2025. Report the date.", r"timeanddate\.com/date/dateadded\.html",
      r"(?i)\b(16(th)? (of )?May|May 16(th)?),? 2025\b", 24),

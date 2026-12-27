@@ -1973,9 +1973,9 @@ def test_buttons_of_the_same_name_are_told_apart_by_what_stands_above():
     for x, name, price in ((300, "Blue Top", "Rs. 500"), (540, "Men  Tshirt.", "Rs. 400"), (780, "Sleeveless Dress", "Rs. 1000")):
         page += [el("TextLabel", price, x, 300), el("TextLabel", name, x, 335), el("Button", "Add to cart", x, 370), el("Button", "+ View Product", x, 430)]
     of = owners(page)
-    assert of[3] == "Blue Top" and of[7] == "Men  Tshirt" and of[11] == "Sleeveless Dress"
-    said = " ".join(Progress("Add the Men Tshirt to the cart.").look(page)[0])
-    assert "[7] 'Add to cart' of 'Men  Tshirt'" in said
+    assert of[3] == "Blue Top" and of[7] == "Men Tshirt" and of[11] == "Sleeveless Dress"
+    said = Progress("Add the Men Tshirt to the cart.").look(page)[0]
+    assert "[7] 'Add to cart' of 'Men Tshirt'" in said
     assert not owners([el("Button", "Edit", 300, 300), el("Button", "Edit", 500, 300)])
 
 
@@ -1985,3 +1985,11 @@ def test_a_reply_with_something_after_it_keeps_its_thought():
     for extra in ("", "\n```", "\nThat is all."):
         assert parse_reply("```json\n" + reply + extra)["thought"] == 'It is "8967" days.'
     assert parse_reply(reply[:-1])["thought"].startswith("It is") and parse_reply(reply[:-1])["salvaged"]
+
+
+def test_a_name_of_the_task_is_looked_for_instead_of_scrolling():
+    p = Progress("In this practice shop, put one Men Tshirt and one Winter Top into the cart and open the cart.")
+    page = [el("TextLabel", "Men  Tshirt.", 540, 335)]
+    assert p.name_to_find("Men Tshirt is in the cart; I scroll down to find Winter Top.", page) == "Winter Top"
+    assert p.name_to_find("I scroll down.", page) == "" == p.name_to_find("Men Tshirt is here.", page)
+    assert p.name_to_find("Find Winter Top.", [*page, el("TextLabel", "Winter Top", 300, 335)]) == ""
