@@ -2163,4 +2163,43 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - **Titles without quotation marks** after "find the paper": the advice on sorting (newest first) was there, but only for quoted titles.
 - **Directions:** the lower box is named when both ends say the same place.
 - Not fixed: the advert over the clothes shop itself, adverts that look like "Continue", PubChem's field when the cursor is not in it.
+
+**Result** (a82662b, gemma-4-e4b, two tries each, no plan):
+
+| set | E91 | E92 |
+|---|---|---|
+| acts | 10/24 | 13/24 recorded, **12/24** in truth |
+| jobs | 15/24 recorded, 13 on solid evidence | 15/24 |
+| both | 25/48 recorded, 23 on solid evidence | 28/48 recorded, **27/48** in truth |
+| tune (older set, one try) | - | 12/12 |
+
+- **Taken off, contact_form try 1:** the form was never sent. The harness had said "input sent" after a scroll, and the model reported "successfully sent". The check now
+  asks for the site's own words; older results of this task are not comparable without a look.
+- Four more than E91 can still be chance (two tries per task).
+- Passed for the first time: mortgage, route, books_compare (1/2 each). Now 2/2: date_add, dropdown_boxes, pizza, two_packages. github_release passed twice with the
+  release really looked up.
+- Lost: cart_ipod (2 to 0), books_count and two_towers (2 to 1 each).
+- Click by place works: one "Stale" in the whole run, 14 before.
+
+### E93 - Causes found in that run (harness)
+
+- **My bug, tool shop, both tries:** a click on "Add to cart" seemed to do nothing, and the harness pressed it a second time by itself. Four pliers lay in the cart.
+  Buttons that do something each time are never pressed again by the harness.
+- **My program did not say what had happened, to-do list, both tries:** the circle was hit and the task ticked. The hint spoke of "no other page", and the task was
+  unticked again. The count "N items left" now tells whether a tick worked, was undone, or hit another line.
+- **My bug, mortgage:** "$0" stood in its box as "0 %", was not recognised and was typed into the site's search too. Words for a box of a form stay there. A box can be
+  named by the words beside it. What the calculator says after its button is named ($1,798.65 stood there and was not seen).
+- **Two hints against each other, mortgage:** one said to untick the taxes, the other held that click.
+- **"input sent"** is no longer said after a scroll or a key.
+- **A form that was not sent** is not taken as done (up to three times).
+- **Adverts:** the usual lures ("Click Here to Continue") are held once, a name that led to such a page always. On a second visit to an add-on page it is again
+  said to go back. Something that slid over the page after a click is named with its closing sign.
+- **Lists:** "most wins" was answered from 6 of 21 years, "cheapest" from 8 of 14 books. Tables count as lists, and a list never scrolled is not taken as whole. At the end
+  of a list the model was sent back to the page before; now it is told to answer.
+- **A link that shows its address but does not open** (iPod, four clicks) is opened with enter the second time.
+- **Directions:** a wrong place in the lower box is named (a Microsoft office in the other Cambridge).
+- **PubChem:** the place under the headline "Quickly find ..." is tried as a field.
+- "the name Alex Test" was taken for a kind of thing called "name".
+- The iPod cart keeps what an earlier try put in: try 2 began with 3 in it. A person's cart does too; left as it is.
+- Not fixed: authors over two lines ("Aidan N." and "Gomez" counted as two), subscripts (C8H10N4O2).
 - Result: to come.

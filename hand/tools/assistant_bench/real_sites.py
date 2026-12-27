@@ -655,7 +655,8 @@ _ACTS = [
      r"(?i)\b(16(th)? (of )?May|May 16(th)?),? 2025\b", 24),
     ("act_contact_form", "https://automationexercise.com/contact_us",
      "This contact form is for practice. Send it with the name Alex Test, the email alex.test@example.com, the subject Hello and the "
-     "message This is a test. Report what the site says afterwards.", r"automationexercise\.com/contact_us", r"(?i)success", 20),
+     "message This is a test. Report what the site says afterwards.", r"automationexercise\.com/contact_us",
+     r"(?i)submitted success|success\W+your details", 20),
     ("act_dropdown_boxes", "https://the-internet.herokuapp.com/",
      "On this test site, open the Dropdown example and choose Option 2. Report which option is chosen then.",
      r"herokuapp\.com/dropdown", r"(?i)option 2", 12),

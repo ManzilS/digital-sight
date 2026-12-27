@@ -1831,3 +1831,88 @@ def test_the_circle_inside_the_box_of_its_row():
     p.acted("click", "Call the dentist", "Done")
     p.look(page, title="TodoMVC", address="todo.example.org/x")
     assert "[1]" in p.next_line
+
+
+TODO = "Add the task Call the dentist. Mark Call the dentist as completed, then show only the active tasks. Report how many items are left."
+
+
+def _todo(left):
+    return [el("Icon", "", 469, 317, 38, 34), el("Button", "Call the dentist", 462, 305, 556, 59), el("Icon", "", 469, 257, 38, 34),
+            el("Button", "Buy milk", 462, 246, 556, 59), el("TextLabel", f"{left} items left!", 470, 400)]
+
+
+def test_a_tick_that_worked_is_said():
+    p = Progress(TODO)
+    page = _todo(3)
+    p.look(page, title="TodoMVC", address="todo.example.org/x")
+    p.acted("click", None, "Done", el=page[0])
+    p.look(_todo(2), title="TodoMVC", address="todo.example.org/x")
+    assert "is completed now" in p.next_line
+    p.acted("click", "Call the dentist", "Done", el=page[1])
+    p.look(_todo(2), title="TodoMVC", address="todo.example.org/x")
+    assert "does not tick" not in p.next_line
+
+
+def test_a_tick_on_another_line_is_said():
+    p = Progress(TODO)
+    page = _todo(3)
+    p.look(page, title="TodoMVC", address="todo.example.org/x")
+    p.acted("click", None, "Done", el=page[2])
+    p.look(_todo(2), title="TodoMVC", address="todo.example.org/x")
+    assert "another line" in p.next_line
+
+
+def test_what_is_never_pressed_twice_at_once():
+    from progress import acts_once
+    assert all(acts_once(el("Button", n)) for n in ("Add to cart", "Submit", "+", "Order now"))
+    assert not acts_once(el("Button", "json (Python module)")) and not acts_once(None)
+
+
+def test_a_form_is_not_sent_by_scrolling():
+    p = Progress("This contact form is for practice. Send it with the name Alex Test and the subject Hello. Report what the site says.")
+    page = [el("TextBox", "Name"), el("TextBox", "Subject", y=60)]
+    p.look(page, title="Contact", address="shop.example.org/contact")
+    p.acted("type", "Alex Test", "Done")
+    p.look(page, title="Contact", address="shop.example.org/contact")
+    assert "no button that sends it" in (p.check_done("It was sent.") or "")
+    p.acted("click", "Submit", "Done")
+    assert "no button that sends it" not in (p.check_done("Success, it was sent.") or "")
+
+
+def test_an_advert_is_not_clicked():
+    p = Progress("In this shop, put the Winter Top into the cart.")
+    shop = [el("Button", "Products"), el("Button", "Continue", y=60), el("Button", "Click Here to Continue", y=90)]
+    p.look(shop, title="Shop", address="shop.example.org/")
+    assert p.check_advert(shop[1]) is None
+    assert "advert" in p.check_advert(shop[2])
+    p.acted("click", "Continue", "Done", el=shop[1])
+    p.look([el("Button", "Add this extension")], title="Meter", address="meter.example.com/x")
+    assert "another site" in p.next_line
+    p.acted("key", "alt+left", "Done")
+    p.look(shop, title="Shop", address="shop.example.org/")
+    assert "led to another site" in p.check_advert(shop[1])
+    assert p.check_advert(shop[0]) is None
+
+
+def test_the_wrong_end_of_a_way_is_named():
+    p = Progress("Find directions by car from Cambridge, England to Oxford, England. Report the distance.")
+    ends = [el("Dropdown", "OSRM", 130, 150, 180, 30), el("TextBox", "From", 30, 190, 260, 30), el("Button", "Microsoft New England Research", 30, 230, 260, 30)]
+    p.look(ends, title="OpenStreetMap", address="map.example.org/directions?to=Cambridge")
+    assert "[3]" in p.next_line and "Oxford, England" in p.next_line and "Cambridge, England" in p.next_line
+
+
+def test_what_a_calculator_says_is_named():
+    p = Progress("With this calculator, find out the monthly payment for a loan. Report the monthly payment.")
+    page = [el("Button", "Calculate"), el("Button", "Monthly Pay: $2,186.87", y=60)]
+    p.look(page, title="Calculator", address="calc.example.org/a")
+    p.acted("click", "Calculate", "Done", el=page[0])
+    p.look([page[0], el("Button", "Monthly Pay: $1,798.65", y=60)], title="Calculator", address="calc.example.org/a?x=1")
+    assert "1,798.65" in p.next_line
+
+
+def test_the_name_belongs_to_its_box():
+    from progress import box_of
+    form = [el("TextLabel", "Home Price", 20, 100, 80, 20), el("Button", "$400,000", 110, 100, 90, 20), el("Button", "Down Payment", 20, 130, 85, 20),
+            el("Dropdown", "20", 110, 130, 90, 20), el("Button", "Calculate", 110, 200, 90, 30)]
+    assert box_of(form[2], form) == 4
+    assert box_of(form[3], form) is None and box_of(form[4], form) is None

@@ -76,7 +76,7 @@ _PAGE_NAME = re.compile(r"\bopen (?:the |its )?(?:page |section |entry )?(?:(?-i
 _CALLED = re.compile(r"\b(?:named|called) ([A-Za-z][\w.-]*\w)(?= and\b|[.,]? *$|[.,] )")
 # "the English writer Douglas Adams": what tells one of two with the same name from the other
 _BY_AUTHOR = re.compile(r"\b(?:poem|story|book|play|novel|essay|speech|song|text) ([A-Z][^.\"]*?) by (?:[A-Z][\w.]* )*([A-Z]\w+)\W*$")
-_KIND_OF = re.compile(r"\bthe (?:[A-Z][a-z]+ )?((?!page|site|box|section|entry|item|class|paper|article)[a-z]{4,}) ([A-Z]\w+(?: [A-Z]\w+)+)")
+_KIND_OF = re.compile(r"\bthe (?:[A-Z][a-z]+ )?((?!page|site|box|section|entry|item|class|paper|article|name\b|subject\b|title\b|email\b|message\b|option\b)[a-z]{4,}) ([A-Z]\w+(?: [A-Z]\w+)+)")
 _ARTICLE = re.compile(r"\bopen the (?:article|page|entry) (?:about|of|on|for) (?:the )?([A-Z][\w' -]+?)(?= and\b|[.,])")
 _ENDING = re.compile(r"[a-z]?(ing|s|es|ed|er|ers|ation|ations)")
 _AMOUNT = re.compile(r"\D{0,2}(\d[\d,]*\.\d\d)")
@@ -325,6 +325,12 @@ _SEARCH_FOR = re.compile(r"\bsearch for ([A-Z][\w'-]*(?: [A-Z][\w'-]*)*)")
 _PUT_IN_CART = re.compile(r"\b(?:put|add) (.{3,80}?) (?:in|into|to) the (?:cart|basket)\b", re.I)
 _LEAVES_BROWSER = re.compile(r"\b(win|windows|super|meta|cmd|command)\b|\balt ?\+ ?(tab|f4|space|esc)|\bctrl ?\+ ?(alt|esc|shift|[wtnqojhu]\b|f4)|\bf1[12]\b", re.I)
 _ADDS = re.compile(r"\badd to (your |the |my )?(shopping )?(cart|basket|bag)\b", re.I)
+_ONCE = re.compile(r"^\W*(add|order|buy|pay|book|delete|remove|post|publish|sign up|register|confirm)\b|^\W*\+\W*$", re.I)
+_AN_ADVERT = re.compile(r"^\W*((click|tap)( here)? to (continue|start|download|open)|click here|tap [\"']?(download|open|start)\b.*)\W*$", re.I)
+_LURES = re.compile(r"^\W*(continue|open|download|start|install|visit site|learn more|shop now|get started|play)( now)?\W*$", re.I)
+_CLOSES = re.compile(r"^\W*(x|close)\W*$", re.I)
+_TO_SEND = re.compile(r"\b(submit|send (it|the form|this form)|fill (in|out))\b", re.I)
+_LEFT_OVER = re.compile(r"\b(\d+) items? left\b", re.I)
 _ADDED = re.compile(r"\b(added to (your |the )?(shopping )?(cart|basket|bag)|(product|item) (was |has been )?added|you have added)\b", re.I)
 _CART_SIGN = re.compile(r"^\W*(view |open |my |shopping |your )*(cart|basket)\W*\d*\W*$", re.I)
 _SENDS_WORDS = re.compile(r"^\W*(add|go|ok|next|search|sign|log|post|create|update)\b", re.I)
@@ -390,6 +396,20 @@ def form_fields(els: list[dict]) -> list[tuple[str, int, str]]:
 def is_form_box(e: dict | None, els: list[dict]) -> bool:
     """A box of a form, or a value that stands in one: words meant for it do not belong into the site's search."""
     return bool(e) and (any(els[i - 1] is e for _, i, _ in form_fields(els)) or bool(_name(e)) and bool(_VALUE.match(_name(e))))
+
+
+def acts_once(e: dict | None) -> bool:
+    """Pressing it twice does it twice. "Add to cart" seemed to do nothing, was pressed again at once, and four pliers lay in the
+    cart instead of two (practicesoftwaretesting.com)."""
+    return bool(e) and bool(_ADDS.search(_name(e)) or _SENDS.search(_name(e)) or _ONCE.search(_name(e)))
+
+
+def box_of(e: dict | None, els: list[dict]) -> int | None:
+    """The box of a form that this name belongs to: "0" was typed at the words "Down Payment" (calculator.net)."""
+    if not e or is_form_box(e, els):
+        return None
+    hits = [i for n, i, _ in form_fields(els) if _key(n) == _key(_name(e)) and abs(els[i - 1]["bounds"]["y"] - e["bounds"]["y"]) <= 20]
+    return hits[0] if len(hits) == 1 else None
 
 
 def below_label(e: dict) -> dict:
@@ -795,6 +815,11 @@ class Progress:
         self._pressed: list[tuple[str, str]] = []  # (name clicked or "", address), one per action
         self.wrote = ""  # words typed last into a field and not sent
         self._last_spot: dict | None = None  # the element clicked last, kept over a look
+        self._site_before = ""
+        self._adverts: set[str] = set()  # names whose click led to another site
+        self._items_left: int | None = None
+        self._ticked = False
+        self._pressed_send = False
         self._added: list[tuple[str, dict]] = []  # (address, button) of what went into the cart
         self._added_held: dict[str, int] = {}
         self._to_cart = 0  # times the way to the cart was said
@@ -821,6 +846,10 @@ class Progress:
         if el and action == "click" and status == "Done" and _ADDS.search(_name(el)):
             self._added.append((self._address, el))
         self._acts.append((action, label or "", status, amount or 0))
+        if status in ("Done", "NoEffect") and (action == "click" and (_SENDS.search(label or "") or _SENDS_WORDS.search(label or "")
+                                               or re.search(r"\b(submit|send|order)\b", label or "", re.I))
+                                               or action == "key" and re.search(r"\b(enter|return)\b", label or "", re.I)):
+            self._pressed_send = True
         self._pressed.append((label or "" if action == "click" else "", self._address))
         if action == "key" and label and label.lower() == "end":
             self._ends_seen.add(self._address)
@@ -1131,7 +1160,8 @@ class Progress:
         """Once per address: the cheapest is asked for, and the page is left before its end was seen. The cheapest of 19 poems was
         taken from the first four (books.toscrape.com)."""
         said = f"whole list {self._address}"
-        if (not el or not _CHEAPEST.search(self._task) or not self._more_below or self._bottom_reached or not self._priced_here()
+        # the lower edge does not always tell: 14 books, 8 on the screen, and no word that the page went on (books.toscrape.com)
+        if (not el or not _CHEAPEST.search(self._task) or self._scrolled_here and not self._more_below or self._bottom_reached or not self._priced_here()
                 or self._address == self._start_address or said in self._warned
                 or self._compare and table_rows(self._prev or [])):  # those clicks have their own hold
             return None
@@ -1145,6 +1175,8 @@ class Progress:
         order (returns, development seeds 8 and 12)."""
         if not el or el.get("role") not in ("Checkbox", "Radio") or "choice again" in self._warned:
             return None
+        if el["role"] == "Checkbox" and (el.get("state") or {}).get("checked"):
+            return None  # taxes the task does not ask for: one hint said to untick them, this one held it (calculator.net)
 
         task = _stems(self._task)
         if not _stems(_name(el)) or set(_stems(_name(el))) & set(task):
@@ -1192,10 +1224,21 @@ class Progress:
             # asked for 3, six lay in the cart, and their total was reported (lambdatest playground)
             why = ("cart", f"before you report, compare the cart with your task: it asks for {put[1].strip()!r}. Read the quantity and the items on "
                            "this screen. If they differ, put it right first; if they are as asked, reply done again with the same answer.")
-        elif _WHOLE_LIST.search(self._task) and self._more_below and self._priced_here():
+        elif (_WHOLE_LIST.search(self._task) and not self._bottom_reached and (self._more_below or not self._scrolled_here)
+              and (self._priced_here() or self._more_below and len(table_rows(self._prev or [])) >= 3)):
+            # 51 wins was the most of the first six years; fifteen more stood below (scrapethissite.com)
             # four of eight books were on the screen, and "0 cost less than 40" was the answer (books.toscrape.com)
             why = ("below", "the page goes on below the window, and your task is about the whole list. Scroll down to its end and count "
                             "or compare the rest too, then reply done.")
+        elif _TO_SEND.search(self._task) and self._typed_here and not self._pressed_send:
+            # the boxes were filled, the page scrolled, and the form was reported as sent (automationexercise.com)
+            # three times: a form said to be sent that was not is worse than a few more steps
+            why = (f"unsent {min(2, sum(h.startswith('unsent') for h in self._done_held))}",
+                   "you have filled in the form, but no button that sends it was clicked yet. Find it below the last box (close or scroll past "
+                   "an advert that covers it), click it, and report what the site says then.")
+        elif re.search(r"\breport both (heights|lengths|prices|years|dates|numbers|versions|totals|ages|times)\b", self._task, re.I) and len(set(re.findall(r"\d[\d.,]*", answer))) == 1:
+            # 829.8 was reported, 632 was found eight steps before and left out (Wikipedia)
+            why = ("both", "your task asks for both, and your answer has one only. Your earlier notes may hold the other. Reply done again with both.")
         elif self._on_engine():
             why = ("engine", "this is a search engine, not the site your task names. Go back to the site with action "
                              '"key" and keys "alt+left", and find it there.')
@@ -1272,7 +1315,16 @@ class Progress:
             self._written.add(_key(wrote))
         site = _site(address)
         self._home = self._home or site
-        if site and site != self._home and f"away {site}" not in self._warned and self._pressed and self._pressed[-1][0]:
+        came, self._site_before = site != self._site_before, site
+        if came and site and site != self._home and self._pressed and self._pressed[-1][0] and (
+                _LURES.match(self._pressed[-1][0]) or _ADDON.search(" ".join(_name(e) for e in _real(els)))):
+            self._adverts.add(_key(self._pressed[-1][0]))
+        if site and site != self._home and not came and _ADDON.search(" ".join(_name(e) for e in _real(els))):
+            # said on the first visit only; on the second the page of the add-on was used for five steps (automationexercise.com)
+            self.next_line = (f"this is an advert on another site, {site!r}, that wants to install something. Click nothing here. Go back with action "
+                              '"key" and keys "alt+left".')
+            return
+        if site and site != self._home and came and self._pressed and self._pressed[-1][0]:
             # an advert on the way to "Products" led to a page that installs an add-on; seven steps were spent there
             self._warned.add(f"away {site}")
             self.next_line = (f"your click on {self._pressed[-1][0]!r} left {self._home!r}: this is another site, {site!r}. If your task did not "
@@ -1322,6 +1374,17 @@ class Progress:
                 return f"your task says to search for {words[1]!r}: use action \"type\" with element {field} and text \"{words[1]}\"."
         way = re.search(r"\bfrom ([A-Z]\w+)[^.]*? to ([A-Z]\w+(?:, [A-Z]\w+)?)", self._task)
         if way and "directions" in f"{self._address} {self._title}".lower():
+            boxes = sorted((e["bounds"]["y"], i) for i, e in enumerate(els, 1) if e.get("role") in ("Button", "TextBox", "Dropdown")
+                           and e["bounds"]["x"] < 400 and e["bounds"]["width"] >= 120)
+            up = next(((y, i) for y, i in boxes if re.fullmatch(r"\W*from\W*", _name(els[i - 1]), re.I) or _name(els[i - 1]).startswith(way[1])), None)
+            low = next((i for y, i in boxes if up and 0 < y - up[0] <= 60), None)
+            if up and low and not _name(els[low - 1]).startswith((way[1], way[2].split(",")[0])):
+                # the start was looked for as a place first, and it stood in the box for the end (openstreetmap.org)
+                start = re.search(r"\bfrom ([A-Z]\w+(?:, [A-Z]\w+)?)", self._task)
+                empty = not _name(els[up[1] - 1]).startswith(way[1])
+                return (f"[{up[1]}] is where the way begins and [{low}] under it is where it ends; that one says {_name(els[low - 1])!r}, which is wrong. "
+                        + (f'First use action "type" with element {up[1]} and text "{start[1] if start else way[1]}" and key "enter". Then ' if empty else "Now ")
+                        + f'use action "type" with element {low} and text "{way[2]}", then action "key" with keys "enter".')
             ends = [(e["bounds"]["y"], i) for i, e in enumerate(els, 1) if e.get("role") in ("Button", "TextBox", "Dropdown")
                     and e["bounds"]["x"] < 400 and e["bounds"]["width"] >= 120 and _name(e).startswith(way[1])]
             goal = way[2].split(",")[0]
@@ -1347,7 +1410,9 @@ class Progress:
             return ("these boxes of a date are still empty: " + ", ".join(f"[{i}] ({_DATE_PARTS[n]})" for i, n in parts[:6])
                     + '. Fill each one with action "type", its element and the number; do not click them. Send the form only when none is empty.')
         done = _COMPLETE.search(self._task)
-        if done and acts and acts[-1][0] == "click" and _key(acts[-1][1]) == _key(done[1]):
+        if told := self._tick_worked(els):
+            return told
+        if done and not self._ticked and acts and acts[-1][0] == "click" and _key(acts[-1][1]) == _key(done[1]):
             row = next((e for e in els if _key(_name(e)) == _key(done[1])), None)
             if row:
                 b = row["bounds"]
@@ -1381,6 +1446,47 @@ class Progress:
         if not acts or acts[-1][0] != "click" or not _ADDS.search(acts[-1][1]):
             return ""
         return next((_name(e) for e in _real(els) if _ADDED.search(_name(e)) and len(_name(e)) <= 120), "")
+
+    def check_advert(self, el: dict | None) -> str | None:
+        """Always for a name that led to another site before, once per name for the usual words of adverts. "Click Here to Continue" and
+        "Continue" led to a page that installs an add-on, four times over (automationexercise.com)."""
+        name = _key(_name(el)) if el else ""
+        if not name or name in _key(self._task) or _site(self._address) != self._home:
+            return None
+        known = name in self._adverts
+        if not known and (not _AN_ADVERT.match(_name(el)) or f"advert {name}" in self._warned):
+            return None
+        self._warned.add(f"advert {name}")
+        close = next((i for i, e in enumerate(self._prev or [], 1) if _CLOSES.match(_name(e)) and e.get("role") != "TextLabel"), None)
+        return (f"not clicked: {_name(el)!r} " + ("led to another site before, it is an advert. " if known else "looks like an advert, not a part of this site. ")
+                + (f"If it covers the page, close it with [{close}]. " if close else "If it covers the page, use action \"key\" with keys \"esc\", or scroll. ")
+                + "Use the site's own controls for your task.")
+
+    def _tick_worked(self, els: list[dict]) -> str:
+        """Said for a tick that worked: it did, nothing told so, and the task was unticked again (todomvc.com)."""
+        done = _COMPLETE.search(self._task)
+        left = next((int(m[1]) for e in _real(els) if (m := _LEFT_OVER.search(_name(e)))), None)
+        before, self._items_left = self._items_left, left
+        spot, row = self._last_spot, next((e for e in els if done and _key(_name(e)) == _key(done[1])), None)
+        if not done or not spot or not row or left is None or before is None or left == before:
+            return ""
+        if abs(spot["bounds"]["y"] + spot["bounds"]["height"] / 2 - row["bounds"]["y"] - row["bounds"]["height"] / 2) > 16:
+            return (f"that click was on another line than {done[1]!r}: {before} items were left, now {left}. Click the same place again to undo it."
+                    if left < before else "")
+        self._ticked = left < before
+        return (f"it worked: {done[1]!r} is completed now ({before} items were left, now {left}). Do not click it again, that would undo it. Go on "
+                "with the next part of your task." if self._ticked else
+                f"your click undid it: {done[1]!r} is not completed now ({before} items were left, now {left}). Click the same place once more.")
+
+    def _calculated(self, prev: list[dict], els: list[dict], label: str) -> str:
+        """What a calculator says after its button. $1,798.65 stood there, and "Calculate" was clicked again (calculator.net)."""
+        if not re.match(r"\W*(calculate|compute|convert)\b", label, re.I):
+            return ""
+        old = {_key(_name(e)) for e in _real(prev)}
+        new = [(i, _name(e)) for i, e in enumerate(els, 1) if not e.get("_synthetic") and _key(_name(e)) not in old and len(_name(e)) <= 90
+               and re.search(r"[A-Za-z]{3}.*[:=$\u20ac\u00a3].*\d", _name(e))]
+        return ("it was calculated. New on this page: " + ", ".join(f"[{i}] {n!r}" for i, n in new[:4])
+                + ". If that is what your task asks for, reply done with it.") if new else ""
 
     def check_added(self, el: dict | None) -> str | None:
         """Up to six times per page: the button was pressed and it worked. More and more pliers went into the cart, since the
@@ -1719,6 +1825,14 @@ class Progress:
                 self.next_line = (f"the address is still {address!r}, so your click on {label!r} opened no other page, but "
                                   "a menu or another part of this one. The link you need may be in it"
                                   + (": " + " or ".join(f"[{i}] {n!r}" for i, n in fits[:4]) if fits else "") + ".")
+            shut = next((i for i, e in enumerate(els, 1) if _CLOSES.match(_name(e)) and e.get("role") != "TextLabel"), None)
+            if (action == "click" and same_page and still < 0.8 and shut and not menu and not _SEARCH.search(label)
+                    and not any(_CLOSES.match(_name(e)) and e.get("role") != "TextLabel" for e in _real(prev))):
+                # an advert slid over the form and was scrolled and read for fifteen steps (automationexercise.com)
+                self.next_line = (f"your click on {label!r} opened something that lies over the page. If it is not what you need for your task, close it "
+                                  f"first: click [{shut}].")
+            if action == "click" and status != "NotSent" and (told := self._calculated(prev, els, label)):
+                self.next_line = told
             if menu and "The link you need may be in it:" not in self.next_line:
                 self.next_line = (f"a menu is open under {label!r}: " + ", ".join(f"[{i}] {n!r}" for i, n in menu[:8])
                                   + f". Choose from it if one fits. Do not click {label!r} again, that closes it.")
@@ -2054,6 +2168,10 @@ class Progress:
             # five times "Products", four times "KDE for You": the list stood further down on the first (kde.org)
             self.next_line = (f"you were on this page, {address!r}, before and saw only its top. If it is not yet what your "
                               "task asks to open, scroll down now to see the rest.")
+        if self._bottom_reached and self._scrolled_here >= 2 and not self.next_line and _WHOLE_LIST.search(self._task) and self._priced_here():
+            # all eight books were read and three counted, then it was sent back, scrolled the start page and answered four (books.toscrape.com)
+            self.next_line = ("you have seen this list to its end. If your task is about this list only and there is no further page (\"next\"), take the "
+                              "answer from your notes and reply done.")
         if self._scrolled_here >= 3 and self._way_in and not self.next_line:
             # nine scrolls on the page of a picture that was opened by mistake (Wikipedia)
             self.next_line = (f"you scrolled {self._scrolled_here} times on the page that {self._way_in!r} opened. If it does "

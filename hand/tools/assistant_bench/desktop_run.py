@@ -319,7 +319,11 @@ def try_search_fields(wb, rig, guard: str, words: str, els: list[dict], title: s
     """The words went nowhere (into the headline "Search" of a page of results): type them into the
     other places that may be the search field, until they can be read there. At most three."""
     boxes = [field_box(els[i - 1]) for i in wb.search_fields(els, title) if els[i - 1] is not tried]
-    for box in (boxes + wb.beside_search_buttons(els))[:3]:
+    places = (boxes + wb.beside_search_buttons(els))[:3]
+    if tried and tried.get("role") in ("Button", "TextLabel") and re.search(r"\b(find|search)\b.* ", tried.get("label") or "", re.I):
+        # a big empty field under its headline, which the eye does not see: "Quickly find chemical information" (PubChem)
+        places.append({**wb.below_label(tried), "width": 200})
+    for box in places:
         obs = look_at(rig)
         rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
         res = rig.act({"do": "type", "text": words, "replace": True, "timeout_ms": 3000, "window": guard,
@@ -624,6 +628,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     prev_els: list[dict] | None = None
     openers = wb.ListOpeners()  # controls seen to open a list
     clicked: dict | None = None  # the element of the last click
+    pressed_before: tuple[str, str] | None = None  # name and address of the click before this one
     last_click: str | None = None  # the last click that went through, for confirmation_line
     progress = wb.Progress(task["prompt"])  # what each action changed, and what is still untried
     plan = wb.Plan(task["prompt"]) if planner else None
@@ -879,6 +884,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 if a == "type" and live and "@" not in (act_item.get("text") or ""):
                     field = progress.opened_field or wb.search_field(els, title)
                     aimed = els[n - 1] if isinstance(n, int) and 1 <= n <= len(els) else None
+                    if named := wb.box_of(aimed, els):
+                        entry["typed_into_box_of"], n, aimed = n, named, els[named - 1]
                     before = progress.field_used_before(els) if aimed and progress.wrote_it(aimed) else None
                     if before and aimed is not els[before - 1] and (aimed.get("label") or "").strip() != (act_item.get("text") or "").strip():
                         # the second task was typed at the first one in the list (todomvc.com)
@@ -1006,6 +1013,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     wait, why = progress.check_choice(e), "not in the task"
                 if not wait and a == "click" and live:
                     wait, why = progress.check_added(e), "it is in the cart already"
+                if not wait and live and a == "click":
+                    wait, why = progress.check_advert(e), "an advert"
                 if not wait and a == "click" and live:
                     wait, why = progress.check_own_words(e), "the search field itself"
                 if not wait and a == "click" and live:
@@ -1097,7 +1106,19 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                                                   e if not entry.get("scrolled_list_of") else None, els)
                 if tries:
                     entry["stale_retries"] = tries
-                spot = start_of_line(e, els) if live and a == "click" and e and res.get("status") == "NoEffect" else None
+                spot = (start_of_line(e, els) if live and a == "click" and e and res.get("status") == "NoEffect"
+                        and not wb.acts_once(e) else None)
+                if (live and a == "click" and e and e.get("label") and res.get("status") in ("Done", "NoEffect") and not wb.acts_once(e)
+                        and pressed_before == (e["label"], address)):
+                    # the link had the mouse on it and its address was shown, and four clicks opened nothing (lambdatest playground)
+                    time.sleep(1.5)
+                    now = look_at(rig)
+                    to = shown_link(now)
+                    if to and "#" not in to and wb.same_place_share(els, wb.select_and_format_scene(now, prev_obs=None)[0]) >= 0.9:
+                        entry["link_by_enter"] = to
+                        res = rig.act({"do": "key", "keys": "enter", "timeout_ms": 3000, "window": guard}) or {}
+                        spot = None
+                pressed_before = (e["label"], address) if a == "click" and e and e.get("label") else None
                 if spot:
                     now = look_at(rig)
                     again = rig.act({**req, "target": {"bounds": spot, "rev": {
@@ -1122,7 +1143,9 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 time.sleep(0.3)
                 entry["hand_status"] = st
                 entry["hand_detail"] = detail_txt
-                last = f"{st}: {detail_txt}"
+                # "input sent" after a scroll was taken for a form that was sent (automationexercise.com)
+                plain = {"scroll": "scrolled", "type": "the words were typed, nothing was sent yet", "key": "the key was pressed"}
+                last = f"{st}: {plain.get(a, detail_txt) if detail_txt == 'input sent' else detail_txt}"
                 if entry.get("held"):
                     bail_batch = True
                     last += (" (not clicked: the list went on below the window and all of it must be compared"
@@ -1162,6 +1185,11 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     if not went_in and e and e.get("role") != "TextBox":
                         # "90" stood in the box under its name "Days:" and was said to be nowhere (timeanddate.com)
                         went_in = typed_in(wb, rig, words, wb.below_label(e))
+                    if not went_in and wb.is_form_box(e, els):
+                        # "$0" stood in the box as "0 %", was not recognised and went into the site's search as well (calculator.net)
+                        entry["not_read_back"] = went_in = True
+                        searching = False
+                        last = f"Done: {words!r} was typed into this box, but cannot be read there yet. Check what stands in it before you go on"
                     if not went_in and "@" not in words:
                         went_in = try_search_fields(wb, rig, guard, words, els, title, e, entry)
                         searching = searching or went_in
