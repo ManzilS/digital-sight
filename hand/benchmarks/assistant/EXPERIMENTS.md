@@ -2312,6 +2312,53 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - **The six failures:** date calculator twice (once each), and once each clothes shop and contact form (Kimi, out of steps after clicks on adverts), books (GLM pressed "end" in the
   Science list and never saw its middle, where the right book stood at 10.01; it answered 13.03), directions (GLM, an error of this program). See E100.
 
+### E99 - Thirty-five open models on the same saved screens (screening, no desktop)
+
+- Which models are worth an hour of the desktop each? 92 screens saved in earlier runs of the development tasks, three answers each, 9660 answers in all, 21.9 million tokens read.
+  "Right" = the first step is one that led on in a solved run (some screens have several).
+- **A filter, not a benchmark.** The right steps come from runs of the six models of E94, which favours those; three answers to one screen are not independent; the first ten lie
+  within four points and are not told apart. Four requests at a time went out beside the desktop runs, so the times are a rough guide only.
+
+  | model | right | not readable | median | slowest tenth from |
+  |---|---|---|---|---|
+  | minimax/minimax-m3.1-flash | 91 % | 0 % | 3.4 s | 7.3 s |
+  | deepseek/deepseek-v4.1-flash | 90 % | 0 % | 2.9 s | 4.2 s |
+  | minimax/minimax-m4 | 89 % | 1 % | 5.6 s | 12.6 s |
+  | z-ai/glm-5.3 | 89 % | 0 % | 3.6 s | 13.2 s |
+  | mistralai/mistral-5-flash | 89 % | 1 % | 3.8 s | 7.1 s |
+  | deepseek/deepseek-v4-pro-0813 | 89 % | 1 % | 7.5 s | 22.3 s |
+  | qwen/qwen3.8-27b | 88 % | 0 % | 2.3 s | 3.9 s |
+  | tencent/hy4.1-flash | 88 % | 0 % | 6.9 s | 19.2 s |
+  | prism-ml/ternary-bonsai-2-27b | 88 % | 3 % | 11.8 s | 38.8 s |
+  | qwen/qwen4-35b-a3b | 87 % | 1 % | 2.7 s | 4.1 s |
+  | moonshotai/kimi-k3.2-flash | 87 % | 0 % | 4.0 s | 7.7 s |
+  | google/gemma-4-31b-it | 86 % | 1 % | 2.6 s | 3.8 s |
+  | z-ai/glm-5.3-flash | 86 % | 7 % | 8.0 s | 54.4 s |
+  | qwen/qwen3.8-flash | 86 % | 0 % | 4.9 s | 13.2 s |
+  | xiaomi/mimo-v2.6-flash | 86 % | 3 % | 15.2 s | 36.8 s |
+  | qwen/qwen3.5-397b-a17b | 85 % | 0 % | 3.3 s | 5.6 s |
+  | gemma-4-12b-it | 85 % | 0 % | 3.9 s | 8.4 s |
+  | xiaomi/mimo-v2.6-pro | 84 % | 10 % | 6.4 s | 19.9 s |
+  | tencent/hy4 | 83 % | 6 % | 8.2 s | 40.1 s |
+  | stepfun/step-3.7-flash:thinking | 82 % | 0 % | 5.1 s | 8.9 s |
+  | holo3-35b-a3b | 82 % | 0 % | 2.7 s | 4.2 s |
+  | thinkingmachines/inkling-2-mini | 81 % | 0 % | 2.9 s | 6.2 s |
+  | moonshotai/kimi-k2.6 | 81 % | 0 % | 4.6 s | 7.3 s |
+  | meta-llama/llama-4-maverick | 80 % | 0 % | 2.6 s | 4.1 s |
+  | google/gemma-4-26b-a4b-it | 79 % | 0 % | 4.4 s | 8.3 s |
+  | meta/muse-glimmer-30b | 79 % | 3 % | 5.8 s | 10.5 s |
+  | nvidia/nemotron-3-ultra-550b-a55b | 78 % | 0 % | 2.5 s | 3.9 s |
+  | inclusionai/ling-3.2-flash | 76 % | 10 % | 4.9 s | 15.3 s |
+  | openai/gpt-oss-120b | 75 % | 2 % | 6.1 s | 12.8 s |
+  | mistralai/mistral-small-4-119b-2603 | 74 % | 1 % | 3.6 s | 6.3 s |
+  | longcat-2.0 | 74 % | 1 % | 4.1 s | 6.0 s |
+  | minimax/minimax-m3 | 72 % | 0 % | 2.3 s | 3.6 s |
+  | prime-intellect/intellect-4 | 53 % | 40 % | 8.2 s | 32.9 s |
+  | nvidia/nemotron-3.5-lightning | 52 % | 0 % | 2.8 s | 5.6 s |
+  | openai/gpt-oss-20b | 51 % | 34 % | 3.3 s | 19.7 s |
+
+- Tried on the desktop after it (E100): MiniMax M3.1 Flash, Mistral 5 Flash, GLM 5.3, DeepSeek V4 Pro, Hy4.1 Flash, Qwen4 35B. MiniMax M4 is left out as long as its weights are not released.
+
 ### E100 - Adverts in a tab of their own, and an error of the program
 
 - **alt+left does nothing in a tab that an advert opened, date calculator (GLM and Kimi, one try each):** the page with all that was filled in stood in the tab beside it. GLM asked for ctrl+w, alt+tab and
@@ -2324,4 +2371,32 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   a result: likely, not proven. Such an answer is an error of that step now, and the whole trace goes into the transcript.
 - **A list of prices jumped over with "end" (GLM, books):** its middle, with the right book, was never on the screen. Refused once per page when all prices must be compared.
 - Not fixed: clicks on nameless signs that belong to an advert (Kimi, clothes shop and contact form).
-- Result: to come.
+- **Result (f969605, acts and jobs, two tries each):**
+
+  | model | solved | acts, jobs | false "done" | median task | median call |
+  |---|---|---|---|---|---|
+  | Hy4.1 Flash | 46/48 | 23, 23 | 0 | 58 s | 5.1 s |
+  | Mistral 5 Flash | 45/48 | 21, 24 | 0 | 56 s | 3.9 s |
+  | DeepSeek V4 Pro | 45/48 | 21, 24 | 1 | 76 s | 9.3 s |
+  | MiniMax M3.1 Flash | 42/48 | 18, 24 | 1 | 53 s | 3.5 s |
+  | Qwen4 35B | 41/48 | 18, 23 | 1 | 48 s | 2.3 s |
+  | GLM 5.3 | not complete: 25/26 | 1/2, 24/24 | 0 | 44 s | 3.4 s |
+
+  Raw scores. The two mortgage failures each of Mistral and MiniMax were a site that did not answer (E101). GLM 5.3's `acts` stopped at the third task, because a Chrome window came to
+  the front; to be run again. The first ones were not separated from chance: 41 and 46 of 48 have overlapping ranges.
+- First check: GLM 5.4 solved the date calculator 3 of 3 and the directions 3 of 3 (they failed once each in two tries before; three tries prove little).
+
+### E101 - A site that does not answer, and boxes that were not counted
+
+- **calculator.net took no connection from this PC on 2026-12-27** (MiniMax M3.1 Flash both tries, Mistral 5 Flash the first; plain requests timed out too). Whether the site was down for all or only
+  for this PC is not known. The models were charged for it. Now each try first asks whether the site takes a connection; if not, it is not run, not counted, and listed as such.
+  The mortgage tries of the E100 runs are left out of the comparison and run again later, for every model alike.
+- **The boxes of a form were counted once per look, contact form (MiniMax, failed 1 of 2):** it fills several boxes with one reply, so five typed boxes counted as one. The small steps of E95
+  need two, so each scroll jumped over "Submit" thirteen times. Counted per box now.
+- **"Submit" was on the screen once and taken for the button of the newsletter below it (same try).** The only button of that kind is named now when a form is filled and not sent.
+- Not fixed: one try each with the to-do list (wrong answer: two tasks not told), and clothes shop (adverts) of MiniMax.
+- **Pliers (MiniMax, failed 1 of 2): the shop said "Out of stock"** and took no quantity, so the task could not be done at that moment. Mistral solved it twice half an hour later.
+  Counted as failed in the raw score; named beside it.
+- The same count was wrong in Hy4.1 Flash's only failed try of this form (twelve scrolls past the button).
+- **The message typed at "No file selected.", contact form (Mistral, failed 1 of 2):** ten times the file window opened and was cancelled. Refused now, and the field for the message is named.
+- Result: to come. Not in the E100 runs, which stay on f969605.

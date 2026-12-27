@@ -1114,6 +1114,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     entry["by_harness"] = "to the top of the page"
                     wait, why = ("not typed: these words went nowhere twice. The page was scrolled to its top instead. Look for the "
                                  "search field or its sign there."), "went to the top of the page"
+                if not wait and live and a == "type":
+                    wait, why = progress.check_file_box(e), "it attaches a file"
                 if not wait and live and a == "key":
                     wait, why = progress.check_keys(req["keys"]), "the address bar"
                 if not wait and a == "click":

@@ -181,3 +181,13 @@ def test_an_advert_in_its_own_tab_is_left(monkeypatch, works, how, keys):
     monkeypatch.setattr(desktop_run, "window_title", lambda hwnd: title[0])
     assert desktop_run.leave_strange_page(Rig(), 1, "Firefox", "https://a.org/", wait=0) == how
     assert sent == keys
+
+
+def test_a_site_that_takes_no_connection_is_told_from_one_that_does():
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        port = s.getsockname()[1]
+        assert real_sites.reachable(f"http://127.0.0.1:{port}/x", tries=1, wait=2)
+    assert not real_sites.reachable(f"http://127.0.0.1:{port}/x", tries=1, wait=2)

@@ -2109,3 +2109,28 @@ def test_a_strange_page_is_left_and_the_task_s_own_address_opens_from_there():
     p.look([el("Button", "Accept & Download", 300, 700, 500)], title="Shift", address="app.shift.com/pdf/1")
     assert p.is_away() and all(p.goes_back(k) for k in ("alt+left", "ctrl+w", "Alt + Tab")) and not p.goes_back("win+d")
     assert p.own_address("https://www.timeanddate.com/date/dateadd.html") and not p.own_address("example.com/a")
+
+
+def test_boxes_filled_by_one_reply_are_counted_one_by_one_and_the_button_is_named():
+    p = Progress("This contact form is for practice. Send it with the name Alex Test and the subject Hello.")
+    page = [el("TextBox", "Name", 120, 300), el("TextBox", "Subject", 120, 380)]
+    p.look(page, address="shop.test/contact_us")
+    p.acted("type", "Name", "Done")
+    p.acted("type", "Subject", "Done")
+    p.acted("scroll", "", "Done", -3)
+    p.look([el("TextBox", "Alex Test", 120, 300), el("TextBox", "Hello", 120, 380)], address="shop.test/contact_us")
+    assert p.form_unsent()
+    p.acted("scroll", "", "Done", -3)
+    p.look([el("Button", "Submit", 120, 200), el("TextLabel", "SUBSCRIPTION", 200, 330)], address="shop.test/contact_us")
+    assert "[1] 'Submit'" in p.next_line
+    p.acted("click", "Submit", "Done")
+    p.look([el("Button", "Submit", 120, 200)], address="shop.test/contact_us")
+    assert not p.form_unsent() and "Submit" not in (p.next_line or "")
+
+
+def test_the_box_for_a_file_takes_no_words():
+    p = Progress("Send the form with the message This is a test.")
+    page = [el("TextBox", "Your Message  Here.", 114, 451), el("TextBox", "No file selected.", 200, 620)]
+    p.look(page, address="shop.test/contact_us")
+    assert "[1]" in p.check_file_box(page[1])
+    assert p.check_file_box(page[0]) is None and p.check_file_box(None) is None

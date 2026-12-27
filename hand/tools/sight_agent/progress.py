@@ -898,6 +898,15 @@ class Progress:
         self._screens: list[tuple[str, set[str]]] = []  # (what was clicked on it, names on it), of this address, since another step
         self._covered: dict[str, int] = {}  # address -> times said that something lies over the page
 
+    def check_file_box(self, el: dict | None) -> str | None:
+        """"No file selected." is no field: a click on it opens the file window. The message was typed at it ten times
+        (automationexercise.com)."""
+        if not el or not re.match(r"\W*no files? (selected|chosen)\b", _name(el), re.I):
+            return None
+        i = next((i for i, e in enumerate(self._prev or [], 1) if re.search(r"\bmessage\b", _name(e), re.I) and e.get("role") == "TextBox"), None)
+        field = f"The field for the message is [{i}]." if i else "The field you need is another one; scroll up if it is not on this screen."
+        return f"not typed: {_name(el)!r} is where a file is attached and takes no words. {field}"
+
     def check_enter(self, keys: str) -> str | None:
         """Enter with no message box open presses the button that was clicked last once more: a second and a third phone went into the cart
         (demoblaze.com)."""
@@ -940,6 +949,9 @@ class Progress:
         if el and action == "click" and status == "Done" and _ADDS.search(_name(el)):
             self._added.append((self._address, el))
         self._acts.append((action, label or "", status, amount or 0))
+        if action == "type" and status == "Done":
+            # counted here and not once per look: five boxes filled by two replies counted as one (automationexercise.com)
+            self._typed_here[self._address] = self._typed_here.get(self._address, 0) + 1
         if action in ("click", "type") and status in ("Done", "NoEffect"):
             self._in_focus = (label or "") if action == "click" else ""
         if self.box and status == "Done" and action == "key" and re.match(r"\s*(enter|return|esc(ape)?|space)\s*$", label or "", re.I):
@@ -1574,6 +1586,12 @@ class Progress:
                 if sign:
                     # the words were clicked ten times; the circle before them ticks the task (todomvc.com)
                     return f"clicking the words {done[1]!r} does not tick it. Click the sign before them: [{max(sign)[1]}]."
+        if self.form_unsent() and not self.box and re.search(r"\bform\b", self._task, re.I):
+            send = [(i, e) for i, e in enumerate(els, 1) if e.get("role") == "Button" and re.fullmatch(r"\W*(submit|send)( (form|message))?\W*", _name(e), re.I)]
+            if len(send) == 1:
+                # "Submit" was taken for the button of the newsletter under it, and scrolled past for thirteen steps (automationexercise.com)
+                return (f"[{send[0][0]}] {_name(send[0][1])!r} is the only button of that kind on this screen. "
+                        "If every box your task names is filled, click it now.")
         if (re.search(r"\b(form|submit)\b", self._task, re.I) and self._typed_here.get(self._address, 0) >= 2 and not self.box
                 and acts and acts[-1][0] in ("type", "click")
                 and not any(e.get("role") in ("Button", "Icon", "TextBox") and _SENDS.search(_name(e)) and len(_name(e)) <= 30 for e in els)):
@@ -2362,8 +2380,6 @@ class Progress:
         example = self._example_here(els)
         if example:
             self.next_line = f"the example your task means is [{example[0]}] {example[1]!r}: click it."
-        if acts and acts[-1][0] == "type" and acts[-1][2] == "Done":
-            self._typed_here[self._address] = self._typed_here.get(self._address, 0) + 1
         if address and (help_line := self._form_help(els, acts)):
             self.next_line = help_line
         self._assist(els, address)

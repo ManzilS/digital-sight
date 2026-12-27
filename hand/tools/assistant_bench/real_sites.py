@@ -19,10 +19,12 @@ import datetime as dt
 import json
 import re
 import shutil
+import socket
 import sys
 import tempfile
 import traceback
 import time
+import urllib.parse
 import urllib.request
 
 import bench
@@ -696,6 +698,20 @@ def build(row: tuple) -> dict:
             "prompt": prompt + (ANSWER_HINT if answer else ""), "check": make_check(page, answer)}
 
 
+def reachable(url: str, tries: int = 2, wait: float = 10.0) -> bool:
+    """Whether the site takes a connection at all. One that does not says nothing about the agent: calculator.net timed out on this PC
+    for three tries of two models (2026-12-27)."""
+    at = urllib.parse.urlsplit(url)
+    for n in range(tries):
+        try:
+            socket.create_connection((at.hostname, at.port or (80 if at.scheme == "http" else 443)), timeout=wait).close()
+            return True
+        except OSError:
+            if n + 1 < tries:
+                time.sleep(3)
+    return False
+
+
 MIN_FREE = 3 * 1024 ** 3
 
 
@@ -727,6 +743,7 @@ def main() -> None:
     (out / "transcripts").mkdir(parents=True, exist_ok=True)
     rig = wb.Rig(out, gate_mode=GUARDED)
     results: dict[str, list[dict]] = {}
+    not_run: list[dict] = []
     try:
         for key in args.models:
             # Kimi K3.2 thinks before it answers: at 1500 the limit was reached first and the reply was empty, 24 of 289 (E94). The local
@@ -746,6 +763,12 @@ def main() -> None:
                     for row in rows:
                         check_space(out, tempfile.gettempdir())
                         print(f"  [real  ] {row[0]} (trial {trial}/{args.trials})...", flush=True)
+                        if not reachable(row[1]):
+                            # left out of the score and said openly, to be run again when the site is back
+                            log({"task": row[0], "trial": trial, "not_run": "site not reachable"})
+                            not_run.append({"model": key, "task": row[0], "trial": trial})
+                            print("    -> NOT RUN, the site takes no connection; not counted", flush=True)
+                            continue
                         log({"task": row[0], "trial": trial, "start": True})
                         try:
                             res = desktop_run.run_task_desktop(
@@ -765,11 +788,13 @@ def main() -> None:
                         time.sleep(2)  # one visitor's pace
             n, p = len(runs), sum(r["pass"] for r in runs)
             lo, hi = wilson_interval(p, n)
+            if left := sum(x["model"] == key for x in not_run):
+                print(f"{key} [{args.set}]: {left} tries not run, site not reachable", flush=True)
             print(f"{key} [{args.set}]: {p}/{n}, 95% CI {lo * 100:.0f}-{hi * 100:.0f}%", flush=True)
     finally:
         rig.stop()
         (out / "results.json").write_text(json.dumps(
-            {"set": args.set, "plan": args.planner or args.plan, "ahead": args.ahead, "trials": args.trials, "commit": bench._git_commit(), "results": results},
+            {"set": args.set, "plan": args.planner or args.plan, "ahead": args.ahead, "trials": args.trials, "commit": bench._git_commit(), "not_run": not_run, "results": results},
             indent=1), encoding="utf-8")
 
 
