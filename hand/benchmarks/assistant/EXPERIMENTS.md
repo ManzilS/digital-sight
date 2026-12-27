@@ -2274,7 +2274,7 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   first, then the button is clicked where it stands now.
 - Seen and left alone: the hand asks a person before clicking the to-do "Buy milk", because of the word "buy". Wrong here, but this guard is not loosened for a test.
 - Mostly the model's own (gemma): a price read from the wrong line, "at least six authors" from a cut-off line, a wrong OEIS number, a licence given up on.
-- Result: to come, after E96 was measured alone.
+- Result: measured together with E98, see there.
 
 ### E98 - The other three models of the comparison, and what they failed at
 
@@ -2300,4 +2300,28 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - **The field with the cursor was not remembered, to-do list (Qwen, both tries):** the second task was typed at the row of the first.
 - **The same click nineteen times, directions (Qwen):** the box "From" with a wrong place in it. The third click on an unchanged page is refused and says how to change a box.
 - **PubChem's search box is not seen by the eye** (dark, no frame; failed by Qwen and Gemma 12B twice, by e4b once): the place tried under the headline lay a few pixels above the box. A lower one is tried first.
-- Result: to come, with E97.
+- **Result, E97 and E98 together (9456bc0, acts and jobs, two tries each):**
+
+  | model | solved, E94 | solved, now | false "done", E94 / now | median task, E94 / now | median call, E94 / now |
+  |---|---|---|---|---|---|
+  | Kimi K3.2 Flash | 45/48 | 45/48 (21, 24) | 0 / 1 | 57 / 45 s | 5.2 / 4.8 s |
+  | GLM 5.4 | 43/48 | 45/48 (22, 23) | 3 / 2 | 44 / 48 s | 3.4 / 4.6 s |
+
+  Two more for GLM and none for Kimi: within chance. The clothes shop is the clear change: 3 of 4 tries solved, 0 of 12 before over six models.
+  The screening (E99) asked NanoGPT four things at once all the time, so the times are no clean comparison.
+- **The six failures:** date calculator twice (once each), and once each clothes shop and contact form (Kimi, out of steps after clicks on adverts), books (GLM pressed "end" in the
+  Science list and never saw its middle, where the right book stood at 10.01; it answered 13.03), directions (GLM, an error of this program). See E100.
+
+### E100 - Adverts in a tab of their own, and an error of the program
+
+- **alt+left does nothing in a tab that an advert opened, date calculator (GLM and Kimi, one try each):** the page with all that was filled in stood in the tab beside it. GLM asked for ctrl+w, alt+tab and
+  alt+left for eleven steps, was refused or got nowhere, and then said "done" without having used the calculator. Now, on another site than the task's, any of these keys goes back;
+  if the window's title stays, the tab to the left is taken; if that does nothing either, the task's first page is opened by its address. No tab is closed.
+  From another site the address of the task's site may be typed too (Kimi typed it into Dell's search).
+- **How the advert was opened is not proven.** Both times "90" was typed at "Days:" right after the address had changed, one look was refused as outdated, and the advert came up. On a new address
+  the program first types without a click, for fields the eye does not see; there the cursor was still in the year. Left out now for names that end in a colon.
+- **One run ended with "'str' object has no attribute 'get'", directions (GLM).** The place was not logged. The hand answers a request that does not fit in plain text, and that was used as if it were
+  a result: likely, not proven. Such an answer is an error of that step now, and the whole trace goes into the transcript.
+- **A list of prices jumped over with "end" (GLM, books):** its middle, with the right book, was never on the screen. Refused once per page when all prices must be compared.
+- Not fixed: clicks on nameless signs that belong to an advert (Kimi, clothes shop and contact form).
+- Result: to come.

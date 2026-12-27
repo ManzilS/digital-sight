@@ -21,6 +21,7 @@ import re
 import shutil
 import sys
 import tempfile
+import traceback
 import time
 import urllib.request
 
@@ -754,6 +755,7 @@ def main() -> None:
                         except wb.ScreenBlocked:
                             raise
                         except Exception as exc:
+                            log({"harness_error": traceback.format_exc()[-1500:]})
                             res = {"task": row[0], "actions": [], "pass": False, "steps": 0, "seconds": 0.0,
                                    "check": f"harness error: {exc!r}"[:300], "final_state": {}}
                         res["trial"] = trial

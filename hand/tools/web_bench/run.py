@@ -358,7 +358,9 @@ class Rig:
         return body
 
     def act(self, req: dict) -> dict:
-        return http_req("POST", f"{HAND}/act", req, self.hand_tok)[1]
+        res = http_req("POST", f"{HAND}/act", req, self.hand_tok)[1]
+        # a request that does not fit (a number where text belongs) is answered in plain text, which ended the run with an error
+        return res if isinstance(res, dict) or res is None else {"status": "Error", "detail": str(res)[:180]}
 
     def stop(self) -> None:
         self.detach_window()

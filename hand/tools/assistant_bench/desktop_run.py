@@ -533,6 +533,21 @@ def settle(wb, rig, hwnd: int, limit: float = 10.0, leaving: str = "") -> dict:
     return seen
 
 
+def leave_strange_page(rig, hwnd: int, guard: str, start_page: str, wait: float = 1.5) -> str:
+    """Back to the task's site. An advert opens in a tab of its own, where alt+left does nothing: eleven steps were spent there, and all that
+    was filled in stood in the tab beside it (timeanddate.com). No tab is closed. Returns what brought it back."""
+    before = window_title(hwnd)
+    for how, steps in (("back", [{"do": "key", "keys": "alt+left"}]), ("tab", [{"do": "key", "keys": "ctrl+pageup"}]),
+                       ("address", [{"do": "key", "keys": "ctrl+l"}, {"do": "type", "text": start_page}, {"do": "key", "keys": "delete"},
+                                    {"do": "key", "keys": "enter"}])):
+        for step_of in steps:
+            rig.act({**step_of, "timeout_ms": 3000, "window": guard})
+        time.sleep(wait)
+        if window_title(hwnd) != before:
+            return how
+    return ""
+
+
 def went_back_last(actions: list[dict]) -> bool:
     """The last action that can change the page was the browser's way back."""
     moved = [x for x in actions if x.get("action") not in ("done", "give_up", "scroll", None) and not x.get("held")]
@@ -904,6 +919,18 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
                 if live and a == "key" and progress.is_address_bar(act_item.get("keys")) and b_idx + 1 < len(batch) and progress.own_address(batch[b_idx + 1].get("text")):
                     continue  # the address comes with the next action, which opens the bar itself
+                if live and a == "key" and progress.goes_back(act_item.get("keys")):
+                    wb.focus_window(hwnd)
+                    how = leave_strange_page(rig, hwnd, guard, url)
+                    entry["left_strange_page"], entry["hand_status"] = how, "Done" if how else "NoEffect"
+                    last = {"back": "Done: went back one page", "tab": "Done: that page was in a tab of its own. You are back in the tab of your task, "
+                            "as you left it: go on there", "address": "Done: the page your task began on was opened again; what you had filled in may be gone",
+                            }.get(how, "NoEffect: this page could not be left")
+                    history.append(f"leave the strange page -> {entry['hand_status']}")
+                    progress.acted("key", act_item.get("keys"), entry["hand_status"])
+                    run["actions"].append(entry)
+                    log(entry)
+                    break
                 page = progress.own_address(act_item.get("text")) if live and a == "type" else ""
                 if page:
                     # a page of the same site by its address, as a person opens it; words never go in there (pypi.org)
@@ -1218,7 +1245,9 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                                          "rev": {"epoch": seen["revision"]["epoch"], "sequence": seen["revision"]["sequence"]}}
                 wb.focus_window(hwnd)
                 if (live and a == "type" and e and e.get("role") != "TextBox" and b_idx == 0 and progress.is_new_page()
-                        and "@" not in req["text"] and not wb.is_form_box(e, els) and not wb.search_fields(els, title)
+                        and "@" not in req["text"] and not wb.is_form_box(e, els)
+                        # "Days:" names a box of a form: "90" went into the box with the cursor instead, the year (timeanddate.com)
+                        and not (e.get("label") or "").rstrip().endswith(":") and not wb.search_fields(els, title)
                         and not wb.holds_words(els, req["text"])):
                     # the cursor stands in a field that the eye did not see; a click elsewhere takes it away (pubchem)
                     rig.act({"do": "type", "text": req["text"], "timeout_ms": 3000, "window": guard})

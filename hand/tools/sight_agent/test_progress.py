@@ -2090,3 +2090,22 @@ def test_sent_words_are_an_item_and_no_field():
     p.sent_words("Buy milk")
     p.took_words(field)
     assert p.wrote_it(item) and p.field_used_before([item, field]) == 2
+
+
+def test_a_list_of_prices_is_not_jumped_over():
+    page = [el("Button", "£20.66", 300, 200, 60), el("Button", "£17.46", 500, 200, 60), el("Button", "£52.15", 700, 200, 60)]
+    p = Progress("Find out the cheapest book of the Science category.")
+    p.look(page, title="Science", address="books.toscrape.com/science")
+    assert "jumps over" in p.check_keys("end") and p.check_keys("end") is None  # said once
+    q = Progress("Open the page about shipping.")
+    q.look(page, title="Science", address="books.toscrape.com/science")
+    assert q.check_keys("end") is None
+
+
+def test_a_strange_page_is_left_and_the_task_s_own_address_opens_from_there():
+    p = Progress("Find out which date is 90 days after 15 February 2025.")
+    p.look([el("Button", "Days:", 754, 144, 47)], title="Calculator", address="www.timeanddate.com/date/dateadd.html")
+    assert not p.is_away() and not p.goes_back("alt+left") and not p.goes_back("ctrl+w")
+    p.look([el("Button", "Accept & Download", 300, 700, 500)], title="Shift", address="app.shift.com/pdf/1")
+    assert p.is_away() and all(p.goes_back(k) for k in ("alt+left", "ctrl+w", "Alt + Tab")) and not p.goes_back("win+d")
+    assert p.own_address("https://www.timeanddate.com/date/dateadd.html") and not p.own_address("example.com/a")

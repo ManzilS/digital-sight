@@ -162,3 +162,22 @@ def test_a_word_of_the_address_that_was_read_twice():
     assert address_of({"elements": bar}) == "automationexercise.com/products?search=Winter+Top"
     two = [el("TextLabel", "example.org/", 262, 52, 80, 20), el("TextLabel", "a/org", 344, 52, 40, 20)]
     assert address_of({"elements": two}) == "example.org/a/org"
+
+
+@pytest.mark.parametrize(("works", "how", "keys"), [
+    ("alt+left", "back", ["alt+left"]), ("ctrl+pageup", "tab", ["alt+left", "ctrl+pageup"]),
+    ("enter", "address", ["alt+left", "ctrl+pageup", "ctrl+l", "delete", "enter"]), ("", "", ["alt+left", "ctrl+pageup", "ctrl+l", "delete", "enter"])])
+def test_an_advert_in_its_own_tab_is_left(monkeypatch, works, how, keys):
+    import desktop_run
+    title, sent = ["Shift"], []
+
+    class Rig:
+        def act(self, req):
+            if req["do"] == "key":
+                sent.append(req["keys"])
+                title[0] = "Calculator" if req["keys"] == works else title[0]
+            return {"status": "Done"}
+
+    monkeypatch.setattr(desktop_run, "window_title", lambda hwnd: title[0])
+    assert desktop_run.leave_strange_page(Rig(), 1, "Firefox", "https://a.org/", wait=0) == how
+    assert sent == keys

@@ -1128,6 +1128,12 @@ class Progress:
             self._warned.add("end first")
             return ("not pressed: you have not seen the end of this page, and links to other parts and other sites mostly "
                     'stand there. Press action "key" with keys "end" first, and go back if it is not there either.')
+        if (re.fullmatch(r"\s*(ctrl ?\+ ?)?end\s*", keys or "", re.I) and _WHOLE_LIST.search(self._task) and self._priced_here()
+                and not self._bottom_reached and f"jump {self._address}" not in self._warned):
+            # the cheapest book stood in the middle of the list, which was jumped over (books.toscrape.com, GLM 5.4)
+            self._warned.add(f"jump {self._address}")
+            return ("not pressed: that jumps over the middle of the list, and you must compare all of it. Use action \"scroll\" down, "
+                    "screen by screen, until its end.")
         if not _ADDRESS_BAR.match(keys or ""):
             return None
         els = self._prev or []
@@ -1141,6 +1147,15 @@ class Progress:
             + (f' If you know the full address of the page on this site, reply with action "type", element null and that address as text '
                f'({_site(self._address or self._start_address)}/...): it is opened then.' if _site(self._address or self._start_address) else ""))
 
+    def is_away(self) -> bool:
+        """This is another site than the one the task began on: mostly an advert."""
+        site = _site(self._address)
+        return bool(site and self._home and site != self._home)
+
+    def goes_back(self, keys: str | None) -> bool:
+        """The keys are meant to leave a strange page: the way back, or closing or changing the tab, which are not pressed as they are."""
+        return self.is_away() and bool(re.fullmatch(r"\s*(alt ?\+ ?(left|tab)|ctrl ?\+ ?(w|f4))\s*", keys or "", re.I))
+
     def own_address(self, words: str | None) -> str:
         """The words are the address of a page of this site, and not words the task wants typed. A better model asked for
         "pypi.org/project/Flask/" nine times, as a person would open it."""
@@ -1148,7 +1163,7 @@ class Progress:
         if not re.fullmatch(r"[\w.-]+\.[a-z]{2,}(/\S*)?", page, re.I) or page.lower() in self._task.lower():
             return ""
         site = _site(self._address or self._start_address)
-        return page if site and _site(page) == site and not _ENGINE_HOST.match(page) else ""
+        return page if site and _site(page) in (site, self._home) and not _ENGINE_HOST.match(page) else ""
 
     @staticmethod
     def is_address_bar(keys: str | None) -> bool:

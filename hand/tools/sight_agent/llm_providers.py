@@ -194,6 +194,9 @@ class LlmEndpoint:
             if status == 200 and isinstance(resp, dict) and "error" in resp and not resp.get("choices"):
                 err = resp.get("error") or {}
                 status = int(err.get("code") or 502) if isinstance(err, dict) and str(err.get("code", "")).isdigit() else 502
+            if status == 200 and not isinstance(resp, dict):
+                # no JSON, so no answer: ask again
+                status = 502
             if status not in RETRY_STATUSES and status != 0:
                 break
             if attempt + 1 < attempts:
