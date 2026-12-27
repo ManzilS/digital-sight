@@ -384,6 +384,9 @@ from progress import (  # noqa: E402, F401  (for desktop_run.py)
     search_field,
     search_fields,
     words_in_box,
+    is_form_box,
+    below_label,
+    search_button,
     form_line,
     task_words,
 )  # noqa: E402, F401  (for desktop_run.py)

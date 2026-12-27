@@ -512,7 +512,8 @@ impl Hand {
         // Bounds-only target: click/act at a specific area on the current revision.
         if t.id.is_none() && t.label.is_none() {
             if let Some(bounds) = t.bounds {
-                if t.rev == Some(rev_of(env)) {
+                let same_epoch = t.rev.is_some_and(|r| r.epoch == rev_of(env).epoch);
+                if t.rev == Some(rev_of(env)) || t.any_frame && same_epoch {
                     return Ok(UiElement {
                         id: "bounds-target".into(),
                         role: t.role.unwrap_or(ElementRole::TextBox),

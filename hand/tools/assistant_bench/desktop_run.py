@@ -296,9 +296,10 @@ def browser_menu_open(els: list[dict]) -> bool:
     return "new private window" in names and bool(names & {"extensions and themes", "passwords", "more tools", "help and report"})
 
 
-def target_of(e: dict, rev: dict) -> dict:
+def target_of(e: dict, rev: dict, checked: bool = False) -> dict:
+    """`checked`: a look just now showed the page where it was, so a new frame (an advert that moves) does not matter."""
     if by_place(e):
-        return {"bounds": e["bounds"], "rev": rev}
+        return {"bounds": e["bounds"], "rev": rev, **({"any_frame": True} if checked else {})}
     return {"id": e["id"], "label": e.get("label"), "role": e.get("role"), "bounds": e["bounds"],
             "region": e.get("region"), "rev": rev, "in_place": bool(_BROWSER_HAS_IT.match(e.get("label") or ""))}
 
@@ -322,7 +323,7 @@ def try_search_fields(wb, rig, guard: str, words: str, els: list[dict], title: s
         obs = look_at(rig)
         rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
         res = rig.act({"do": "type", "text": words, "replace": True, "timeout_ms": 3000, "window": guard,
-                       "target": {"bounds": box, "rev": rev}}) or {}
+                       "target": {"bounds": box, "rev": rev, "any_frame": True}}) or {}
         entry.setdefault("other_fields", []).append([box, res.get("status")])
         if res.get("status") == "Done" and typed_in(wb, rig, words, box):
             return True
@@ -443,7 +444,7 @@ def act_again_when_stale(wb, rig, req: dict, res: dict, e: dict | None, els: lis
         rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
         if req.get("do") == "type" and field_box(same) != same["bounds"]:
             same = {"bounds": field_box(same), "_synthetic": True}  # the second try hit the magnifier again (php.net)
-        res = rig.act({**req, "target": target_of(same, rev)}) or {}
+        res = rig.act({**req, "target": target_of(same, rev, checked=True)}) or {}
     if res.get("status") in ("Stale", "TargetLost") and req.get("do") == "scroll" and (e or {}).get("label") == "(document body)":
         # the page itself needs no place: a moving page refused five scrolls in a row (mariadb.org)
         res = rig.act({k: v for k, v in req.items() if k != "target"}) or {}
@@ -878,7 +879,13 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 if a == "type" and live and "@" not in (act_item.get("text") or ""):
                     field = progress.opened_field or wb.search_field(els, title)
                     aimed = els[n - 1] if isinstance(n, int) and 1 <= n <= len(els) else None
-                    if field and (aimed is None or aimed.get("role") != "TextBox"
+                    before = progress.field_used_before(els) if aimed and progress.wrote_it(aimed) else None
+                    if before and aimed is not els[before - 1] and (aimed.get("label") or "").strip() != (act_item.get("text") or "").strip():
+                        # the second task was typed at the first one in the list (todomvc.com)
+                        entry["typed_into_field_used_before"] = n
+                        n = field = before
+                    # "$300,000" was meant for the box "Home Price" and went into the site's search, four times (calculator.net)
+                    elif field and not wb.is_form_box(aimed, els) and (aimed is None or aimed.get("role") != "TextBox"
                                   and not wb.is_search_field(aimed, els, title)
                                   or progress.opened_field and aimed is not els[progress.opened_field - 1]):
                         # typed into a headline, a button "Search" or nothing, with the field on screen
@@ -897,6 +904,9 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     entry["bounds"] = e.get("bounds")
                     if e.get("_synthetic") or live and by_place(e) or a == "type" and field_box(e) != e["bounds"]:
                         req["target"] = {"bounds": field_box(e) if a == "type" else e["bounds"], "rev": rev}
+                    elif live and a == "type" and e.get("role") == "Dropdown" and wb.is_form_box(e, els):
+                        # a box with a small list at its end, "20 %": the hand does not type into a Dropdown (calculator.net)
+                        req["target"] = {"bounds": {**e["bounds"], "width": e["bounds"]["width"] * 0.6}, "rev": rev, "any_frame": True}
                     else:
                         # a place alone was refused 18 times in one run: slideshows and videos never stand still
                         req["target"] = target_of(e, rev)
@@ -996,6 +1006,10 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     wait, why = progress.check_choice(e), "not in the task"
                 if not wait and a == "click" and live:
                     wait, why = progress.check_added(e), "it is in the cart already"
+                if not wait and a == "click" and live:
+                    wait, why = progress.check_own_words(e), "the search field itself"
+                if not wait and a == "click" and live:
+                    wait, why = progress.check_whole_list(e), "the list goes on below"
                 chosen = a == "click" and openers.knows(e) and wb.already_chosen(e, thought, task["prompt"])
                 if not wait and chosen and not wb.open_list_under(e, els) and kept_values < 4:
                     kept_values += 1
@@ -1058,7 +1072,27 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                                          {"id": opt["id"], "label": opt.get("label"), "role": opt.get("role"),
                                           "bounds": opt["bounds"], "region": opt.get("region"), "rev": rev})
                         entry["scrolled_list_of"] = e.get("label")
+                if live and a == "scroll" and "target" not in req and history and history[-1].startswith(("scroll ", "type ")):
+                    # the mouse rested on an advert, and thirteen scrolls went into that (automationexercise.com)
+                    req["target"] = {"bounds": {"x": 20, "y": 105, "width": 1139, "height": 717}, "rev": rev, "any_frame": True}
+                    entry["scrolled_the_page"] = True
                 wb.focus_window(hwnd)
+                if (live and a == "type" and e and e.get("role") != "TextBox" and b_idx == 0 and progress.is_new_page()
+                        and "@" not in req["text"] and not wb.is_form_box(e, els) and not wb.search_fields(els, title)
+                        and not wb.holds_words(els, req["text"])):
+                    # the cursor stands in a field that the eye did not see; a click elsewhere takes it away (pubchem)
+                    rig.act({"do": "type", "text": req["text"], "timeout_ms": 3000, "window": guard})
+                    if typed_in(wb, rig, req["text"], None):
+                        res = rig.act({"do": "key", "keys": "enter", "timeout_ms": 3000, "window": guard}) or {}
+                        entry["hand_status"], entry["search_sent"], entry["cursor_was_there"] = "Done", res.get("status"), True
+                        last = f"Done: {req['text']!r} was typed into the field with the cursor and sent with enter"
+                        history.append(f"type {req['text']!r} -> Done")
+                        leaving = title
+                        progress.acted("type", req["text"], "Done")
+                        progress.sent_search(req["text"])
+                        run["actions"].append(entry)
+                        log(entry)
+                        break
                 res, tries = act_again_when_stale(wb, rig, req, rig.act(req) or {},
                                                   e if not entry.get("scrolled_list_of") else None, els)
                 if tries:
@@ -1067,7 +1101,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 if spot:
                     now = look_at(rig)
                     again = rig.act({**req, "target": {"bounds": spot, "rev": {
-                        "epoch": now["revision"]["epoch"], "sequence": now["revision"]["sequence"]}}}) or {}
+                        "epoch": now["revision"]["epoch"], "sequence": now["revision"]["sequence"]}, "any_frame": True}}) or {}
                     entry["start_of_line"] = again.get("status")
                     if again.get("status") == "Done":
                         res = again
@@ -1125,6 +1159,9 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                                                       or not e and any(
                         wb.is_search_field(x, els, title) for x in els))
                     went_in = typed_in(wb, rig, words, e["bounds"] if e else None)
+                    if not went_in and e and e.get("role") != "TextBox":
+                        # "90" stood in the box under its name "Days:" and was said to be nowhere (timeanddate.com)
+                        went_in = typed_in(wb, rig, words, wb.below_label(e))
                     if not went_in and "@" not in words:
                         went_in = try_search_fields(wb, rig, guard, words, els, title, e, entry)
                         searching = searching or went_in
@@ -1140,12 +1177,16 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                             now = look_at(rig)
                             scene = wb.select_and_format_scene(now, prev_obs=None)[0]
                             if wb.words_in_box(scene, words, e["bounds"]) and wb.same_place_share(els, scene) >= 0.9:
-                                go = wb.button_beside(e, scene)
+                                go = wb.button_beside(e, scene) or wb.search_button(scene)
                                 if go:
                                     res = rig.act({"do": "click", "timeout_ms": 3000, "window": guard, "target": {"bounds": go["bounds"], "rev": {
-                                        "epoch": now["revision"]["epoch"], "sequence": now["revision"]["sequence"]}}}) or {}
+                                        "epoch": now["revision"]["epoch"], "sequence": now["revision"]["sequence"]}, "any_frame": True}}) or {}
                                     entry["search_button"] = res.get("status")
-                                    last = f"Done: {words!r} was typed into the search field and its button was clicked"
+                                    # refused eight times on a moving page, and called clicked each time (automationexercise.com)
+                                    last = (f"Done: {words!r} was typed into the search field and its button was clicked"
+                                            if res.get("status") in ("Done", "NoEffect") else
+                                            f"Done: {words!r} stands in the search field but was not sent. Click {go.get('label') or 'the sign'!r} "
+                                            "at its end; do not type again")
                                 else:
                                     last += ("; the page looks the same. If these are not the results, click the sign of a magnifying glass at the "
                                              "end of the field")

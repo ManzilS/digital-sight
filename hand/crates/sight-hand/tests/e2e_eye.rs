@@ -163,6 +163,7 @@ fn click_of(e: &UiElement, env: &ObservationEnvelope, timeout_ms: u64) -> ActReq
             region: e.region.clone(),
             part: None,
             in_place: false,
+            any_frame: false,
             bounds: Some(e.bounds),
             role: None,
         }),

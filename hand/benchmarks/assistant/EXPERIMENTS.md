@@ -2129,4 +2129,38 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - **Answers:** "how many" and "cheapest" are not taken while the page goes on below; "inaccessible" and "based on the inputs" count as not read.
 - Two checks are stricter (mortgage, date_add: the page of the result). Older results of these two are not comparable without a look.
 - Not fixed: directions on OpenStreetMap, PubChem's field, arXiv's order, hockey's further pages, the clothes shop.
+
+**Result** (43968c3, gemma-4-e4b, two tries each, no plan):
+
+| set | E90 | E91 |
+|---|---|---|
+| acts | 8/24 | 10/24 |
+| jobs | 13/24 | 15/24 recorded, 13 on solid evidence |
+| both | 21/48 | **25/48** recorded, 23 on solid evidence |
+| jobs_holdout (totals only) | 9/16 (95a763a) | 9/16 |
+
+- **Four more of 48 can be chance,** and the held-out jobs did not move.
+- **github_release, both tries:** done after one step. The version was read off a commit line, "Bump version to 0.17.8", not off the release. It was right, but it
+  was a guess ("appears to be"). Counted as recorded, not as solid.
+- Passed for the first time: days_between (2/2), date_add, contact_form, dropdown_boxes (1/2 each). Lost: pizza 1, books_compare 1, caffeine 1.
+- **E91's click by place did not work** in the tool shop: such a click needs a frame that has not changed, and an advert moves there all the time. See E92.
+
+### E92 - Causes found in that run (hand and harness)
+
+- **My bug, clicks by place:** refused as "Stale" on every page where something moves. The hand takes such a target on a later frame now when the harness has just looked
+  and seen that the page stands where it was (`any_frame`).
+- **My program said what was not so, search button:** eight of eight clicks on the button of the clothes shop's search were refused, and the model was told "its button
+  was clicked". It went on typing the two names in turn.
+- **My program said what was not so, date:** "90" stood in the box, but the name above it had been aimed at, and "nowhere on the screen" was the answer.
+- **My bug, mortgage:** the model aimed at the box "Home Price", and the harness moved the words into the site's search field. Boxes of a form are left alone now. A box that is
+  called a Dropdown ("20 %") can be typed into.
+- **My bug, to-do list:** the circle before the task was missed by two pixels.
+- **Scrolling** without a target went to wherever the mouse was, thirteen times into an advert. It goes to the page now.
+- **Times:** "06:30 PM" is 18:30.
+- **Search:** "Search History" is no field; a cursor that stands in a field the eye did not see is used; the field with the own words in it is no result (Django, nine clicks);
+  "search for X" in the task is named at once.
+- **The cheapest:** a list is not left before its end was seen (once per page). "Appears to be" is not taken as an answer the first time.
+- **Titles without quotation marks** after "find the paper": the advice on sorting (newest first) was there, but only for quoted titles.
+- **Directions:** the lower box is named when both ends say the same place.
+- Not fixed: the advert over the clothes shop itself, adverts that look like "Continue", PubChem's field when the cursor is not in it.
 - Result: to come.

@@ -57,7 +57,7 @@ _SEARCH = re.compile(r"\b(search|find|look ?up)\b", re.I)
 # The link of a part of a menu whose heading is none.
 _LINK_UNDER = re.compile(r"^\W*((learn|read|find out|see|discover) more|more|overview|introduction)\W*$", re.I)
 # What a search field says, not a headline such as "Find, install, and publish" (rubygems.org).
-_FIELD_NAME = re.compile(r"^\W*\w?\W*(quick )?s?earch|\bto search\b|^\W*(find an?|look up)\b", re.I)
+_FIELD_NAME = re.compile(r"^\W*\w?\W*(quick )?s?earch(?! (history|tips|help|results|options|settings|tools)\b)|(?<!how )\bto search\b|^\W*(find an?|look up)\b", re.I)
 _NOTHING_FOUND = re.compile(r"\bno (\w+ ){0,3}(match|results?|found)|\b[0O] results\b|\bnothing (was )?found\b"
                             r"|\bdid not match\b", re.I)
 _POINTS_AT = re.compile(r"\b(label|element|text|row|item|box|field|button|icon|link)s?\b[^.\d]{0,12}\d+", re.I)
@@ -76,7 +76,7 @@ _PAGE_NAME = re.compile(r"\bopen (?:the |its )?(?:page |section |entry )?(?:(?-i
 _CALLED = re.compile(r"\b(?:named|called) ([A-Za-z][\w.-]*\w)(?= and\b|[.,]? *$|[.,] )")
 # "the English writer Douglas Adams": what tells one of two with the same name from the other
 _BY_AUTHOR = re.compile(r"\b(?:poem|story|book|play|novel|essay|speech|song|text) ([A-Z][^.\"]*?) by (?:[A-Z][\w.]* )*([A-Z]\w+)\W*$")
-_KIND_OF = re.compile(r"\bthe (?:[A-Z][a-z]+ )?((?!page|site|box|section|entry|item|class)[a-z]{4,}) ([A-Z]\w+(?: [A-Z]\w+)+)")
+_KIND_OF = re.compile(r"\bthe (?:[A-Z][a-z]+ )?((?!page|site|box|section|entry|item|class|paper|article)[a-z]{4,}) ([A-Z]\w+(?: [A-Z]\w+)+)")
 _ARTICLE = re.compile(r"\bopen the (?:article|page|entry) (?:about|of|on|for) (?:the )?([A-Z][\w' -]+?)(?= and\b|[.,])")
 _ENDING = re.compile(r"[a-z]?(ing|s|es|ed|er|ers|ation|ations)")
 _AMOUNT = re.compile(r"\D{0,2}(\d[\d,]*\.\d\d)")
@@ -313,7 +313,7 @@ def _gives_consent(name: str, els: list[dict]) -> bool:
 
 
 _UNSURE = re.compile(r"\b(assum(e|ed|ing)|does(n't| not) match|not (visible|shown|found|available|listed|clearly)|could not|couldn't|cannot (find|see|confirm)|no exact match|"
-                     r"(does|do|did) not (contain|show|list|have)|appears to be missing|unclear|I will use this data|(in|not )accessible|based on the inputs)\b", re.I)
+                     r"(does|do|did) not (contain|show|list|have)|appears to be missing|unclear|I will use this data|(in|not )accessible|based on the inputs|appears? to be)\b", re.I)
 _WHOLE_LIST = re.compile(r"\b(how many|cheapest|most|least|lowest|highest)\b", re.I)
 _CHOOSE = re.compile(r"\b(?:choose|select|pick) ((?:[A-Z][\w-]*|\d+)(?: (?:[A-Z][\w-]*|\d+))*)")
 _CLOSED_LIST = re.compile(r"^\W*(please )?(select|choose|pick)\b.{0,40}$", re.I)
@@ -387,6 +387,23 @@ def form_fields(els: list[dict]) -> list[tuple[str, int, str]]:
     return out if len(out) >= 2 else []
 
 
+def is_form_box(e: dict | None, els: list[dict]) -> bool:
+    """A box of a form, or a value that stands in one: words meant for it do not belong into the site's search."""
+    return bool(e) and (any(els[i - 1] is e for _, i, _ in form_fields(els)) or bool(_name(e)) and bool(_VALUE.match(_name(e))))
+
+
+def below_label(e: dict) -> dict:
+    """Where the box of a form stands whose name is above it."""
+    b = e["bounds"]
+    return {**b, "y": b["y"] + b["height"] + 5, "height": 30}
+
+
+def search_button(els: list[dict]) -> dict | None:
+    """The only button "Search" of a form that searches."""
+    hits = [e for e in els if e.get("role") == "Button" and re.fullmatch(r"\W*(search|find)\W*", _name(e), re.I) and e["bounds"]["width"] <= 260]
+    return hits[0] if len(hits) == 1 else None
+
+
 def form_line(els: list[dict]) -> str:
     fields = form_fields(els)
     return ("Boxes of the form on this screen: " + "; ".join(f"{n!r} is [{i}]" + (f", now {v!r}" if v else ", empty") for n, i, v in fields[:12])
@@ -403,8 +420,9 @@ def usual_place(task: str, names: list[str]) -> str | None:
 
 
 def wanted_title(task: str) -> str:
-    """A title of three words or more that the task gives in quotation marks."""
-    m = re.search(r"[\"\u201c]([^\"\u201c\u201d]{8,120})[\"\u201d]", task)
+    """A title of three words or more that the task gives in quotation marks, or after "find the paper"."""
+    m = (re.search(r"[\"\u201c]([^\"\u201c\u201d]{8,120})[\"\u201d]", task)
+         or re.search(r"\bfind the (?:paper|article|book) ((?:[A-Z][\w'-]*)(?: [A-Z][\w'-]*){2,})", task))
     return m[1] if m and len(m[1].split()) >= 3 else ""
 
 
@@ -472,13 +490,25 @@ def _amount_of(text: str) -> float | None:
     return float(t) if re.fullmatch(r"\d+(\.\d+)?", t) else None
 
 
+def _clock(text: str) -> tuple[int, int] | None:
+    """The time of day that a text ends with: "06:30pM" and "18:30" are the same."""
+    m = re.search(r"(?<!\d)(\d{1,2}) ?: ?(\d\d)(?: ?([ap])\.?m\b)?\W*$", text, re.I)
+    if not m or int(m[1]) > 23 or int(m[2]) > 59:
+        return None
+    return int(m[1]) % 12 + (12 if m[3].lower() == "p" else 0) if m[3] else int(m[1]), int(m[2])
+
+
 def words_in_box(els: list[dict], words: str, box: dict) -> bool:
     """The words just typed stand inside this box (or one of a few pixels more)."""
     k = _key(words)
+    time_typed = _clock(words) if re.fullmatch(r"\W*\d{1,2} ?: ?\d\d( ?[ap]\.?m\.?)?\W*", words, re.I) else None
     number = _amount_of(words)
     for e in _real(els):
         b = e["bounds"]
         x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+        near = box["x"] - 40 <= x <= box["x"] + box["width"] + 400 and abs(y - box["y"] - box["height"] / 2) <= 14
+        if near and time_typed and _clock(_name(e)) == time_typed:
+            return True  # typed four times: the box shows "06:30 PM" for 18:30 (httpbin.org)
         if (box["x"] - 40 <= x <= box["x"] + box["width"] + 400 and abs(y - box["y"] - box["height"] / 2) <= 14
                 and k and number is not None):
             # "$300,000.00" was taken as written since "$400,000.00" stood there: it looks alike (calculator.net)
@@ -837,6 +867,14 @@ class Progress:
     def wrote_it(self, el: dict | None) -> bool:
         return bool(el) and len(_key(_name(el))) >= 3 and _key(_name(el)) in self._written
 
+    def field_used_before(self, els: list[dict]) -> int | None:
+        """The field of this page that took words before."""
+        return next((i for i, e in enumerate(els, 1) if _key(_name(e)) in self._took and e.get("role") in ("TextBox", "Button")), None)
+
+    def is_new_page(self) -> bool:
+        """Nothing was done at this address yet: a field may wait for words without a click."""
+        return bool(self._address) and all(a != self._address for _, a in self._pressed)
+
     def typed_nowhere(self, words: str, el: dict | None = None) -> None:
         """The words just typed are in no field. The hint said they only had to be sent, and enter sent an
         empty search four times (CRAN)."""
@@ -1074,6 +1112,33 @@ class Progress:
                 + ("Not used yet: " + ", ".join(f"[{i}] {n!r}" for i, n in rest) + ". " if rest else "")
                 + "Repeat your click if you are sure.")
 
+    def check_own_words(self, el: dict | None) -> str | None:
+        """Twice per address: the search field with the words of the last search in it is no result. "Django" in it was clicked nine
+        times, the result of this name stood below (pypi.org)."""
+        words = _key(self._searched)
+        if not el or len(words) < 3 or _key(_name(el)) != words or el["bounds"]["y"] > 260 or not _SEARCH.search(self._title):
+            return None
+        below = [(i, _name(e)) for i, e in enumerate(self._prev or [], 1) if _key(_name(e)) == words and e.get("role") in ("Button", "Link", "TextLabel")
+                 and e["bounds"]["y"] > el["bounds"]["y"] + 40]
+        held = sum(w.startswith(f"own words {self._address} ") for w in self._warned)
+        if not below or held >= 2:
+            return None
+        self._warned.add(f"own words {self._address} {held}")
+        return (f"not clicked: this {_name(el)!r} is the search field with your own words in it. The result of this name is "
+                f"[{below[0][0]}] further down: click that one.")
+
+    def check_whole_list(self, el: dict | None) -> str | None:
+        """Once per address: the cheapest is asked for, and the page is left before its end was seen. The cheapest of 19 poems was
+        taken from the first four (books.toscrape.com)."""
+        said = f"whole list {self._address}"
+        if (not el or not _CHEAPEST.search(self._task) or not self._more_below or self._bottom_reached or not self._priced_here()
+                or self._address == self._start_address or said in self._warned
+                or self._compare and table_rows(self._prev or [])):  # those clicks have their own hold
+            return None
+        self._warned.add(said)
+        return ("not clicked yet: you have seen only the top of this list, and your task asks for the cheapest of all. Scroll down to its end "
+                "first and keep the lowest price, then go on.")
+
     def check_choice(self, el: dict | None) -> str | None:
         """Twice per task at most: a box is ticked that the task does not mention, while a word of the task is
         nowhere on this screen. "Aria wired earbuds" was returned for "the headphones", from another
@@ -1249,6 +1314,27 @@ class Progress:
         """The parts of a form that the model walked past: a closed list, the boxes of a date, the circle that ticks a task, and a
         button for sending below the window."""
         names = [_name(e) for e in _real(els)]
+        words = _SEARCH_FOR.search(self._task)
+        if words and not self._sent_any and self._address == self._start_address:
+            # the list of all teams was read instead, three times over (scrapethissite.com)
+            field = search_field(els, self._title)
+            if field:
+                return f"your task says to search for {words[1]!r}: use action \"type\" with element {field} and text \"{words[1]}\"."
+        way = re.search(r"\bfrom ([A-Z]\w+)[^.]*? to ([A-Z]\w+(?:, [A-Z]\w+)?)", self._task)
+        if way and "directions" in f"{self._address} {self._title}".lower():
+            ends = [(e["bounds"]["y"], i) for i, e in enumerate(els, 1) if e.get("role") in ("Button", "TextBox", "Dropdown")
+                    and e["bounds"]["x"] < 400 and e["bounds"]["width"] >= 120 and _name(e).startswith(way[1])]
+            goal = way[2].split(",")[0]
+            if len(ends) == 2 and not any(_name(e).startswith(goal) and e["bounds"]["x"] < 400 for e in _real(els)):
+                # both ends said Cambridge, and the words "Reach destination" were clicked seven times (openstreetmap.org)
+                return (f"both ends of the way say {way[1]!r}. The lower box [{max(ends)[1]}] is where you want to go: use action \"type\" with "
+                        f"element {max(ends)[1]} and text \"{way[2]}\", then action \"key\" with keys \"enter\".")
+        time_asked = re.search(r"\b\d{1,2}:\d\d\b", self._task)
+        same = next((_name(e) for e in _real(els) if time_asked and _clock(_name(e)) == _clock(time_asked[0]) and _name(e) != time_asked[0]), "")
+        if same and acts and _clock(acts[-1][1]) == _clock(time_asked[0]):
+            # "06:30 PM" stood there all along and was clicked eleven times to make it 18:30 (httpbin.org)
+            return (f"{same[-12:].strip()!r} is the same time as {time_asked[0]!r}, so this box is right already. Leave it and go on with the next part of "
+                    "your task.")
         pick = _CHOOSE.search(self._task)
         if pick and not any(_words(pick[1]) in _words(n) for n in names):
             closed = next((i for i, e in enumerate(els, 1) if _CLOSED_LIST.match(_name(e)) and e.get("role") in ("TextBox", "Dropdown", "Button")), None)
@@ -1266,7 +1352,8 @@ class Progress:
             if row:
                 b = row["bounds"]
                 sign = [(x["bounds"]["x"], i) for i, x in enumerate(els, 1) if x.get("role") in ("Icon", "Checkbox", "Radio", "Toggle")
-                        and x["bounds"]["width"] <= 60 and x["bounds"]["x"] < b["x"] + 5
+                        # the box of the row can begin before its circle (todomvc.com)
+                        and x["bounds"]["width"] <= 60 and x is not row and x["bounds"]["x"] < b["x"] + 40
                         and b["x"] - x["bounds"]["x"] <= 120
                         and abs(x["bounds"]["y"] + x["bounds"]["height"] / 2 - b["y"] - b["height"] / 2) <= 16]
                 if sign:

@@ -1747,3 +1747,87 @@ def test_words_written_are_no_list():
     p.wrote = "Buy milk"
     p.look([el("Button", "Buy milk", 20, 100)], title="T", address="todo.example.org/x")
     assert p.wrote_it(el("Button", "Buy milk")) and not p.wrote_it(el("Button", "All"))
+
+
+def test_the_same_time_written_another_way():
+    from progress import words_in_box
+    box = el("Button", "06:30pM", 200, 100)
+    assert words_in_box([box], "18:30", box["bounds"])
+    assert not words_in_box([el("Button", "06:30 AM", 200, 100)], "18:30", box["bounds"])
+    p = Progress("Fill in this order form: delivery time 18:30. Submit the order.")
+    p.look([box], title="Form", address="form.example.org/x")
+    p.acted("click", "06:30pM", "NoEffect", el=box)
+    p.look([box], title="Form", address="form.example.org/x")
+    assert "same time" in p.next_line
+
+
+def test_the_box_under_its_name():
+    from progress import below_label, words_in_box
+    name = {**el("TextLabel", "Days:"), "bounds": {"x": 755, "y": 459, "width": 55, "height": 19}}
+    box = {**el("TextBox", "90"), "bounds": {"x": 758, "y": 481, "width": 75, "height": 35}}
+    assert not words_in_box([name, box], "90", name["bounds"])
+    assert words_in_box([name, box], "90", below_label(name))
+    assert not words_in_box([name, box], "91", below_label(name))
+
+
+def test_a_box_of_a_form_is_not_the_search():
+    from progress import is_form_box, is_search_field
+    assert is_form_box(el("Button", "$400,000"), []) and is_form_box(el("Dropdown", "20"), [])
+    assert not is_form_box(el("Button", "Search"), []) and not is_form_box(None, []) and not is_form_box(el("Icon", ""), [])
+    wide = {**el("Button", "Search History"), "bounds": {"x": 245, "y": 558, "width": 153, "height": 44}}
+    assert not is_search_field(wide, [wide])
+    assert not is_search_field({**wide, "label": "How to Search -"}, [])
+    assert is_search_field({**wide, "label": "Search Wikipedia"}, [])
+
+
+def test_own_words_in_the_search_field_are_no_result():
+    p = Progress("On PyPI, find out the latest version number of Django.")
+    top, hit = el("Button", "Django", 200, 110), el("Button", "Django", 400, 300)
+    p.sent_search("Django")
+    p.look([top, hit], title="Search results · PyPI", address="pypi.example.org/search/?q=Django")
+    assert "[2]" in p.check_own_words(top)
+    assert p.check_own_words(hit) is None
+    assert p.check_own_words(top) and p.check_own_words(top) is None
+
+
+def test_the_cheapest_is_not_taken_from_the_top_of_a_list():
+    p = Progress("Find out the cheapest book of the Poetry category and the cheapest of the Science category.")
+    p.look([el("Button", "Poetry", 20, 100)], title="Books", address="books.example.org")
+    p.acted("click", "Poetry", "Done")
+    p.look([el("Button", "Olio", 20, 100), el("TextLabel", "£23.88", 20, 130)], title="Poetry", address="books.example.org/poetry")
+    p._more_below, p._bottom_reached, p._priced_here = True, False, lambda: True
+    assert "Scroll down" in p.check_whole_list(el("Button", "Science", 20, 60))
+    assert p.check_whole_list(el("Button", "Science", 20, 60)) is None
+
+
+def test_the_title_of_a_paper_without_quotation_marks():
+    from progress import wanted_title
+    assert wanted_title("On arXiv, find the paper Attention Is All You Need and find out how many authors it has.") == "Attention Is All You Need"
+    assert wanted_title("Find the book Emma and open it.") == ""
+
+
+def test_the_search_the_task_asks_for_is_named():
+    p = Progress("On this page with hockey teams, search for Boston Bruins and find out in which year they had the most wins.")
+    field = {**el("TextBox", "Search for Teams"), "bounds": {"x": 100, "y": 400, "width": 200, "height": 30}}
+    p.look([field], title="Hockey", address="teams.example.org/forms")
+    assert "element 1" in p.next_line and "Boston Bruins" in p.next_line
+    p.sent_search("Boston Bruins")
+    p.look([field], title="Hockey", address="teams.example.org/forms/?q=Boston")
+    assert "search for" not in p.next_line
+
+
+def test_the_lower_end_of_a_way():
+    p = Progress("Find directions by car from Cambridge, England to Oxford, England. Report the distance.")
+    ends = [{**el("Button", "Cambridge, Cambridgeshire, Cambric"), "bounds": {"x": 30, "y": y, "width": 260, "height": 30}} for y in (190, 230)]
+    p.look(ends, title="OpenStreetMap", address="map.example.org/directions?engine=x")
+    assert "[2]" in p.next_line and "Oxford, England" in p.next_line
+
+
+def test_the_circle_inside_the_box_of_its_row():
+    p = Progress("Add the task Call the dentist. Mark Call the dentist as completed. Report how many items are left.")
+    page = [{**el("Icon", ""), "bounds": {"x": 469, "y": 317, "width": 38, "height": 34}},
+            {**el("Button", "Call the dentist"), "bounds": {"x": 462, "y": 305, "width": 556, "height": 59}}]
+    p.look(page, title="TodoMVC", address="todo.example.org/x")
+    p.acted("click", "Call the dentist", "Done")
+    p.look(page, title="TodoMVC", address="todo.example.org/x")
+    assert "[1]" in p.next_line

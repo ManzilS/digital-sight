@@ -562,6 +562,27 @@ fn bounds_only_target_resolves_on_current_rev_and_is_stale_on_old_rev() {
     let (r_stale, sent_stale, _) = act_on(&eye, stale_req);
     assert_eq!(r_stale.status, ActStatus::Stale);
     assert!(sent_stale.is_empty());
+
+    // the caller has checked that the page stands still: a later frame will do, another epoch not
+    let later = |epoch: u64| {
+        let mut req = step(ActionKind::Click);
+        req.target = Some(TargetRef {
+            bounds: Some(bounds),
+            rev: Some(RevRef {
+                epoch,
+                sequence: 99,
+            }),
+            any_frame: true,
+            ..TargetRef::default()
+        });
+        act_on(&eye, req)
+    };
+    let (r, sent, _) = later(1);
+    assert_eq!(r.point, Some(Point { x: 300.0, y: 350.0 }), "{}", r.detail);
+    assert_eq!(sent.len(), 1);
+    let (r, sent, _) = later(2);
+    assert_eq!(r.status, ActStatus::Stale);
+    assert!(sent.is_empty());
 }
 
 #[test]

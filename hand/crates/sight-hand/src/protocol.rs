@@ -69,6 +69,11 @@ pub struct TargetRef {
     /// window's own control can have the same name ("Menu").
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub in_place: bool,
+    /// A target that is `bounds` alone also counts on a later frame. For a caller that has just
+    /// looked and seen that the page stands where it was: an advert that moves makes a new frame
+    /// all the time, and each such click was refused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub any_frame: bool,
     /// Expected element role, forwarded as `role_hint` on re-query and checked on cached-id reuse.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<sight_core::ElementRole>,
