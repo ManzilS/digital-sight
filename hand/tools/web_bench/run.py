@@ -451,7 +451,9 @@ class Model:
         self.endpoint.check_ready()
         self.max_tokens = max_tokens
         self.temperature = temperature
-        self.use_schema = True
+        # NanoGPT sorts the keys of a strict format by the alphabet: "actions" comes before "thought", and
+        # Qwen 3.8 then left the element out each time (E94). The prompt describes the format as well.
+        self.use_schema = self.endpoint.provider.name != "nanogpt"
         self.no_think = "qwen3" in self.model_id.lower()
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "cost": 0.0, "calls": 0}
 

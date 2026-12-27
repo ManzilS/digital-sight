@@ -2202,4 +2202,19 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - "the name Alex Test" was taken for a kind of thing called "name".
 - The iPod cart keeps what an earlier try put in: try 2 began with 3 in it. A person's cart does too; left as it is.
 - Not fixed: authors over two lines ("Aidan N." and "Gomez" counted as two), subscripts (C8H10N4O2).
+- **Result (edb86fb, gemma-4-e4b, two tries each): `acts` 15/24, `jobs` 18/24, together 33/48; `jobs_holdout` 11/16.** E92 had 28/48, the unseen set 9/16 before
+  (43968c3). Two tries each: the gain is within what chance can do, the direction is right.
+- One pass is luck: `job_books_compare` try 2 took the wrong poetry book (20.66, not 14.19), the answer was the science book all the same. 32 solid.
+- Better: tool shop, iPod, to-do list (0 to 1 of 2 each), both book jobs, hockey, caffeine. Worse: directions (1 to 0), packages (2 to 1), release (2 to 1).
+- Seen in the failures: directions, both tries, never found the lower box; contact form scrolled 16 times past a button it did not see; packages had both numbers and went
+  round again; the to-do list typed the second task into the box ten times without its line appearing; the iPod cart was not opened after four clicks (enter was not
+  tried); arXiv took the date of the newest version.
+- By mistake one line of the unseen set was printed (one task, second try failed). Nothing was looked up or changed for it.
+
+### E94 - The same tasks with open-weight models over NanoGPT
+
+- Question: how much of the failures and of the time is the small local model, how much my program. Same version of eye, hand and harness as E93, same tasks, two tries each.
+- Models: GLM 5.4, Kimi K3.2 Flash, DeepSeek V4.1 Flash, Qwen 3.8 27B, Gemma 4 12B. Subscription models only.
+- **Found before the run:** with the strict format NanoGPT puts the keys in the order of the alphabet, so "actions" is written before "thought". Qwen left the element
+  empty 4 of 4 times; without the strict format it was right 4 of 4 times. All NanoGPT models run without it (20 of 20 replies readable). The local model keeps it.
 - Result: to come.
