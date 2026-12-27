@@ -24,7 +24,8 @@ WINDOW_BANDS = (
 
 # About 10 tokens a line, so 140 lines stay well inside an 8k context. At 90, a browser's own
 # tab strip and toolbar (~17 elements) plus a long table pushed the table's last rows out.
-MAX_ELEMENTS = 140
+# At 140 a table of 21 rows lost its last four without a word, the right one among them (scrapethissite.com).
+MAX_ELEMENTS = 220
 MAX_LABEL_CHARS = 240
 
 
@@ -647,5 +648,8 @@ def select_and_format_scene(
 
     if not ordered:
         lines.append("(nothing readable)")
+    left_out = len(kept) - len(ordered)
+    if len(ordered) >= MAX_ELEMENTS and left_out > 0 and not (active_modal and mask_behind_modal):
+        lines.append(f"[{left_out} more things on this screen are not listed: scroll down a little to read them]")
 
     return ordered, "\n".join(lines)

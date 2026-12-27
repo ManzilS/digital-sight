@@ -141,3 +141,24 @@ def test_a_name_the_browser_has_too_is_clicked_by_its_place():
     assert not desktop_run.browser_menu_open([el("Passwords"), el("Menu")])
     assert desktop_run.search_bar_open([el("ggplot2|", 835)], "ggplot2")
     assert not desktop_run.search_bar_open([el("ggplot2"), el("Extensions", 835)], "ggplot2")
+
+
+def test_a_sign_is_named_by_what_comes_up_under_the_mouse():
+    from desktop_run import is_nameless, name_under_mouse, same_name_near
+    def el(role, label, x, y, w=30, h=20):
+        return {"role": role, "label": label, "id": "e", "bounds": {"x": x, "y": y, "width": w, "height": h}}
+    sign, page = el("Icon", "", 320, 208), [el("Button", "Search", 200, 208), el("TextLabel", "Cambridge", 300, 600)]
+    tip = el("TextLabel", "Find directions between two points", 230, 240, 200)
+    assert is_nameless(sign) and not is_nameless(page[0])
+    assert name_under_mouse(page, [*page, sign, tip], sign) == "Find directions between two points"
+    assert name_under_mouse(page, [*page, sign, el("TextLabel", "Elsewhere on it", 900, 700)], sign) == ""
+    add = [el("Button", "Add to cart", 424, 428), el("Button", "Add to cart", 661, 408)]
+    assert same_name_near([el("Button", "Add to cart", 424, 400), add[1]], add[0])["bounds"]["y"] == 400
+    assert same_name_near([add[1]], add[0]) is None
+
+
+def test_a_word_of_the_address_that_was_read_twice():
+    bar = [el("TextLabel", "automationexercise.com/products?search=Winter Top", 262, 52, 330, 20), el("TextLabel", "Top", 566, 52, 26, 20)]
+    assert address_of({"elements": bar}) == "automationexercise.com/products?search=Winter+Top"
+    two = [el("TextLabel", "example.org/", 262, 52, 80, 20), el("TextLabel", "a/org", 344, 52, 40, 20)]
+    assert address_of({"elements": two}) == "example.org/a/org"

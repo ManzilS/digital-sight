@@ -208,7 +208,12 @@ def parse_reply(text: str) -> dict | None:
     if not isinstance(d, dict):
         return None
     if isinstance(d.get("actions"), list) and d["actions"]:
-        return d
+        # ["done"] or [{...}, "done"] instead of {"action": "done"}: one such reply ended a run with an error (Qwen 3.8, Adafruit)
+        d["actions"] = [{"action": x.strip().lower()} if isinstance(x, str) else x for x in d["actions"]
+                        if isinstance(x, dict) or isinstance(x, str) and x.strip().lower() in ("done", "give_up", "wait")]
+        if not isinstance(d.get("thought"), str):
+            d["thought"] = str(d.get("thought") or "")
+        return d if d["actions"] else None
     if d.get("action"):
         return {"thought": d.get("thought") or "", "actions": [d]}
     return None

@@ -2251,4 +2251,53 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   read back), and exactly one thing of that name is there. No step ahead for done, pay, order, delete, accept and the like. An error on the page ends the list.
   Actions that were cut off because the screen changed go on by name.
 - Tried on five saved screens with GLM 5.4 and DeepSeek V4.1 Flash: mostly one or two sensible steps each ("Submit", "Continue Shopping", "Calculate New Date").
-- Result: to come. To be compared with E94 on the same tasks: success, model calls and seconds per task.
+- **Result with GLM 5.4 (e947317, acts and jobs, 2 tries each): no gain. 42/48 solved (E94: 43/48), 293 model calls (291), false "done" 4 (3), median task 59 s (44 s).** It named 326
+  further steps in 203 of 302 replies, and only 51 could be done without asking: mostly the thing was not there yet (31) or nothing showed that the step before had worked (11). Without it GLM
+  already gives several actions in one reply, so most of what can be saved was saved before.
+  The times are not a clean comparison: the median call took 5.2 s instead of 3.4 s, the replies are longer, and for most of the run four other requests went to NanoGPT at once (E99).
+  Stays off. The local model was not measured yet.
+
+### E97 - What the first three models of the comparison failed at, and whose fault it was
+
+- **Read from E94 on 2f3c3f7** (acts and jobs, 2 tries each): GLM 5.4 43/48, DeepSeek V4.1 Flash 38/48, gemma-4-e4b (local) 33/48. False "done" claims 3, 1 and 11. Median
+  time of a task 44, 54 and 76 s; median model call 3.4, 2.6 and 4.6 s; everything else 5.2, 4.6 and 4.6 s per call. **The program itself takes 56 % (GLM), 63 % (DeepSeek) and 46 % (gemma) of the time.**
+- **The list was cut at 140 things without a word, hockey (GLM, both tries):** 2008 to 2010 stood on the screen and were left out, so the best year was never sent to the model.
+  This, and not only the rows cut at twelve (E95), was the cause. Now 220, and it says so when something is left out. 25 screens of the directions task were cut too.
+- **"Maybe later" on Wikipedia's call for donations, DeepSeek (4 of its 10 failures):** it opens a window about reminders, the next click closes that window and the banner is back:
+  24 steps each. A third click on the same button is refused when the page is again as it was two clicks ago (measured on the logs: circles 0.91 to 1.0 alike, and at most
+  0.55 like the screen between).
+- **An advert's drawer took every scroll, contact form (DeepSeek):** "nothing more to show upwards" was said, which was wrong. Now the control that closes it is named first.
+- **ctrl+home with the cursor in a field moves only the cursor, date (DeepSeek):** "Done" ten times and the page stood still. The page is scrolled instead.
+- **Round boxes of a to-do list had only a place, or a wrong name like "Refresh" (GLM):** the wrong task was ticked. Signs that stand under each other get the text beside them.
+- **Signs without a word, OpenStreetMap (DeepSeek, 24 steps):** before such a sign is clicked the first time, the mouse rests on it and what the page then calls it is told.
+- **"Add to cart" under a cover that slides in, clothes shop (failed 6 of 6 times over the three models):** in GLM's first try both clicks were lost and the cart stayed empty (the other five tries failed in other ways too, mostly around adverts). The mouse goes there
+  first, then the button is clicked where it stands now.
+- Seen and left alone: the hand asks a person before clicking the to-do "Buy milk", because of the word "buy". Wrong here, but this guard is not loosened for a test.
+- Mostly the model's own (gemma): a price read from the wrong line, "at least six authors" from a cut-off line, a wrong OEIS number, a licence given up on.
+- Result: to come, after E96 was measured alone.
+
+### E98 - The other three models of the comparison, and what they failed at
+
+- **E94, all six models on 2f3c3f7** (24 development tasks, two tries each, 48 runs per model; tuned on, so not to be published as a score):
+
+  | model | solved | false "done" | median task | median call | program's share of the time |
+  |---|---|---|---|---|---|
+  | Kimi K3.2 Flash | 45/48 (acts 21, jobs 24) | 0 | 57 s | 5.2 s | 40 % |
+  | GLM 5.4 | 43/48 (21, 22) | 3 | 44 s | 3.4 s | 56 % |
+  | DeepSeek V4.1 Flash | 38/48 (18, 20) | 1 | 54 s | 2.6 s | 63 % |
+  | Qwen 3.8 27B | 35/48 (15, 20) | 4 | 42 s | 2.1 s | 67 % |
+  | Gemma 4 e4b, local | 33/48 (16, 17) | 11 | 76 s | 4.6 s | 46 % |
+  | Gemma 4 12B | 26/48 (9, 17) | 9 | 46 s | 3.0 s | 58 % |
+
+  One failure of Qwen was an error of this program (below). Hardest: clothes shop 0 of 12, directions 5, to-do list 6, contact form, two towers and caffeine 7 each.
+- **Kimi's empty replies:** 24 of 289 were empty or cut off. It thinks first, and the limit of 1500 tokens was reached before the answer; the same screen asked again used exactly
+  1500 and was empty, with 5000 it answered after 1169. Cloud models now get 6000. Its times and score above are with the small limit.
+- **The address was read wrong, clothes shop (Kimi):** "search=Winter Top" was given to the model as "search=WinterTopTop", because the last word had been read a second time on its own.
+  It mended the address for about ten steps with the right product on the page. 27 screens in the runs.
+- **A closed message box was still called open, phone shop (Kimi):** the next enter then pressed "Add to cart" again: three phones. Closed by enter means closed now, and enter is
+  not sent when it would only press "Add to cart" once more.
+- **A reply with a bare word among its actions ended the run with an error (Qwen, Adafruit).** Read as the action, or left out.
+- **The field with the cursor was not remembered, to-do list (Qwen, both tries):** the second task was typed at the row of the first.
+- **The same click nineteen times, directions (Qwen):** the box "From" with a wrong place in it. The third click on an unchanged page is refused and says how to change a box.
+- **PubChem's search box is not seen by the eye** (dark, no frame; failed by Qwen and Gemma 12B twice, by e4b once): the place tried under the headline lay a few pixels above the box. A lower one is tried first.
+- Result: to come, with E97.

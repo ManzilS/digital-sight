@@ -1993,3 +1993,100 @@ def test_a_name_of_the_task_is_looked_for_instead_of_scrolling():
     assert p.name_to_find("Men Tshirt is in the cart; I scroll down to find Winter Top.", page) == "Winter Top"
     assert p.name_to_find("I scroll down.", page) == "" == p.name_to_find("Men Tshirt is here.", page)
     assert p.name_to_find("Find Winter Top.", [*page, el("TextLabel", "Winter Top", 300, 335)]) == ""
+
+
+def test_a_button_that_only_opens_and_closes_is_not_clicked_a_third_time():
+    banner = [el("Button", w, 100, 100 + 30 * i) for i, w in enumerate(
+        ("Donate", "Create account", "Burj Khalifa", "Contents", "Maybe later", "Close", "$25", "$50", "$100", "Problems donating?"))]
+    asks = [el("Button", w, 100, 100 + 30 * i) for i, w in enumerate(("Donate", "Create account", "Send me an email", "Send me a text message",
+                                                                    "How would you like to be reminded?", "Maybe later", "Burj Khalifa"))]
+    p = Progress("Find out how tall the Burj Khalifa is.")
+    later = banner[4]
+    for page in (banner, asks):
+        p.look(page, address="en.wikipedia.org/wiki/Burj_Khalifa")
+        assert p.check_circle(later) is None
+        p.acted("click", "Maybe later", "Done", el=later)
+    p.look(banner, address="en.wikipedia.org/wiki/Burj_Khalifa")
+    said = p.check_circle(later)
+    assert said and "[6] 'Close'" in said
+    assert p.check_circle(banner[0]) is None
+    p.acted("scroll", "", "Done", -5)
+    assert p.check_circle(later) is None
+
+
+def test_plus_may_be_clicked_many_times():
+    p = Progress("Put 5 into the cart.")
+    for n in range(5):
+        page = [el("Button", w, 100, 100 + 30 * i) for i, w in enumerate(("+", "Add to cart", "Pliers", "Tools", str(n)))]
+        page[0]["label"] = "plus"
+        p.look(page, address="shop.test/pliers")
+        assert p.check_circle(page[0]) is None
+        p.acted("click", "plus", "Done", el=page[0])
+
+
+def test_what_lies_over_the_page_is_named_when_nothing_scrolls():
+    page = [el("Icon", "x-", 1140, 95), el("Button", "Submit", 130, 280), el("TextLabel", "Click Here to Continue", 500, 490)]
+    p = Progress("Send the form.")
+    p.look(page, address="automationexercise.com/contact_us")
+    for n in range(4):
+        p.acted("scroll", "", "Done", 5)
+        last = p.look(page, address="automationexercise.com/contact_us")[1]
+        assert ("click [1] 'x-'" in last) == (n < 3)
+
+
+def test_the_signs_of_a_list_are_named_after_their_row():
+    from progress import name_signs, signs_of_rows
+    page = [el("TextBox", "Buy milk", 520, 226), el("TextBox", "Call the dentist", 520, 292), el("Icon", "", 466, 226, 40),
+            el("Icon", "Refresh", 468, 292, 40), el("Icon", "", 280, 478, 40)]
+    names = signs_of_rows(page)
+    assert names == {3: "left of 'Buy milk'", 4: "left of 'Call the dentist'"}
+    assert name_signs('  [3] Icon at (466,226)\n  [4] Icon "Refresh"', names) == (
+        "  [3] Icon at (466,226), left of 'Buy milk'\n  [4] Icon \"Refresh\", left of 'Call the dentist'")
+    assert not signs_of_rows([page[0], page[2]])
+
+
+def test_a_long_list_is_whole_or_says_what_is_missing():
+    from scene_text import MAX_ELEMENTS, select_and_format_scene
+    def scene(n):
+        return {"elements": [{**el("TextLabel", f"cell {i}", 100, 100 + 3 * i), "id": f"e{i}"} for i in range(n)], "regions": [], "groups": []}
+    assert "cell 199" in select_and_format_scene(scene(200))[1]
+    assert "more things on this screen are not listed" not in select_and_format_scene(scene(200))[1]
+    assert "50 more things on this screen are not listed" in select_and_format_scene(scene(MAX_ELEMENTS + 50))[1]
+
+
+def test_a_box_closed_by_enter_is_closed_and_enter_buys_nothing():
+    page = [el("Button", "Cart", 480, 90), el("TextLabel", "Nexus 6", 380, 180), el("Button", "Add to cart", 496, 500, 148, 51)]
+    p = Progress("In this practice shop, put the phone Nexus 6 into the cart and open the cart. Report the total.")
+    where = {"title": "STORE", "address": "www.demoblaze.com/prod.html"}
+    p.look(page, **where)
+    p.acted("click", "Add to cart", "Done")
+    p.look([*page[:2], el("Button", "www.demoblaze.com Product added", 330, 420, 200, 50)], **where)
+    assert not p.check_enter("enter")
+    p.acted("key", "enter", "Done")
+    assert not p.check_box("click", "", "Cart")
+    assert "once more" in p.check_enter("enter") and not p.check_enter("ctrl+home")
+    p.acted("type", "2", "Done")
+    assert not p.check_enter("enter")
+
+
+def test_the_same_click_a_third_time_on_the_same_page():
+    box = el("Button", "Microsoft New England Research &", 40, 200, 250, 30)
+    page = [box, el("Button", "Oxford, Oxfordshire", 40, 240, 250, 30), el("Button", "Go", 40, 280)]
+    p = Progress("On OpenStreetMap, get directions by car from Cambridge, England to Oxford, England. Report the distance.")
+    for _ in range(2):
+        p.look(page, title="OpenStreetMap", address="www.openstreetmap.org/directions")
+        assert not p.check_same_click(box)
+        p.acted("click", box["label"], "Done", el=box)
+    p.look(page, title="OpenStreetMap", address="www.openstreetmap.org/directions")
+    assert "type" in p.check_same_click(box) and not p.check_same_click(page[1])
+    p.look([*page, *(el("Button", f"new result {i}", 40, 320 + 30 * i) for i in range(5))], title="OpenStreetMap", address="www.openstreetmap.org/directions")
+    assert not p.check_same_click(box)
+
+
+def test_sent_words_are_an_item_and_no_field():
+    p = Progress(TODO)
+    field, item = el("Button", "What needs to be done?", 464, 214, 552, 67), el("TextBox", "Buy milk", 458, 279, 558, 62)
+    p.look([field], title="TodoMVC", address="todo.example.org/x")
+    p.sent_words("Buy milk")
+    p.took_words(field)
+    assert p.wrote_it(item) and p.field_used_before([item, field]) == 2

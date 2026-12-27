@@ -45,6 +45,12 @@ class TestSightAgent(unittest.TestCase):
         self.assertEqual(parsed["actions"][0]["action"], "type")
         self.assertEqual(parsed["actions"][0]["element"], 5)
 
+    def test_parse_reply_with_a_bare_word_among_the_actions(self):
+        self.assertEqual(parse_reply('{"thought": "it costs $24.95", "actions": ["done"]}')["actions"], [{"action": "done"}])
+        both = parse_reply('{"thought": null, "actions": [{"action": "click", "element": 3}, "element"]}')
+        self.assertEqual((both["thought"], both["actions"]), ("", [{"action": "click", "element": 3}]))
+        self.assertIsNone(parse_reply('{"thought": "x", "actions": ["click it"]}'))
+
     def test_strip_premature_done_keeps_verify_turn(self):
         batch = [
             {"action": "click", "element": 9},

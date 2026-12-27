@@ -246,10 +246,15 @@ def address_of(obs: dict) -> str:
              # the sign before the address can take the address as its name (fsf.org)
              and (e.get("role") in ("TextLabel", "TextBox", "Button", "Link")
                   or e.get("role") == "Icon" and re.match(r"(https?://)?[\w-]+(\.[\w-]+)+", e["label"].strip()))]
-    text = ""
-    for e in sorted(parts, key=lambda e: e["bounds"]["x"]):
-        if text or re.match(r"(https?://)?[\w-]+(\.[\w-]+)+", e["label"].strip()):
-            text += e["label"].strip()
+    text, end = "", 0.0
+    for e in sorted(parts, key=lambda e: (e["bounds"]["x"], -e["bounds"]["width"])):
+        words, b = e["label"].strip(), e["bounds"]
+        if text and b["x"] < end - 4 and words.replace(" ", "").lower() in text.replace(" ", "").lower():
+            # "Top" was read once more on its own: "Winter Top" was called "WinterTopTop", and Kimi mended the address for ten steps while the
+            # right product stood on the page (automationexercise.com, 27 screens)
+            continue
+        if text or re.match(r"(https?://)?[\w-]+(\.[\w-]+)+", words):
+            text, end = text + words, max(end, b["x"] + b["width"])
     if not text:
         # 165 of 4849 steps had no address though the eye had read it: under the name of the switch or list
         # beside it, in a box that began at the edge of the window, or with the sign before it as "O" or "Q"
@@ -258,7 +263,9 @@ def address_of(obs: dict) -> str:
                  for m in [re.match(r"\W*(?:\w\s+)?((?:https?://)?[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?)\s*$",
                                     e.get("label") or "")] if m]
         text = max(whole, key=len, default="")
-    return re.sub(r"^https?://", "", text.replace(" ", "")).rstrip(".#/")  # "go.dev/#" and "go.dev/" are go.dev
+    head, mark, asked = text.partition("?")
+    asked = re.sub(r"(?<=[^\W\d_]) +(?=[^\W\d_])", "+", asked)  # the words of a search: Firefox shows "search=Winter Top"
+    return re.sub(r"^https?://", "", (head + mark + asked).replace(" ", "")).rstrip(".#/")  # "go.dev/#" and "go.dev/" are go.dev
 
 
 def drop_status_bubble(obs: dict) -> dict:
@@ -322,7 +329,9 @@ def try_search_fields(wb, rig, guard: str, words: str, els: list[dict], title: s
     places = (boxes + wb.beside_search_buttons(els))[:3]
     if tried and tried.get("role") in ("Button", "TextLabel") and re.search(r"\b(find|search)\b.* ", tried.get("label") or "", re.I):
         # a big empty field under its headline, which the eye does not see: "Quickly find chemical information" (PubChem)
-        places.append({**wb.below_label(tried), "width": 200})
+        near = {**wb.below_label(tried), "width": 200}
+        # and half a line further down: the first place lay just above the box, 24 steps, three models of six (PubChem)
+        places += [{**near, "y": near["y"] + 1.4 * tried["bounds"]["height"]}, near]
     for box in places:
         obs = look_at(rig)
         rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
@@ -363,6 +372,42 @@ def find_link(rig, guard: str, words: str, times: int = 1, again: int = 2) -> st
         time.sleep(3.0)
         return find_link(rig, guard, words, times, again - 1)
     return "" if missing else shown_link(rig.observe())
+
+
+def is_nameless(e: dict | None) -> bool:
+    return bool(e) and e.get("role") in ("Icon", "Button") and not (e.get("label") or "").strip() and not e.get("_synthetic")
+
+
+_INTO_CART = re.compile(r"\badd to (your |the |my )?(shopping )?(cart|basket|bag)\b", re.I)
+
+
+def same_name_near(els: list[dict], e: dict) -> dict | None:
+    """The same button after the mouse came onto it, at most 80 points away."""
+    b = e["bounds"]
+
+    def far(o: dict) -> float:
+        return abs(o["bounds"]["x"] - b["x"]) + abs(o["bounds"]["y"] - b["y"])
+    same = [o for o in els if (o.get("label") or "").strip().lower() == (e.get("label") or "").strip().lower() and far(o) <= 80]
+    return min(same, key=far) if same else None
+
+
+def sign_key(address: str, e: dict) -> tuple[str, int, int]:
+    b = e["bounds"]
+    return address, round((b["x"] + b["width"] / 2) / 12), round((b["y"] + b["height"] / 2) / 12)
+
+
+def name_under_mouse(before: list[dict], now: list[dict], e: dict) -> str:
+    """The small label that came up beside a sign with the mouse on it."""
+    b = e["bounds"]
+    x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+    old = {(o.get("label") or "").strip().lower() for o in before}
+
+    def far(o: dict) -> float:
+        c = o["bounds"]
+        return max(c["x"] - x, x - c["x"] - c["width"], 0) + max(c["y"] - y, y - c["y"] - c["height"], 0)
+    new = [o for o in now if 4 <= len((o.get("label") or "").strip()) <= 80 and o["label"].strip().lower() not in old
+           and re.search(r"[A-Za-z]{3}", o["label"]) and o["bounds"]["height"] <= 60 and far(o) <= 60]
+    return min(new, key=far)["label"].strip() if new else ""
 
 
 def link_is(words: str, link: str) -> bool:
@@ -644,6 +689,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     finds: dict[tuple[str, str], int] = {}  # (address, words) -> how often they were looked for in the page
     linked: dict[tuple[str, str], int] = {}  # the same, how often their own link was found
     refused: dict[tuple[str, str], int] = {}  # (address, name) -> clicks not sent
+    called: dict[tuple[str, int, int], str] = {}  # signs without a name -> what the page calls them under the mouse, "" when nothing
+    in_field = False  # the cursor stands in a field: ctrl+home moves it there and not the page
     dead: dict[str, int] = {}  # label -> clicks in a row that had no effect, for mark_dead_clicks
     lifeless: tuple[str, int] = ("", 0)  # (window title, clicks without effect in what looks like a popup)
     try:
@@ -732,6 +779,10 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
             formatted = progress.by_price(formatted)
             if live:  # called a TextBox, it was taken for the search field and typed into 10 times (Wikipedia)
                 formatted = formatted.replace('TextBox "(document body)"', 'Page "(document body)"')
+                names = wb.signs_of_rows(els)
+                names |= {i: f"called {called[sign_key(address, x)]!r}" for i, x in enumerate(els, 1)
+                          if is_nameless(x) and called.get(sign_key(address, x))}
+                formatted = wb.name_signs(formatted, names)
             prev_els, last_click = els, None
             _save_frame(wb, rig, frames_dir / f"{stem}_s{step:02d}.jpg")
             hint = tracker.hint()
@@ -1060,6 +1111,26 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     wait, why = progress.check_own_words(e), "the search field itself"
                 if not wait and a == "click" and live:
                     wait, why = progress.check_whole_list(e), "the list goes on below"
+                if not wait and a == "click" and live:
+                    wait, why = progress.check_circle(e), "it only opens and closes something"
+                if not wait and a == "click" and live:
+                    wait, why = progress.check_same_click(e), "clicked twice, nothing changed"
+                if not wait and a == "key" and live:
+                    wait, why = progress.check_enter(req.get("keys") or ""), "no message box is open"
+                if (not wait and a == "click" and live and is_nameless(e) and isinstance(n, int) and n not in wb.signs_of_rows(els)
+                        and sign_key(address, e) not in called):
+                    # the way to the directions is a sign without a word, and thirteen clicks went to others; with the mouse on it the
+                    # page says what it is (openstreetmap.org)
+                    wb.focus_window(hwnd)
+                    rig.act({"do": "hover", "timeout_ms": 3000, "window": guard, "target": {"bounds": e["bounds"], "rev": rev, "any_frame": True}})
+                    time.sleep(1.0)
+                    seen = look_at(rig)
+                    name = name_under_mouse(els, wb.select_and_format_scene(seen, prev_obs=None)[0], e)
+                    called[sign_key(address, e)] = entry["sign_called"] = name
+                    rev = {"epoch": seen["revision"]["epoch"], "sequence": seen["revision"]["sequence"]}
+                    req["target"] = {"bounds": e["bounds"], "rev": rev, "any_frame": True}
+                    if name:
+                        wait, why = f"not clicked yet: the page calls this sign {name!r}. Click it if that is what you need, else try another one.", f"called {name!r}"
                 chosen = a == "click" and openers.knows(e) and wb.already_chosen(e, thought, task["prompt"])
                 if not wait and chosen and not wb.open_list_under(e, els) and kept_values < 4:
                     kept_values += 1
@@ -1129,6 +1200,22 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     # the mouse rested on an advert, and thirteen scrolls went into that (automationexercise.com)
                     req["target"] = {"bounds": {"x": 20, "y": 105, "width": 1139, "height": 717}, "rev": rev, "any_frame": True}
                     entry["scrolled_the_page"] = True
+                if live and a == "key" and in_field and re.fullmatch(r"\W*(ctrl ?\+ ?)?(home|end)\W*", req["keys"], re.I):
+                    # with the cursor in a field these keys move only that: ten times "Done", and the page stood still (timeanddate.com)
+                    entry["scrolled_for_key"] = True
+                    req = {"do": "scroll", "scroll": 60 if "home" in req["keys"].lower() else -60, "timeout_ms": 3000, "window": guard, "keys": req["keys"],
+                           "target": {"bounds": {"x": 20, "y": 105, "width": 1139, "height": 717}, "rev": rev, "any_frame": True}}
+                if live and a == "click" and e and req.get("target") and _INTO_CART.search(e.get("label") or ""):
+                    # the card slides a cover up under the mouse and takes no click meanwhile: the cart stayed empty (automationexercise.com)
+                    wb.focus_window(hwnd)
+                    rig.act({"do": "hover", "timeout_ms": 3000, "window": guard, "target": {"bounds": e["bounds"], "rev": rev, "any_frame": True}})
+                    time.sleep(0.8)
+                    seen = look_at(rig)
+                    still = same_name_near(wb.select_and_format_scene(seen, prev_obs=None)[0], e)
+                    entry["hovered_first"] = bool(still)
+                    if still:
+                        req["target"] = {"bounds": still["bounds"], "any_frame": True,
+                                         "rev": {"epoch": seen["revision"]["epoch"], "sequence": seen["revision"]["sequence"]}}
                 wb.focus_window(hwnd)
                 if (live and a == "type" and e and e.get("role") != "TextBox" and b_idx == 0 and progress.is_new_page()
                         and "@" not in req["text"] and not wb.is_form_box(e, els) and not wb.search_fields(els, title)
@@ -1143,6 +1230,9 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         leaving = title
                         progress.acted("type", req["text"], "Done")
                         progress.sent_search(req["text"])
+                        # so that the next words go into this field too: "Call the dentist" was typed at the row of "Buy milk" (todomvc.com)
+                        progress.took_words(e)
+                        progress.sent_words(req["text"])
                         run["actions"].append(entry)
                         log(entry)
                         break
@@ -1273,11 +1363,14 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         progress.typed_nowhere(words, e)
                     elif e and searching:
                         typed = (words, e["bounds"])
+                    if entry.get("search_sent"):
+                        progress.sent_words(words)
                     if e and went_in and not entry.get("other_fields"):
                         progress.took_words(e)
                     elif not e and went_in and clicked_before:
                         progress.took_words(clicked_before)  # clicked first, then typed without a number (todomvc.com)
                 clicked_before = clicked or (clicked_before if a == "key" else None)
+                in_field = a == "type" or (in_field if a in ("key", "scroll", "hover") else a == "click" and (e or {}).get("role") == "TextBox")
                 if a == "type":
                     wrote = req.get("text") or ""
                     progress.wrote = wrote if live and st == "Done" and not entry.get("search_sent") else ""

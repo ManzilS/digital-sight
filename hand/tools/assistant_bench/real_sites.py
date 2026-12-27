@@ -728,7 +728,9 @@ def main() -> None:
     results: dict[str, list[dict]] = {}
     try:
         for key in args.models:
-            model = wb.Model(key, max_tokens=1500, temperature=0.0)
+            # Kimi K3.2 thinks before it answers: at 1500 the limit was reached first and the reply was empty, 24 of 289 (E94). The local
+            # models have a window of 8192 for the screen and the reply together.
+            model = wb.Model(key, max_tokens=6000 if bench.is_cloud_ref(key) else 1500, temperature=0.0)
             if args.use_lms and not bench.is_cloud_ref(key):
                 wb.lms("unload", "--all")
                 wb.lms("load", key, "--context-length", "8192", "--yes")

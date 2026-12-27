@@ -668,6 +668,40 @@ def owners(els: list[dict]) -> dict[int, str]:
     return {i: t for i, t in out.items() if sum(_key(_name(els[j - 1])) == _key(_name(els[i - 1])) and u != t for j, u in out.items())}
 
 
+def closer(els: list[dict]) -> tuple[int, str] | None:
+    """The control that closes what lies over the page: an advert's drawer had an "x-" at its corner (automationexercise.com)."""
+    return next(((i, _name(e)) for i, e in enumerate(els, 1) if e.get("role") != "TextLabel" and not e.get("_synthetic")
+                 and (_CLOSES.match(_name(e)) or re.fullmatch(r"\W*[xX\u00d7\u2715]\W*", _name(e)))), None)
+
+
+def signs_of_rows(els: list[dict]) -> dict[int, str]:
+    """For small signs that stand under each other, each left of a line of text: that text. The three round boxes of a list
+    were named by their place only, and the wrong task was ticked (todomvc.com)."""
+    found: dict[int, tuple[float, str]] = {}
+    for i, e in enumerate(els, 1):
+        b = e["bounds"]
+        if e.get("role") not in ("Icon", "Checkbox", "Radio", "Button") or b["width"] > 60 or b["height"] > 60 or re.search(r"\w \w", _name(e)):
+            continue
+        mid = b["y"] + b["height"] / 2
+        texts = [x for x in els if x is not e and not x.get("_synthetic") and len(_name(x)) >= 3 and x.get("role") != "Icon"
+                 and x["bounds"]["height"] <= 90 and abs(x["bounds"]["y"] + x["bounds"]["height"] / 2 - mid) <= 14
+                 and b["x"] < x["bounds"]["x"] + 4 and x["bounds"]["x"] - b["x"] - b["width"] <= 60
+                 and x["bounds"]["x"] + x["bounds"]["width"] > b["x"] + b["width"] + 20]
+        if texts:
+            text = _name(min(texts, key=lambda x: x["bounds"]["x"]))
+            if not _key(_name(e)) or _key(_name(e)) not in _key(text):
+                found[i] = (b["x"] + b["width"] / 2, text)
+    return {i: f"left of {name!r}" for i, (x, name) in found.items()
+            if any(abs(x - y) <= 10 and name != other for j, (y, other) in found.items() if j != i)}
+
+
+def name_signs(formatted: str, names: dict[int, str]) -> str:
+    """The names added to the lines of these numbers."""
+    for i, name in names.items():
+        formatted = re.sub(rf"(?m)^( *\[{i}\] .*)$", lambda m, name=name: m[1] + f", {name}", formatted, count=1)
+    return formatted
+
+
 def new_messages(prev: list[dict], cur: list[dict]) -> list[str]:
     """Sentences that were not on screen before. A framed error reads as a TextBox."""
     before = [_key(_name(e)) for e in _real(prev)]
@@ -852,6 +886,8 @@ class Progress:
         self._typed_here: dict[str, int] = {}  # address -> fields written in
         self._took_none: list[dict] = []  # places that took none, though typed at
         self.box = ""  # what a message box of the browser says that is open now
+        self._box_closed = False  # and enter or esc went to it
+        self._in_focus = ""  # what was clicked last, with nothing typed since: enter presses it again
         self._none_of_kind: tuple[str, str] | None = None  # (kind, name) when no result on screen says the kind
         self._forms: set[str] = set()  # links to pages that a wiki does not have
         self._ends_seen: set[str] = set()  # addresses whose very end was jumped to
@@ -859,6 +895,42 @@ class Progress:
         self._spot: dict | None = None  # the element clicked last
         self.opened_field: int | None = None  # number of the search field the last click brought up
         self._seen: dict[str, str] = {}  # value with digits -> the line it stood in
+        self._screens: list[tuple[str, set[str]]] = []  # (what was clicked on it, names on it), of this address, since another step
+        self._covered: dict[str, int] = {}  # address -> times said that something lies over the page
+
+    def check_enter(self, keys: str) -> str | None:
+        """Enter with no message box open presses the button that was clicked last once more: a second and a third phone went into the cart
+        (demoblaze.com)."""
+        if self.box or not re.match(r"\s*(enter|return|space)\s*$", keys, re.I) or not _ADDS.search(self._in_focus):
+            return None
+        return (f"not sent: no message box is open{' any more' if self._box_closed else ''}, and enter would press {self._in_focus!r} once more. "
+                "Go on with the next part of the task.")
+
+    def check_same_click(self, el: dict | None) -> str | None:
+        """The same thing a third time in a row while the page stays as it is: the box "From" with the wrong town in it was clicked nineteen
+        times to change it (openstreetmap.org)."""
+        name, now = _key(_name(el)) if el else "", {_key(_name(e)) for e in _real(self._prev or [])} - {""}
+        if (len(name) < 4 or len(self._screens) < 2
+                or any(label != name or len(seen & now) < 0.95 * max(1, len(seen | now)) for label, seen in self._screens[-2:])):
+            return None
+        return (f"not clicked: {_name(el)!r} was clicked twice and the page is the same. If it is a box whose words you want to change, use action "
+                '"type" with this element and the new words: they replace the old ones. Else use something else on this page.')
+
+    def check_circle(self, el: dict | None) -> str | None:
+        """The same button a third time, with the page as it was two clicks ago. "Maybe later" under Wikipedia's call for donations opens
+        a window about reminders, the next click on it closes that window: 24 steps, four times over."""
+        name, now = _key(_name(el)) if el else "", {_key(_name(e)) for e in _real(self._prev or [])} - {""}
+        if not name or len(self._screens) < 2 or any(label != name for label, _ in self._screens[-2:]):
+            return None
+
+        def alike(a: set[str]) -> float:
+            return len(a & now) / max(1, len(a | now))
+        if alike(self._screens[-2][1]) < 0.85 or alike(self._screens[-1][1]) > 0.7:
+            return None
+        close = closer(self._prev or [])
+        return (f"not clicked: {_name(el)!r} was clicked twice, and the page is again as it was before. It only opens and closes something. "
+                + (f"Use [{close[0]}] {close[1]!r} if this must go away" if close and _key(close[1]) != name else "Press esc if this must go away")
+                + ", or leave it there: the rest of the page can be read, scrolled and used all the same.")
 
     def acted(self, action: str, label: str | None, status: str, amount: int | None = None,
               el: dict | None = None) -> None:
@@ -868,11 +940,20 @@ class Progress:
         if el and action == "click" and status == "Done" and _ADDS.search(_name(el)):
             self._added.append((self._address, el))
         self._acts.append((action, label or "", status, amount or 0))
+        if action in ("click", "type") and status in ("Done", "NoEffect"):
+            self._in_focus = (label or "") if action == "click" else ""
+        if self.box and status == "Done" and action == "key" and re.match(r"\s*(enter|return|esc(ape)?|space)\s*$", label or "", re.I):
+            # still called open after enter had closed it: the next enter pressed "Add to cart" again, three phones (demoblaze.com)
+            self.box, self._box_closed = "", True
         if status in ("Done", "NoEffect") and (action == "click" and (_SENDS.search(label or "") or _SENDS_WORDS.search(label or "")
                                                or re.search(r"\b(submit|send|order)\b", label or "", re.I))
                                                or action == "key" and re.search(r"\b(enter|return)\b", label or "", re.I)):
             self._pressed_send = True
         self._pressed.append((label or "" if action == "click" else "", self._address))
+        if action == "click" and label and self._prev is not None:
+            self._screens.append((_key(label), {_key(_name(e)) for e in _real(self._prev)} - {""}))
+        else:
+            self._screens = []
         if action == "key" and label and label.lower() == "end":
             self._ends_seen.add(self._address)
         if action == "click" and label:
@@ -916,6 +997,10 @@ class Progress:
     def took_words(self, el: dict) -> None:
         if _key(_name(el)) and _name(el) != "(document body)":
             self._took.append(_key(_name(el)))
+
+    def sent_words(self, words: str) -> None:
+        """Typed and sent at once: from now on they are something on the page, and no field."""
+        self._written.add(_key(words))
 
     def wrote_it(self, el: dict | None) -> bool:
         return bool(el) and len(_key(_name(el))) >= 3 and _key(_name(el)) in self._written
@@ -1755,6 +1840,8 @@ class Progress:
         if address:
             self._start_address = self._start_address or address
         moved = bool(address) and address != self._address
+        if moved:
+            self._screens = []
         same_page = bool(address) and address == self._address and title == self._last_title
         self._last_title = title
         if address:
@@ -1811,7 +1898,14 @@ class Progress:
                 way = "up" if amount > 0 else "down"
                 last = (f"NoEffect: nothing moved. This screen has nothing more to show {way}wards"
                         f"; scrolling again will not help.")
-                self._bottom_reached = self._bottom_reached or way == "down"
+                over = closer(els)
+                if over and self._covered.get(self._address, 0) < 3:
+                    # an advert's drawer took every scroll, and "nothing more to show upwards" was said twelve times (automationexercise.com)
+                    self._covered[self._address] = self._covered.get(self._address, 0) + 1
+                    last = (f"NoEffect: nothing moved. Something may lie over the page and hold it: click [{over[0]}] {over[1]!r} to close it, "
+                            "then scroll again.")
+                else:
+                    self._bottom_reached = self._bottom_reached or way == "down"
                 self._idle += 1
             elif status in ("NoEffect", "TargetLost", "Rejected") and not changes and not messages:
                 self._idle += 1
