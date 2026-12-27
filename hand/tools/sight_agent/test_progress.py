@@ -1916,3 +1916,72 @@ def test_the_name_belongs_to_its_box():
             el("Dropdown", "20", 110, 130, 90, 20), el("Button", "Calculate", 110, 200, 90, 30)]
     assert box_of(form[2], form) == 4
     assert box_of(form[3], form) is None and box_of(form[4], form) is None
+
+
+def test_what_was_searched_for_is_not_held_as_a_row_of_a_list():
+    page = [el("TextBox", "Flask", 300, 100, 300), el("Button", "Flask", 410, 298, 40), el("Button", "kiwi-flask", 410, 467, 80)]
+    for e in page[1:]:
+        e["group"] = "table-row-1"
+    p = Progress("On PyPI, find out the latest version numbers of the projects Flask and Django. Report both.")
+    p.look(page, title="Search results", address="pypi.org/search/?q=Flask")
+    p._compare = p._more_below = True
+    assert p.hold(page[2])
+    p.sent_search("Flask")
+    assert not p.hold(page[1]) and p.hold(page[2])
+
+
+def test_a_frame_around_a_heading_is_no_search_field():
+    from progress import search_field
+    page = [el("TextBox", "", 31, 141, 282), el("Button", "Typing", 31, 141, 282)]
+    assert search_field(page, "Search results") is None
+    assert search_field(page[:1], "Search results") == 1
+
+
+def test_a_page_of_this_site_is_opened_by_its_address():
+    p = Progress("On PyPI, find out the latest version of Flask.")
+    p.look([el("TextBox", "Search projects", 300, 100, 300)], title="PyPI", address="pypi.org/search/?q=Flask")
+    assert p.own_address("https://pypi.org/project/Flask/") == "pypi.org/project/Flask/"
+    assert not p.own_address("Flask") and not p.own_address("google.com/search?q=flask") and not p.own_address("a.b@pypi.org")
+    assert not p.own_address("pypi.org/project/Flask and more") and "pypi.org/..." in p.check_keys("ctrl+l")
+    assert not Progress("Type pypi.org into the field.").own_address("pypi.org")
+
+
+def test_the_row_of_a_task_is_not_the_field_for_the_next_one():
+    from progress import _key
+    page = [el("Button", "What needs to be done? .", 463, 185, 554), el("TextBox", "", 463, 245, 554), el("Button", "Buy milk", 520, 262, 90)]
+    p = Progress("Add three tasks to the list: Buy milk, Call the dentist and Water the plants.")
+    p.took_words(page[0])
+    p._written.add(_key("Buy milk"))
+    page[1]["bounds"]["height"] = 59
+    assert p.row_of_written(page[1], page) and not p.row_of_written(page[0], page)
+    assert p.field_used_before(page) == 1
+
+
+def test_a_filled_form_is_scrolled_in_small_steps_until_it_is_sent():
+    p = Progress("Fill in the contact form and submit it.")
+    p._address = "automationexercise.com/contact_us"
+    assert not p.form_unsent()
+    p._typed_here[p._address] = 4
+    assert p.form_unsent()
+    p.acted("click", "Submit", "Done")
+    assert not p.form_unsent()
+
+
+def test_buttons_of_the_same_name_are_told_apart_by_what_stands_above():
+    from progress import owners
+    page = []
+    for x, name, price in ((300, "Blue Top", "Rs. 500"), (540, "Men  Tshirt.", "Rs. 400"), (780, "Sleeveless Dress", "Rs. 1000")):
+        page += [el("TextLabel", price, x, 300), el("TextLabel", name, x, 335), el("Button", "Add to cart", x, 370), el("Button", "+ View Product", x, 430)]
+    of = owners(page)
+    assert of[3] == "Blue Top" and of[7] == "Men  Tshirt" and of[11] == "Sleeveless Dress"
+    said = " ".join(Progress("Add the Men Tshirt to the cart.").look(page)[0])
+    assert "[7] 'Add to cart' of 'Men  Tshirt'" in said
+    assert not owners([el("Button", "Edit", 300, 300), el("Button", "Edit", 500, 300)])
+
+
+def test_a_reply_with_something_after_it_keeps_its_thought():
+    from sight_agent import parse_reply
+    reply = '{"thought": "It is \\"8967\\" days.", "actions": [{"action": "done"}]}'
+    for extra in ("", "\n```", "\nThat is all."):
+        assert parse_reply("```json\n" + reply + extra)["thought"] == 'It is "8967" days.'
+    assert parse_reply(reply[:-1])["thought"].startswith("It is") and parse_reply(reply[:-1])["salvaged"]

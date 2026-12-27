@@ -189,7 +189,7 @@ def parse_reply(text: str) -> dict | None:
         return None
     candidate = m.group(0)
     try:
-        d = json.loads(candidate)
+        d = json.JSONDecoder().raw_decode(candidate)[0]  # what comes after it (a closing ``` or a remark) does not matter
     except Exception:
         # Salvage any complete action objects if the LLM hit max_tokens mid-JSON.
         items = re.findall(r'\{\s*"action"\s*:\s*"[^"]+"[^{}]*\}', candidate)
@@ -202,7 +202,8 @@ def parse_reply(text: str) -> dict | None:
             except Exception:
                 pass
         if salvaged:
-            return {"thought": "(recovered from truncated JSON)", "actions": salvaged}
+            said = re.search(r'"thought"\s*:\s*"((?:[^"\\]|\\.)*)"', candidate)
+            return {"thought": said[1] if said else "(recovered from truncated JSON)", "actions": salvaged, "salvaged": True}
         return None
     if not isinstance(d, dict):
         return None

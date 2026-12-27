@@ -628,6 +628,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
     prev_els: list[dict] | None = None
     openers = wb.ListOpeners()  # controls seen to open a list
     clicked: dict | None = None  # the element of the last click
+    clicked_before: dict | None = None  # the same, kept for words typed without a number in the next step
     pressed_before: tuple[str, str] | None = None  # name and address of the click before this one
     last_click: str | None = None  # the last click that went through, for confirmation_line
     progress = wb.Progress(task["prompt"])  # what each action changed, and what is still untried
@@ -792,6 +793,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     "thought": thought if b_idx == 0 else "",
                     "frame": f"{stem}_s{step:02d}.jpg",
                 }
+                if reply.get("salvaged") and b_idx == 0:
+                    entry["raw"] = raw[:1500]
                 if live and not address and b_idx == 0:
                     # 28 of 617 frames had no address though it stood there: what was read in its place
                     entry["address_unread"] = [[x.get("role"), x.get("label"), round(x["bounds"]["x"])] for x in obs.get("address_parts", [])]
@@ -840,6 +843,22 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     prev_els = els
                     progress.scrolled_back(els)
                 rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
+                if live and a == "key" and progress.is_address_bar(act_item.get("keys")) and b_idx + 1 < len(batch) and progress.own_address(batch[b_idx + 1].get("text")):
+                    continue  # the address comes with the next action, which opens the bar itself
+                page = progress.own_address(act_item.get("text")) if live and a == "type" else ""
+                if page:
+                    # a page of the same site by its address, as a person opens it; words never go in there (pypi.org)
+                    wb.focus_window(hwnd)
+                    sent = [(rig.act({**req, **step_of}) or {}).get("status") for step_of in (
+                        {"do": "key", "keys": "ctrl+l"}, {"do": "type", "text": page}, {"do": "key", "keys": "delete"}, {"do": "key", "keys": "enter"})]
+                    entry["opened_address"], entry["address_steps"], entry["hand_status"] = page, sent, "Done"
+                    last = f"Done: the page {page} was opened by its address. If it says that nothing was found, go back with alt+left"
+                    history.append(f"open the address {page!r} -> Done")
+                    leaving = title
+                    progress.acted("key", "address", "Done")
+                    run["actions"].append(entry)
+                    log(entry)
+                    break
                 far = progress.far_down(els) if live and a == "scroll" else None
                 # before a search too: that found a user's page "About GeoGebra", not the site's own
                 known = progress.link_to_find(els) if live and a in ("scroll", "type") and not far else ""
@@ -886,7 +905,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     aimed = els[n - 1] if isinstance(n, int) and 1 <= n <= len(els) else None
                     if named := wb.box_of(aimed, els):
                         entry["typed_into_box_of"], n, aimed = n, named, els[named - 1]
-                    before = progress.field_used_before(els) if aimed and progress.wrote_it(aimed) else None
+                    before = progress.field_used_before(els) if aimed and (progress.wrote_it(aimed) or progress.row_of_written(aimed, els)) else None
                     if before and aimed is not els[before - 1] and (aimed.get("label") or "").strip() != (act_item.get("text") or "").strip():
                         # the second task was typed at the first one in the list (todomvc.com)
                         entry["typed_into_field_used_before"] = n
@@ -1060,6 +1079,9 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     if live and history and history[-1].startswith("scroll ") and history[-1].endswith("-> Done"):
                         # a long page: 11 of 14 steps went into scrolling the module index (real sites)
                         req["scroll"] = max(abs(req["scroll"]), 7) * (1 if req["scroll"] > 0 else -1)
+                    if live and progress.form_unsent():
+                        # an advert covers the lower third: each scroll jumped over the button "Submit", 16 times (automationexercise.com)
+                        req["scroll"] = max(-3, min(3, req["scroll"]))
                     # a task just added to a list is no list control: "All", "Active" and "Completed" came under it (todomvc.com)
                     opts = wb.open_list_options(e, els) if openers.knows(e) and not progress.wrote_it(e) else []
                     # a middle option: the ones at the list's edges can be cut off and not found again
@@ -1156,6 +1178,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                              " scrolled; look for your option among the elements under it)")
                 target_desc = (e.get("label") if e else None) or req.get("text") or req.get("keys") or ""
                 tracker.record(a, target_desc, st, (e or {}).get("role", ""))
+                of_what = wb.owners(els).get(n) if live and a == "click" and e and isinstance(n, int) and n <= len(els) and els[n - 1] is e else None
                 progress.acted(a, target_desc, st, req.get("scroll"), e)
                 clicked = e if a == "click" else None  # also NoEffect: the hand can miss a list closing
                 last_click = target_desc if a == "click" and st == "Done" else None
@@ -1228,13 +1251,16 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         typed = (words, e["bounds"])
                     if e and went_in and not entry.get("other_fields"):
                         progress.took_words(e)
+                    elif not e and went_in and clicked_before:
+                        progress.took_words(clicked_before)  # clicked first, then typed without a number (todomvc.com)
+                clicked_before = clicked or (clicked_before if a == "key" else None)
                 if a == "type":
                     wrote = req.get("text") or ""
                     progress.wrote = wrote if live and st == "Done" and not entry.get("search_sent") else ""
                     target_lbl = (e.get("label") if e else None) or "focused"
                     history.append(f"type {req.get('text')!r} into {target_lbl!r} -> {st}")
                 else:
-                    history.append(f"{a} {target_desc!r} -> {st}")
+                    history.append(f"{a} {target_desc!r}{f' of {of_what!r}' if of_what else ''} -> {st}")
                 run["actions"].append(entry)
                 log(entry)
                 if a == "click" and not bail_batch and b_idx + 1 < len(batch):

@@ -568,6 +568,9 @@ def is_search_field(e: dict | None, els: list[dict], title: str = "") -> bool:
         above = 0 <= b["y"] - c["y"] - c["height"] <= 40 and abs(c["x"] - b["x"]) <= 40
         if beside or above:
             return True
+    if any(x is not e and x.get("role") in ("Button", "Link") and _name(x) and abs(x["bounds"]["x"] - b["x"]) <= 12
+           and abs(x["bounds"]["y"] + x["bounds"]["height"] / 2 - mid) <= 12 for x in _real(els)):
+        return False  # the frame around "Typing", a heading beside the results (pypi.org)
     # "Relevance" on a page of results is the list to sort them by
     return bool(_SEARCH.search(title)) and not _name(e)
 
@@ -644,6 +647,25 @@ def priced_items(els: list[dict]) -> list[tuple[str, float, dict]]:
         if lines:
             out.append((" ".join(lines)[:80], float(m[1].replace(",", "")), e))
     return out if len(out) >= 3 else []
+
+
+def owners(els: list[dict]) -> dict[int, str]:
+    """Number -> the text above it, for buttons that stand there several times: "Add to cart" under each product. A better model
+    took the wrong one of three twice (automationexercise.com)."""
+    real = [(i, e) for i, e in enumerate(els, 1) if not e.get("_synthetic")]
+    names = [_key(_name(e)) for _, e in real if e.get("role") == "Button"]
+    out: dict[int, str] = {}
+    for i, e in real:
+        k, b = _key(_name(e)), e["bounds"]
+        if e.get("role") != "Button" or len(k) < 3 or not 2 <= names.count(k) <= 16:
+            continue
+        above = sorted((b["y"] - x["bounds"]["y"], _name(x)) for _, x in real
+                       if 0 <= b["y"] - x["bounds"]["y"] - x["bounds"]["height"] <= 60 and re.search(r"[A-Za-z]{3}", _name(x))
+                       and abs(x["bounds"]["x"] + x["bounds"]["width"] / 2 - b["x"] - b["width"] / 2) <= 90 and names.count(_key(_name(x))) < 2)
+        if above:
+            out[i] = " / ".join(n.strip(" .") for _, n in reversed(above[:2]))[:70]
+    # only where it tells them apart
+    return {i: t for i, t in out.items() if sum(_key(_name(els[j - 1])) == _key(_name(els[i - 1])) and u != t for j, u in out.items())}
 
 
 def new_messages(prev: list[dict], cur: list[dict]) -> list[str]:
@@ -866,6 +888,8 @@ class Progress:
         """True when a click should wait: the task compares items, the list goes on below the window
         and the click picks a row of it. The caller scrolls the list instead: told to scroll, the
         model repeated its click until the hold ran out (flights, development seeds 6 and 10)."""
+        if el and len(_key(self._searched)) >= 3 and _key(_name(el)) == _key(self._searched):
+            return False  # the very thing that was searched for: "Flask" was right, and the list was scrolled instead (pypi.org)
         if el and self._a_card_too_early(el):
             self._holds += 1
             return True
@@ -895,6 +919,17 @@ class Progress:
 
     def wrote_it(self, el: dict | None) -> bool:
         return bool(el) and len(_key(_name(el))) >= 3 and _key(_name(el)) in self._written
+
+    def row_of_written(self, el: dict, els: list[dict]) -> bool:
+        """A box without a name around words that were typed before is their row in a list, and no field: "Call the dentist" was
+        typed at the row of "Buy milk" ten times (todomvc.com)."""
+        b = el["bounds"]
+        return not _name(el) and any(self.wrote_it(x) and b["x"] <= x["bounds"]["x"] + 4 and x["bounds"]["x"] < b["x"] + b["width"]
+                                     and b["y"] <= x["bounds"]["y"] + x["bounds"]["height"] / 2 <= b["y"] + b["height"] for x in _real(els) if x is not el)
+
+    def form_unsent(self) -> bool:
+        """A form on this page was filled in and its button not pressed yet."""
+        return bool(_TO_SEND.search(self._task) and self._typed_here.get(self._address, 0) >= 2 and not self._pressed_send)
 
     def field_used_before(self, els: list[dict]) -> int | None:
         """The field of this page that took words before."""
@@ -1017,7 +1052,22 @@ class Progress:
         return ("not pressed: the address bar searches the whole web and leaves this site. " + (
             f"Type the words into this site's own search field [{field}]." if field else
             f"Click this site's own search [{sign}] and type the words there." if sign else
-            "Use the links of this site."))
+            "Use the links of this site.")
+            + (f' If you know the full address of the page on this site, reply with action "type", element null and that address as text '
+               f'({_site(self._address or self._start_address)}/...): it is opened then.' if _site(self._address or self._start_address) else ""))
+
+    def own_address(self, words: str | None) -> str:
+        """The words are the address of a page of this site, and not words the task wants typed. A better model asked for
+        "pypi.org/project/Flask/" nine times, as a person would open it."""
+        page = re.sub(r"^\s*https?://", "", (words or "").strip(), flags=re.I)
+        if not re.fullmatch(r"[\w.-]+\.[a-z]{2,}(/\S*)?", page, re.I) or page.lower() in self._task.lower():
+            return ""
+        site = _site(self._address or self._start_address)
+        return page if site and _site(page) == site and not _ENGINE_HOST.match(page) else ""
+
+    @staticmethod
+    def is_address_bar(keys: str | None) -> bool:
+        return bool(_ADDRESS_BAR.match(keys or ""))
 
     def _priced_here(self) -> bool:
         return sum(bool(re.fullmatch(r"\W*\w?[$\u20ac\u00a3]?\s?\d[\d,]*\.\d\d\W*", _name(e))) for e in _real(self._prev or [])) >= 3
@@ -1939,12 +1989,15 @@ class Progress:
             gone = [r for r in self._rows if not any(_same_row(r, h) for h in rows)]
             self._gone = gone[:12] if rows else []
             if self._gone and not _rows(els)[1]:
-                lines.append("Rows of this list you already read, now out of view: " + " | ".join(gone[:12])
+                lines.append("Rows of this list you already read, now out of view: " + " | ".join(gone[:40])  # of 21 years 11 were named; the best one was the next (scrapethissite.com)
                              + ". Compare them too"
                              + (", you have now seen the whole list; scroll back up if you choose one of these."
                                 if self._surveyed else "."))
             self._rows = gone + rows
         lines += self._priced(els, acts, prev)
+        if of := owners(els):
+            lines.append("Buttons of the same name, each with what stands above it: "
+                         + ", ".join(f"[{i}] {_name(els[i - 1])!r} of {t!r}" for i, t in list(of.items())[:12]) + ".")
         if _ASKS.search(self._task) and self._title != self._start_title:
             if self._title != self._facts_title:
                 if self._facts:

@@ -2217,4 +2217,21 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - Models: GLM 5.4, Kimi K3.2 Flash, DeepSeek V4.1 Flash, Qwen 3.8 27B, Gemma 4 12B. Subscription models only.
 - **Found before the run:** with the strict format NanoGPT puts the keys in the order of the alphabet, so "actions" is written before "thought". Qwen left the element
   empty 4 of 4 times; without the strict format it was right 4 of 4 times. All NanoGPT models run without it (20 of 20 replies readable). The local model keeps it.
-- Result: to come.
+- **A first pass to find what my program does wrong with a better model (c4dbf4f, one try each): GLM 5.4 `jobs` 11/12, `acts` 10/12, together 21/24**, 4.2 and 5.8 s of
+  model time per call. DeepSeek V4.1 Flash, one task (packages): failed. One try each and not the version of the comparison, so no score to publish.
+- Of the four failures at least three have a cause in my program. Comparing models with these in place would have measured them. Put right first (E95), then frozen.
+
+### E95 - What a better model showed (harness)
+
+- **The right result was held, PyPI (DeepSeek):** "latest version" counted as a comparison of a list, and the click on "Flask" became a scroll. What was searched for by
+  its very name is no longer held.
+- **A frame around the heading "Typing" was named as the search field.** An empty box around a button is none.
+- **Addresses:** both models asked for the address bar over and over (DeepSeek 9 times), as a person would. A page of the *same* site can now be opened by its full address. Words
+  and other sites still never go in there.
+- **Rows read before were cut off at twelve, hockey (GLM):** 2007 was the last one named, the best year is 2008. Now forty.
+- **Three buttons "Add to cart", clothes shop (GLM):** the wrong one was taken twice. Buttons of the same name are listed with what stands above each, and the history says it.
+- **A reply with anything after its JSON lost its thought,** and with it the answer. Now read; if a reply is really cut off, the thought is kept and the raw text logged.
+- From E93 (gemma): the row of "Buy milk" was read as an empty box and typed at ten times; the field that took words before is used. A filled form that was not sent is
+  scrolled in small steps, an advert covered the lower third and "Submit" was jumped over 16 times.
+- Not fixed: signs without a name on OpenStreetMap.
+- Result: to come (with E94, all models on this version, the local one as well).
