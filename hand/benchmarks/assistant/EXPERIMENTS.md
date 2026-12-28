@@ -2495,4 +2495,8 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - Grading, from this version on: for the pliers, "it is out of stock" passes, but only if the shop's own data says so at that moment. Older scores stay as they were.
 - New set `acts_holdout`: eight tasks on seven practice sites and one real shop (cart only), none of them used before. Each was done once by a plain script to know the answer. Totals only; its first score is taken before anything is changed because of it.
 - Runs: pliers x5 and `acts_holdout` x2 with Mistral 5 Flash; `acts_holdout` x2 with Hy4.1 Flash, GLM 5.3, MiniMax M3.1 Flash and the local gemma-4-e4b.
-- Result: to come.
+- Result, pliers: 5/5 with Mistral 5 Flash (61-95 s), under the new grading.
+- Result, `acts_holdout`, first score, each task twice: Hy4.1 Flash 9/16, Mistral 5 Flash 8/16, MiniMax M3.1 Flash 8/16, GLM 5.3 7/16, gemma-4-e4b 2/16.
+- What it means: on forms and carts it has not seen, the agent does about half of the tasks. The 58/60 on `acts` is a score on tasks it was tuned on and does not carry over. With 16 runs the four cloud models cannot be told apart (each 95% range is over 40 points wide).
+- Checked afterwards: a plain script (Chromium) did all eight tasks and the task checks passed all eight, so the tasks can be done and the checks accept a right result. The misses are the agent's.
+- Not known: which steps go wrong. The runs stay closed; the causes are to be looked for on a second open set of the same kinds of tasks (`acts2`).
