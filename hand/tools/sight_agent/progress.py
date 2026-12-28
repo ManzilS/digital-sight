@@ -329,7 +329,8 @@ _ONCE = re.compile(r"^\W*(add|order|buy|pay|book|delete|remove|post|publish|sign
 _AN_ADVERT = re.compile(r"^\W*((click|tap)( here)? to (continue|start|download|open)|click here|tap [\"']?(download|open|start)\b.*)\W*$", re.I)
 _LURES = re.compile(r"^\W*(continue|open|download|start|install|visit site|learn more|shop now|get started|play)( now)?\W*$", re.I)
 _CLOSES = re.compile(r"^\W*(x|close)\W*$", re.I)
-_TO_SEND = re.compile(r"\b(submit|send (it|the form|this form)|fill (in|out))\b", re.I)
+_TO_SEND = re.compile(r"\b(submit|send (it|(the|this)( [\w-]+){0,2} form)|fill (in|out))\b", re.I)
+_EMPTY_NOTE = re.compile(r"\W*((type|write|enter)\s+)?your\s+(message|comments?)(\s+here)?\W*$", re.I)
 _WENT_OUT = re.compile(r"\b(success\w*|submitted|received|(been|was|message|form) sent|thank(s| you)|error|failed|invalid|required|try again)\b", re.I)
 _LEFT_OVER = re.compile(r"\b(\d+) items? left\b", re.I)
 _ADDED = re.compile(r"\b(added to (your |the )?(shopping )?(cart|basket|bag)|(product|item) (was |has been )?added|you have added)\b", re.I)
@@ -830,6 +831,8 @@ class Progress:
         self._final: dict | None = None  # the last finishing click on this screen, and what came of it
         self._before_send: set[str] = set()  # names seen on this site before the form was sent
         self._site_answered = ""  # what the site said after it
+        self.to_top = False  # the answer of the site is looked for at the top of the page, by the harness
+        self._typed_on: list[tuple[str, set[str]]] = []  # (what was typed at, names on the page before it), without another step between
         self._done_held: set[str] = set()  # reasons a "done" was already held back for
         self._came: tuple[set[str], str] | None = None  # (dead ends of the screen before, label clicked)
         self._left: set[str] = set()  # labels whose screen was left again unused
@@ -922,6 +925,16 @@ class Progress:
         field = f"The field for the message is [{i}]." if i else "The field you need is another one; scroll up if it is not on this screen."
         return f"not typed: {_name(el)!r} is where a file is attached and takes no words. {field}"
 
+    def check_same_typing(self, el: dict | None) -> str | None:
+        """Typed at twice, and it says what it said before on a page that stayed the same: a figure of a result, no field. "$300,000" was
+        typed twenty times at the "$400,000.00" of the result, with the form above the window (calculator.net)."""
+        name, now = _key(_name(el)) if el else "", {_key(_name(e)) for e in _real(self._prev or [])} - {""}
+        if (not name or len(self._typed_on) < 2
+                or any(label != name or len(seen & now) < 0.95 * max(1, len(seen | now)) for label, seen in self._typed_on[-2:])):
+            return None
+        return (f"not typed: you typed at {_name(el)!r} twice and it still says the same, so it is no field but a text or a result. The field "
+                'is somewhere else on this page, often further up: use action "key" with keys "ctrl+home" and look for it there.')
+
     def check_enter(self, keys: str) -> str | None:
         """Enter with no message box open presses the button that was clicked last once more: a second and a third phone went into the cart
         (demoblaze.com)."""
@@ -964,6 +977,10 @@ class Progress:
         if el and action == "click" and status == "Done" and _ADDS.search(_name(el)):
             self._added.append((self._address, el))
         self._acts.append((action, label or "", status, amount or 0))
+        if action == "type" and label and self._prev is not None:
+            self._typed_on.append((_key(label), {_key(_name(e)) for e in _real(self._prev)} - {""}))
+        else:
+            self._typed_on = []
         if action == "type" and status == "Done":
             # counted here and not once per look: five boxes filled by two replies counted as one (automationexercise.com)
             self._typed_here[self._address] = self._typed_here.get(self._address, 0) + 1
@@ -1456,6 +1473,8 @@ class Progress:
         if not why or why[0] in self._done_held:
             return None
         self._done_held.add(why[0])
+        # told to scroll up, a model said the same words three times instead (automationexercise.com)
+        self.to_top = why[0].startswith("unanswered")
         return "not done yet: " + why[1]
 
     def _is_wanted(self, els: list[dict]) -> bool:
@@ -1608,6 +1627,11 @@ class Progress:
                 if sign:
                     # the words were clicked ten times; the circle before them ticks the task (todomvc.com)
                     return f"clicking the words {done[1]!r} does not tick it. Click the sign before them: [{max(sign)[1]}]."
+        note = next((i for i, e in enumerate(els, 1) if _EMPTY_NOTE.match(_name(e)) and e.get("role") in ("TextBox", "TextLabel", "Button")), None)
+        if note and _TO_SEND.search(self._task) and re.search(r"\b(message|comment)\b", self._task, re.I) and self._typed_here.get(self._address):
+            # listed as a text, it was not taken for the box of the message, and that was looked for in twenty scrolls (automationexercise.com)
+            return (f"[{note}] {_name(els[note - 1])!r} is the box for the message, and it is still empty. Use action \"type\" with element {note} "
+                    "and the message of your task.")
         if self.form_unsent() and not self.box and re.search(r"\bform\b", self._task, re.I):
             send = [(i, e) for i, e in enumerate(els, 1) if e.get("role") == "Button" and re.fullmatch(r"\W*(submit|send)( (form|message))?\W*", _name(e), re.I)]
             if len(send) == 1:

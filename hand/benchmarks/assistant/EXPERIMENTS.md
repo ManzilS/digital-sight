@@ -2419,4 +2419,24 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   answer stood above the window. "Thank you" and "We will definitely work on it", which stand beside the form all the time, were reported instead; Hy4.1 even quoted a sentence that was nowhere on the screens.
 - When a form was sent, "done" is held up to twice until words like "success", "sent" or an error message appeared that were not there before. A bare "Thank you" does not count.
 - Seen in GLM 5.3's `acts` and not fixed: a menu opened and closed nine times (Dropdown), nameless signs hovered eight times in search of a cart, adverts over the clothes shop.
+- **Result (6be3160, 2026-12-27/28).** Contact form, three tries each: Hy4.1 Flash 3/3, GLM 5.3 1/3, MiniMax M3.1 Flash 0/3. The hold works, but MiniMax repeated its "done" three times instead of
+  scrolling up; GLM 5.3 never took "Your Message Here." for the box of the message (the eye lists it as a text) and scrolled for twenty steps. Go to E103.
+- **Local gemma-4-e4b on 6be3160 (two tries each):**
+
+  | set | one step per reply | `--ahead` (E96) | older version |
+  |---|---|---|---|
+  | `acts` | 14/24 | 12/24 | |
+  | `jobs` | 20/24 | 14/24 | |
+  | both | 34/48, false done 4 | 26/48 | 33/48, false done 11 |
+  | `jobs_holdout` (totals only) | 10/16 | not run | 11/16 |
+
+  No more solved than before, but fewer false "done". Median task 88 s; a call of the model 4.8 s (median), everything else 4.5 s per call. **`--ahead` is worse with the local model and no gain with GLM: it stays off.**
+- What failed with gemma: "$300,000" typed about twenty times at the "$400,000.00" of the result (mortgage), adverts over the clothes shop, the wrong example opened (dropdown), directions not found, a task typed again (to-do list).
+
+### E103 - The page goes to its top by itself, a result is no field, the box of the message is named
+
+- When "done" is held because the site has not answered a form, the harness presses ctrl+home itself and the model reads the page again.
+- Typing at the same thing a third time, when it says what it said before and the page stayed the same, is refused: it is a text or a result, and the field is looked for from the top of the page.
+- "Your Message Here." is named as the empty box of the message while it stands there, whatever the eye calls it.
+- "Send this contact form" counts as a form to send too, not only "send it / the form / this form".
 - Result: to come.

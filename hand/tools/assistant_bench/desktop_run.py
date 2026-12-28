@@ -881,6 +881,12 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     last = wait
                     entry["held"] = True
                     history.append("done -> not yet")
+                    if a == "done" and live and progress.to_top:
+                        progress.to_top = False
+                        wb.focus_window(hwnd)
+                        rig.act({"do": "key", "keys": "ctrl+home", "timeout_ms": 3000, "window": guard})
+                        entry["by_harness"] = "to the top of the page"
+                        last += " The page was scrolled to its top for you: read what it says now."
                     run["actions"].append(entry)
                     log(entry)
                     break
@@ -1116,6 +1122,8 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                                  "search field or its sign there."), "went to the top of the page"
                 if not wait and live and a == "type":
                     wait, why = progress.check_file_box(e), "it attaches a file"
+                if not wait and live and a == "type":
+                    wait, why = progress.check_same_typing(e), "typed twice, nothing changed"
                 if not wait and live and a == "key":
                     wait, why = progress.check_keys(req["keys"]), "the address bar"
                 if not wait and a == "click":

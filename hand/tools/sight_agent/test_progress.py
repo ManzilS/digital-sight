@@ -2144,6 +2144,31 @@ def test_words_that_stood_there_before_are_no_answer_to_a_form():
     p.look([el("TextBox", "Alex Test", 120, 300), el("Button", "Submit", 120, 600), el("TextLabel", "Thank vou", 800, 500)], **at)
     p.acted("click", "Submit", "Done")
     p.look([el("TextLabel", "Thank you", 800, 140), el("TextLabel", "SUBSCRIPTION", 200, 330)], **at)
-    assert "scroll up" in p.check_done("The site says: Thank you.")
+    assert "scroll up" in p.check_done("The site says: Thank you.") and p.to_top
     p.look([el("TextLabel", "Success! Your details have been submitted successfully.", 300, 300), el("TextLabel", "Thank you", 800, 500)], **at)
     assert "no answer of the site" not in (p.check_done("Success! Your details have been submitted successfully.") or "")
+
+
+def test_a_result_that_was_typed_at_twice_is_no_field():
+    p = Progress("Find out the monthly payment for a home price of 300000 dollars.")
+    page = [el("Button", "House Price", 500, 200), el("Button", "$400,000.00", 620, 200), el("Button", "Calculate", 200, 400)]
+    for _ in range(2):
+        p.look(page, address="calc.test/loan")
+        assert p.check_same_typing(page[1]) is None
+        p.acted("type", "$400,000.00", "Done")
+    p.look(page, address="calc.test/loan")
+    assert "ctrl+home" in p.check_same_typing(page[1]) and p.check_same_typing(page[0]) is None
+    p.look([*page, el("TextLabel", "Call the dentist", 200, 500)], address="calc.test/loan")
+    assert p.check_same_typing(page[1]) is None  # something came of it
+
+
+def test_the_empty_box_of_a_message_is_named_though_it_looks_like_a_text():
+    p = Progress("Send this contact form with the name Alex Test and the message This is a test. Report what the site says.")
+    at = {"address": "shop.test/contact_us"}
+    p.look([el("TextBox", "Name", 120, 300), el("TextLabel", "Your Message  Here.", 120, 450)], **at)
+    p.acted("type", "Name", "Done")
+    p.look([el("TextBox", "Alex Test", 120, 300), el("TextLabel", "Your Message  Here.", 120, 450)], **at)
+    assert "[2]" in p.next_line and "box for the message" in p.next_line
+    p.acted("type", "Your Message  Here.", "Done")
+    p.look([el("TextBox", "Alex Test", 120, 300), el("TextBox", "This is a test.", 120, 450)], **at)
+    assert "box for the message" not in p.next_line
