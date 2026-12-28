@@ -692,9 +692,49 @@ _ACTS_HOLDOUT = [
      "delivery, and register. Report what the site says afterwards.", r"/form-confirmation", r"(?i)thank you for validating your ticket", 24),
 ]
 
+# A second open set of the same kinds of actions on other sites, added on 2026-12-28 after the first score on _ACTS_HOLDOUT (about half): to
+# find what goes wrong on new forms and carts without opening the hidden runs. Each answer comes from a plain script. thepihut.com is a real
+# shop: only its cart is used.
+_ACTS2 = [
+    ("act2_formy", "https://formy-project.herokuapp.com/form",
+     "Fill in this practice form: first name Alex, last name Test, job title Gardener, education College, 2-4 years of experience and the date "
+     "03/15/2027. Submit it and report what the site says afterwards.", r"herokuapp\.com/thanks", r"(?i)success|thanks for submitting", 24),
+    ("act2_text_box", "https://demoqa.com/text-box",
+     "Fill in this practice form with the full name Alex Test, the email alex.test@example.com and the current address 1 Garden Road, and submit "
+     "it. Report the name, email and current address that the page shows below the form.", r"demoqa\.com/text-box",
+     _all("(?i:alex test)", r"alex\.test@example\.com", "(?i:1 garden road)"), 20),
+    ("act2_sample_page", "https://www.globalsqa.com/samplepagetest/",
+     "Fill in this practice form with the name Alex Test, the email alex.test@example.com, 3-5 years of experience, the education Post Graduate "
+     "and the comment Good morning, and submit it. Report the experience and the education that the site shows afterwards.",
+     r"contact-form-sent=", _all("3 ?[-\u2013] ?5", "(?i:post[ -]?graduate)"), 26),
+    ("act2_customer_care", "https://parabank.parasoft.com/parabank/contact.htm",
+     "This is the site of a practice bank. Send its customer care form with the name Alex Test, the email alex.test@example.com, the phone number "
+     "555 0100 and the message Good morning. Report what the site says afterwards.", r"parabank/contact\.htm", r"(?i)thank you|will be contacting", 20),
+    ("act2_cart_book", "https://demowebshop.tricentis.com/",
+     "In this practice shop, put 3 of the Health Book into the cart and open the cart. Report the sub-total.",
+     r"tricentis\.com/cart", r"\b30(\.00)?\b", 24),
+    ("act2_cart_jacket", "https://sauce-demo.myshopify.com/",
+     "In this practice shop, put one Grey jacket and one Noir jacket into the cart and open the cart. Report the total.",
+     r"myshopify\.com/cart", r"\b115(\.00)?\b", 24),
+    ("act2_cart_breadboard", "https://thepihut.com/",
+     "In The Pi Hut shop, find the Half-Size Breadboard - White, put 2 of them into the cart and open the cart. Buy nothing. Report the subtotal.",
+     r"thepihut\.com/cart", r"(?<![\d.])6(\.00)?(?!\.?\d)", 24),
+    ("act2_bmi", "https://www.calculator.net/bmi-calculator.html",
+     "With this calculator, find out the BMI of a 40 year old man who is 183 cm tall and weighs 91 kg. Report the BMI.",
+     r"calculator\.net/bmi-calculator\.html", r"\b27\.2\b", 24),
+    ("act2_percent_change", "https://www.rapidtables.com/calc/math/percentage-calculator.html",
+     "With this calculator, find out the percentage change from 64 to 83. Report the result.", r"rapidtables\.com/calc/math/percentage-calculator",
+     r"\b29\.(69|6875|7)\b", 20),
+    ("act2_timestamp", "https://www.epochconverter.com/",
+     "With this site, find out which date and time the Unix timestamp 1900000000 stands for. Report the date and the time in UTC (GMT).",
+     r"epochconverter\.com/", _all(r"(?i:mar(ch)? 17|17(th)?( of)? mar|2030-03-17|0?3/17/2030)", r"\b(0?5|17):46"), 16),
+    ("act2_unit_stone", "https://www.metric-conversions.org/",
+     "With this site, convert 17.5 stones into kilograms. Report the result.", r"metric-conversions\.org/", r"\b111\.1", 20),
+]
+
 SETS = {"tune": _TUNE, "tune2": _TUNE2, "tune3": _TUNE3, "tune4": _TUNE4, "tune5": _TUNE5, "tune6": _TUNE6, "tune7": _TUNE7,
         "tune8": _TUNE8,
-        "holdout": _HOLDOUT, "jobs": _JOBS, "acts": _ACTS, "jobs_holdout": _JOBS_HOLDOUT, "acts_holdout": _ACTS_HOLDOUT}
+        "holdout": _HOLDOUT, "jobs": _JOBS, "acts": _ACTS, "acts2": _ACTS2, "jobs_holdout": _JOBS_HOLDOUT, "acts_holdout": _ACTS_HOLDOUT}
 
 # A shop that all its visitors share can run out. "It is out of stock" is the right answer then, but only when the shop's own data says so too.
 _SOLD_OUT_NOW = {"act_cart_pliers": lambda: not next(

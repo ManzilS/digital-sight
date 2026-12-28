@@ -2500,3 +2500,10 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - What it means: on forms and carts it has not seen, the agent does about half of the tasks. The 58/60 on `acts` is a score on tasks it was tuned on and does not carry over. With 16 runs the four cloud models cannot be told apart (each 95% range is over 40 points wide).
 - Checked afterwards: a plain script (Chromium) did all eight tasks and the task checks passed all eight, so the tasks can be done and the checks accept a right result. The misses are the agent's.
 - Not known: which steps go wrong. The runs stay closed; the causes are to be looked for on a second open set of the same kinds of tasks (`acts2`).
+
+### E107 - A second open set of forms and carts
+
+- New open set `acts2`: eleven tasks on eleven sites the agent has not used for a form or cart (one real shop, cart only). Each answer comes from a plain script.
+- Why: to find what goes wrong on new forms and carts. No change to the agent in this run, so its score is also a first score on new tasks.
+- Runs: `acts2` x2 with Mistral 5 Flash, Hy4.1 Flash, GLM 5.3 and the local gemma-4-e4b.
+- Result: to come.
