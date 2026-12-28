@@ -2486,4 +2486,13 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 ### E105 - Ten tries of the three tasks meant for the demo
 
 - No change of the code: pizza order, route and the Adafruit cart, ten tries each with Mistral 5 Flash on the version of E104. Then `jobs_holdout` twice (totals only) to see that E101-E104 cost nothing there.
+- **Result on 17c48fd: 30/30.** Pizza order 10/10 (54-67 s), Adafruit cart 10/10 (37-46 s), route 10/10 but uneven (43-206 s). `jobs_holdout` 16/16, as before E101.
+- The route is less good than its score. "Cambridge, England" was often found as Cambridge, Massachusetts, and in most tries read the model then typed a web address with coordinates it remembered instead of using the boxes. The site answers 161 km from those coordinates and 139 km from the places it finds itself; both are what the site shows, so both pass.
+
+### E106 - Sold out is said, and a hidden set of forms and carts
+
+- When the page of the item that the task wants says "Out of stock", "Sold out" or "Unavailable" beside its "Add to cart", the model is told to report that and stop.
+- Grading, from this version on: for the pliers, "it is out of stock" passes, but only if the shop's own data says so at that moment. Older scores stay as they were.
+- New set `acts_holdout`: eight tasks on seven practice sites and one real shop (cart only), none of them used before. Each was done once by a plain script to know the answer. Totals only; its first score is taken before anything is changed because of it.
+- Runs: pliers x5 and `acts_holdout` x2 with Mistral 5 Flash; `acts_holdout` x2 with Hy4.1 Flash, GLM 5.3, MiniMax M3.1 Flash and the local gemma-4-e4b.
 - Result: to come.

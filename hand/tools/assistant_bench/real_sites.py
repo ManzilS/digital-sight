@@ -9,7 +9,7 @@ payment or a public post. A trial passes when the browser ended on the right pag
 history, or the window title) and, where the task asks something, the final message holds the
 answer. Answers that change with time are fetched from the site's own data just before the trial.
 
-``tune`` may be opened and learned from. For ``holdout`` read the score only.
+``tune`` may be opened and learned from. For ``holdout``, ``jobs_holdout`` and ``acts_holdout`` read the score only.
 """
 
 from __future__ import annotations
@@ -665,9 +665,40 @@ _ACTS = [
      r"herokuapp\.com/dropdown", r"(?i)option 2", 12),
 ]
 
+# The same kinds of actions on other sites, added on 2026-12-28: totals only, like _HOLDOUT. Each was done once by a plain script (Playwright),
+# not by the agent, to know the answer and that it can be done. pololu.com is a real shop: only its cart is used.
+_ACTS_HOLDOUT = [
+    ("hact_web_form", "https://www.selenium.dev/selenium/web/web-form.html",
+     "Fill in this practice form: Alex Test as the text input, Good morning in the textarea, and Two in the dropdown (select). Submit it. "
+     "Report what the page says afterwards.", r"submitted-form\.html\?my-text=Alex\+Test&.*my-textarea=Good\+morning&.*my-select=2&", r"(?i)received", 20),
+    ("hact_html_form", "https://testpages.eviltester.com/styled/basic-html-form-test.html",
+     "Fill in this practice form with the username Alex Test and the comment Good morning, choose Radio 3, and submit it. Report the submitted "
+     "values of username, comments and radioval.", r"html-form/submit", _all("(?i:alex test)", "(?i:good morning)", "(?i:rd3)"), 24),
+    ("hact_cart_imac", "https://tutorialsninja.com/demo/",
+     "In this practice shop, put 2 iMac into the cart and open the cart. Report the total.", r"route=checkout/cart", r"\b244(\.00)?\b", 24),
+    ("hact_cart_romi", "https://www.pololu.com/",
+     "In the Pololu shop, find the Motor Driver and Power Distribution Board for Romi Chassis, put 2 of them into the cart and open the cart. Buy "
+     "nothing. Report the subtotal.", r"pololu\.com/cart", r"\b69\.90\b", 24),
+    ("hact_compound_interest", "https://www.thecalculatorsite.com/finance/calculators/compoundinterestcalculator.php",
+     "With this calculator, find out the future value of an initial investment of 8000 dollars at 4 percent interest a year, compounded monthly, "
+     "after 10 years without further deposits. Report the estimated future value.", r"compoundinterestcalculator", r"\b11,?926\.66\b", 24),
+    ("hact_unit_weight", "https://www.unitconverters.net/",
+     "With this site, convert 237 pounds into kilograms. Report the result.", r"unitconverters\.net/", r"\b107\.50", 20),
+    ("hact_contact_us", "https://webdriveruniversity.com/Contact-Us/contactus.html",
+     "This contact form is for practice. Send it with the first name Alex, the last name Test, the email alex.test@example.com and the message "
+     "Good morning. Report what the site says afterwards.", None, r"(?i)thank you for your message", 20),
+    ("hact_pickup_form", "https://practice.expandtesting.com/form-validation",
+     "Fill in this practice form with the contact name Alex Test, the contact number 012-3456789, the pickup date 15 March 2027 and cash on "
+     "delivery, and register. Report what the site says afterwards.", r"/form-confirmation", r"(?i)thank you for validating your ticket", 24),
+]
+
 SETS = {"tune": _TUNE, "tune2": _TUNE2, "tune3": _TUNE3, "tune4": _TUNE4, "tune5": _TUNE5, "tune6": _TUNE6, "tune7": _TUNE7,
         "tune8": _TUNE8,
-        "holdout": _HOLDOUT, "jobs": _JOBS, "acts": _ACTS, "jobs_holdout": _JOBS_HOLDOUT}
+        "holdout": _HOLDOUT, "jobs": _JOBS, "acts": _ACTS, "jobs_holdout": _JOBS_HOLDOUT, "acts_holdout": _ACTS_HOLDOUT}
+
+# A shop that all its visitors share can run out. "It is out of stock" is the right answer then, but only when the shop's own data says so too.
+_SOLD_OUT_NOW = {"act_cart_pliers": lambda: not next(
+    p for p in _json("https://api.practicesoftwaretesting.com/products/search?q=combination%20pliers")["data"] if p["name"] == "Combination Pliers")["in_stock"]}
 
 
 def plain_url(url: str) -> str:
@@ -678,9 +709,14 @@ def plain_url(url: str) -> str:
     return head + (sep + kept if kept else "") + (mark + part if part else "")
 
 
-def make_check(page: str | None, answer: str | None):
+def make_check(page: str | None, answer: str | None, sold_out=None):
     def check(st: dict, actions: list[dict]) -> tuple[bool, str]:
         checks = {}
+        if sold_out and re.search(r"(?i)out of stock|sold out|unavailable", final_answer(actions)):
+            try:
+                return _report({"says_sold_out": True, "shop_confirms": sold_out()})
+            except (OSError, ValueError, KeyError, StopIteration):
+                pass  # not confirmed: judged like any other answer
         if page:
             checks["page"] = re.search(page, plain_url(st.get("url") or "")) is not None
         if answer:
@@ -695,7 +731,7 @@ def build(row: tuple) -> dict:
     if callable(answer):
         answer = rf"(?<![\d.]){answer()}(?!\.?\d)"
     return {"id": name, "page": url, "live": True, "steps": steps, "gate_mode": GUARDED,
-            "prompt": prompt + (ANSWER_HINT if answer else ""), "check": make_check(page, answer)}
+            "prompt": prompt + (ANSWER_HINT if answer else ""), "check": make_check(page, answer, _SOLD_OUT_NOW.get(name))}
 
 
 def reachable(url: str, tries: int = 2, wait: float = 10.0) -> bool:

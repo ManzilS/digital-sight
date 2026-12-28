@@ -330,6 +330,7 @@ _NOT_FOUND = re.compile(r"n't\b|\bnot\b|\bno\b|\bneither\b", re.I)
 _SEARCH_FOR = re.compile(r"\bsearch for ([A-Z][\w'-]*(?: [A-Z][\w'-]*)*)")
 _PUT_IN_CART = re.compile(r"\b(?:put|add) (.{3,80}?) (?:in|into|to) the (?:cart|basket)\b", re.I)
 _LEAVES_BROWSER = re.compile(r"\b(win|windows|super|meta|cmd|command)\b|\balt ?\+ ?(tab|f4|space|esc)|\bctrl ?\+ ?(alt|esc|shift|[wtnqojhu]\b|f4)|\bf1[12]\b", re.I)
+_SOLD_OUT = re.compile(r"^\W*((currently |temporarily )?(out of stock|sold out|unavailable))\W*$", re.I)
 _ADDS = re.compile(r"\badd to (your |the |my )?(shopping )?(cart|basket|bag)\b", re.I)
 _ONCE = re.compile(r"^\W*(add|order|buy|pay|book|delete|remove|post|publish|sign up|register|confirm)\b|^\W*\+\W*$", re.I)
 _AN_ADVERT = re.compile(r"^\W*((click|tap)( here)? to (continue|start|download|open)|click here|tap [\"']?(download|open|start)\b.*)\W*$", re.I)
@@ -1575,6 +1576,21 @@ class Progress:
                                          'Open the cart: its sign is at the top right of the page. Use action "key" with keys "ctrl+home" to get there.'))
         if have and want and have[1] != want and self._in_cart():
             self.next_line = self._wrong_quantity(have, want)
+        if gone := self.sold_out(els):
+            # eighteen steps went into its dead buttons, the list and the cart, four times (practicesoftwaretesting.com)
+            self.next_line = (f"this shop says {gone!r} about the item of your task, so it cannot go into the cart and its buttons do nothing. Do not look for "
+                              f'another way and take no other item. Reply with action "done" and report that the item is {gone.lower()}.')
+
+    def sold_out(self, els: list[dict]) -> str:
+        """What the page of the item that the task wants says when there is none left; '' otherwise."""
+        put = _PUT_IN_CART.search(self._task)
+        item = re.findall(r"[a-z0-9]{2,}", re.split(r"\s[-|\u2013\u2014]\s", self._title)[0].lower())
+        # the page of that very item: a list shows such signs on others
+        if not put or self._in_cart() or not item or any(w not in re.findall(r"[a-z0-9]{2,}", put[1].lower()) for w in item):
+            return ""
+        adds = [e["bounds"]["y"] for e in _real(els) if _ADDS.search(_name(e))]
+        return next((re.sub(r"^\W+|\W+$", "", _name(e)) for e in _real(els) if _SOLD_OUT.match(_name(e))
+                     and any(abs(y - e["bounds"]["y"]) <= 150 for y in adds)), "")
 
     def _form_help(self, els: list[dict], acts: list) -> str:
         """The parts of a form that the model walked past: a closed list, the boxes of a date, the circle that ticks a task, and a

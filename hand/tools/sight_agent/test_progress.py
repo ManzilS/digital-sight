@@ -2162,6 +2162,18 @@ def test_a_result_that_was_typed_at_twice_is_no_field():
     assert p.check_same_typing(page[1]) is None  # something came of it
 
 
+def test_an_item_that_is_sold_out_is_reported():
+    p = Progress("In this practice tool shop, put 2 Combination Pliers into the cart and open the cart. Report the total.")
+    page = [el("Button", "+", 700, 170), el("TextLabel", "Out of stock", 600, 220), el("Button", "Add to cart", 610, 270)]
+    p.look(page, title="Combination Pliers - Practice Software Testing", address="shop.test/product/1")
+    assert "'Out of stock'" in p.next_line and "done" in p.next_line
+    assert not p.sold_out([page[0], page[2]])  # it is there
+    p.look(page, title="Bolt Cutters - Practice Software Testing", address="shop.test/product/2")
+    assert "Out of stock" not in p.next_line  # another item
+    p.look([page[1]], title="Practice Software Testing", address="shop.test/")
+    assert "Out of stock" not in p.next_line  # a list
+
+
 def test_the_box_of_a_message_is_not_swapped_for_a_search_field():
     from progress import is_form_box, search_fields
     page = [el("TextBox", "Email", 120, 300), el("TextLabel", "Your Message  Here.", 120, 450), el("TextBox", "No file selected.", 120, 620),

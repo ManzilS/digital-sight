@@ -191,3 +191,16 @@ def test_a_site_that_takes_no_connection_is_told_from_one_that_does():
         port = s.getsockname()[1]
         assert real_sites.reachable(f"http://127.0.0.1:{port}/x", tries=1, wait=2)
     assert not real_sites.reachable(f"http://127.0.0.1:{port}/x", tries=1, wait=2)
+
+
+def test_sold_out_counts_only_when_the_shop_says_so_too():
+    said = [{"action": "done", "thought": "The pliers are out of stock, so they cannot be added."}]
+    assert real_sites.make_check("cart", "28.30", lambda: True)({"url": "x"}, said)[0]
+    assert not real_sites.make_check("cart", "28.30", lambda: False)({"url": "x"}, said)[0]
+    assert not real_sites.make_check("cart", "28.30")({"url": "x"}, said)[0]
+
+
+def test_the_hidden_tasks_are_no_copies_of_open_ones():
+    names = [r[0] for rows in real_sites.SETS.values() for r in rows]
+    assert len(names) == len(set(names))
+    assert not {r[1] for r in real_sites._ACTS} & {r[1] for r in real_sites._ACTS_HOLDOUT}
