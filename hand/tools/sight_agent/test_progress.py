@@ -1647,6 +1647,23 @@ def test_the_field_that_took_words_is_named_again():
     assert "with element 1." in p.next_line
 
 
+def test_a_full_box_of_a_form_is_not_named_for_the_message():
+    p = Progress("Send the customer care form with the name Alex Test and the message Good morning.")
+    where = dict(title="Customer Care", address="bank.example.org/contact")
+    name, send = el("TextBox", "Name:", 542, 440, 206, 18), el("Button", "SEND TO CUSTOMER CARE", 542, 650, 170, 20)
+    p.look([name, send], **where)
+    p.took_words(name)
+    p.sent_words("Alex Test")
+    p.acted("type", "Name:", "Done")
+    p.typed_nowhere("Good morning", send)
+    filled = [el("TextLabel", "Name:", 480, 440), el("TextBox", "Alex Test", 542, 440, 206, 18), send]
+    p.look(filled, **where)
+    assert "Type it again" not in p.next_line
+    p.typed_nowhere("Good morning", send)
+    p.look([*filled, el("TextBox", "Message:", 542, 508, 306, 132)], **where)
+    assert "with element 4." in p.next_line
+
+
 def test_the_example_on_the_screen_is_named():
     p = Progress("On this test site, open the Dropdown example and choose Option 2. Report which option is chosen then.")
     page = [el("Button", "Custom Dropdown", 20, 300), el("Button", "Dropdown", 20, 330)]

@@ -723,7 +723,7 @@ _ACTS2 = [
      "With this calculator, find out the BMI of a 40 year old man who is 183 cm tall and weighs 91 kg. Report the BMI.",
      r"calculator\.net/bmi-calculator\.html", r"\b27\.2\b", 24),
     ("act2_percent_change", "https://www.rapidtables.com/calc/math/percentage-calculator.html",
-     "With this calculator, find out the percentage change from 64 to 83. Report the result.", r"rapidtables\.com/calc/math/percentage-calculator",
+     "With this calculator, find out the percentage change from 64 to 83. Report the result.", r"rapidtables\.com/calc/math/percent",
      r"\b29\.(69|6875|7)\b", 20),
     ("act2_timestamp", "https://www.epochconverter.com/",
      "With this site, find out which date and time the Unix timestamp 1900000000 stands for. Report the date and the time in UTC (GMT).",

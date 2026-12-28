@@ -2370,6 +2370,18 @@ fn snap_to_rects(
             .iter()
             .filter(|s| span_inside_control(&s.bounds, &rb))
             .collect();
+        // Nothing but a line of words is in the box for a message. What the detector saw in it (a
+        // container over half of it, a button in its lower half) would take the place of the field.
+        if r.for_message() && texts.len() <= 1 {
+            for c in 0..n {
+                let b = controls[c].0;
+                if owner_of[c] != Some(ri)
+                    && (containment_ratio(&b, &rb) >= 0.75 || b.iou(&rb) >= 0.5)
+                {
+                    gone[c] = true;
+                }
+            }
+        }
         // Only a button-sized box is one control. A site's header bar is a filled box too, and
         // its links all cut its one line of text (Hacker News lost six of them).
         let one_control =
@@ -2434,13 +2446,17 @@ fn snap_to_rects(
         if let Some(o) = owner {
             controls[o].0 = rb;
             controls[o].3 = analyze_hsv(frame, rb);
+            if r.for_message() {
+                controls[o].1 = ElementRole::TextBox;
+            }
             boxed[o] = true;
             continue;
         }
         let inside = (0..n)
             .filter(|&c| !gone[c] && containment_ratio(&controls[c].0, &rb) >= 0.75)
             .count();
-        if !(20.0..=58.0).contains(&rb.height) || texts.len() > 1 || inside > 1 {
+        if !((20.0..=58.0).contains(&rb.height) || r.for_message()) || texts.len() > 1 || inside > 1
+        {
             continue;
         }
         let role = match texts.first() {
@@ -2448,13 +2464,17 @@ fn snap_to_rects(
                 let words = s.text.split_whitespace().count();
                 let left = s.bounds.x - rb.x;
                 let right = rb.right() - s.bounds.right();
-                if words <= 6 && (left - right).abs() <= (rb.width * 0.1).max(10.0) && left >= 3.0 {
+                if words <= 6
+                    && !r.for_message()
+                    && (left - right).abs() <= (rb.width * 0.1).max(10.0)
+                    && left >= 3.0
+                {
                     Some(ElementRole::Button)
-                } else if words <= 6
+                } else if (words <= 6 || r.for_message())
                     && !r.filled
                     && rb.width >= 100.0
                     && (2.0..=44.0).contains(&left)
-                    && has_neutral_border(frame, rb)
+                    && (r.for_message() || has_neutral_border(frame, rb))
                 {
                     Some(ElementRole::TextBox)
                 } else {
@@ -2464,7 +2484,7 @@ fn snap_to_rects(
             None if !r.filled
                 && inside == 0
                 && rb.width >= 100.0
-                && has_neutral_border(frame, rb) =>
+                && (r.for_message() || has_neutral_border(frame, rb)) =>
             {
                 Some(ElementRole::TextBox)
             }

@@ -537,6 +537,25 @@ impl Hand {
             }
         }
 
+        // A text box without a name, on a page where something else changed: an advert was drawn anew
+        // every second and the box beside it was refused 18 times (metric-conversions.org). The one text
+        // box in its very place is the same one. Not so for other controls: when a list moves up by a
+        // row, another row's button stands there.
+        if t.label.as_deref().is_none_or(|l| l.trim().is_empty())
+            && t.role == Some(ElementRole::TextBox)
+            && t.rev.is_some_and(|r| r.epoch == rev_of(env).epoch)
+        {
+            if let Some(b) = t.bounds {
+                let mut same = env
+                    .elements
+                    .iter()
+                    .filter(|e| e.role == ElementRole::TextBox && same_box(&e.bounds, &b));
+                if let (Some(el), None) = (same.next(), same.next()) {
+                    return Ok(el.clone());
+                }
+            }
+        }
+
         let Some(label) = t.label.as_deref().filter(|l| !l.trim().is_empty()) else {
             return Err(early(
                 ActStatus::Stale,
@@ -1007,6 +1026,13 @@ fn label_is_new(before: &[(String, BoundingBox)], after: &[(String, BoundingBox)
 
 fn center_in(b: &BoundingBox, area: &BoundingBox) -> bool {
     contains(area, b.x + b.width / 2.0, b.y + b.height / 2.0)
+}
+
+/// One box seen twice: every side within a few pixels.
+fn same_box(a: &BoundingBox, b: &BoundingBox) -> bool {
+    [a.x - b.x, a.y - b.y, a.width - b.width, a.height - b.height]
+        .iter()
+        .all(|d| d.abs() <= 6.0)
 }
 
 /// Two boxes that mark the same thing: one's middle is inside the other.

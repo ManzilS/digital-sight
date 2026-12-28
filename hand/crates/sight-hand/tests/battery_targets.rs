@@ -104,6 +104,56 @@ fn id_alone_without_a_rev_is_stale() {
     assert!(sent.is_empty());
 }
 
+/// A nameless control seen on an earlier frame under another id, at (10, 10).
+fn nameless(role: ElementRole, now: Vec<UiElement>) -> (ActResult, Vec<InputAction>) {
+    let eye = one(now);
+    let mut req = click("t1:7", "x");
+    let t = req.target.as_mut().unwrap();
+    t.label = None;
+    t.role = Some(role);
+    t.bounds = Some(BoundingBox::new(10.0, 10.0, 100.0, 20.0).unwrap());
+    t.rev = Some(RevRef {
+        epoch: 1,
+        sequence: 99,
+    });
+    let (r, sent, _) = act_on(&eye, req);
+    (r, sent)
+}
+
+fn blank(id: &str, role: ElementRole, x: f32, y: f32) -> UiElement {
+    let mut e = el(id, "x", role, x, y, None);
+    e.label = None;
+    e
+}
+
+#[test]
+fn a_nameless_text_box_is_found_again_in_its_place() {
+    let field = ElementRole::TextBox;
+    let (r, sent) = nameless(field, vec![blank("t1:9", field, 12.0, 11.0)]);
+    assert_eq!(r.point, Some(Point { x: 62.0, y: 21.0 }), "{}", r.detail);
+    assert_eq!(sent.len(), 1);
+    // moved away, or two of them there
+    for now in [
+        vec![blank("t1:9", field, 10.0, 40.0)],
+        vec![
+            blank("t1:8", field, 10.0, 10.0),
+            blank("t1:9", field, 12.0, 11.0),
+        ],
+    ] {
+        let (r, sent) = nameless(field, now);
+        assert_eq!(r.status, ActStatus::Stale);
+        assert!(sent.is_empty());
+    }
+}
+
+#[test]
+fn a_nameless_button_in_the_same_place_is_not_trusted() {
+    let b = ElementRole::Button;
+    let (r, sent) = nameless(b, vec![blank("t1:9", b, 10.0, 10.0)]);
+    assert_eq!(r.status, ActStatus::Stale);
+    assert!(sent.is_empty());
+}
+
 #[test]
 fn id_gone_but_label_present_is_found_again() {
     let eye = one(vec![button("t1:9", "Compose", 400.0, 10.0)]);

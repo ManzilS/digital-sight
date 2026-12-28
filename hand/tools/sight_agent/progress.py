@@ -2403,6 +2403,15 @@ class Progress:
             field = None if printed else next((i for i, e in enumerate(els, 1) if _key(_name(e)) in self._took), None) or search_field(els, self._title) or next(
                 (i for i, e in enumerate(els, 1) if e.get("role") == "TextBox" and _name(e) != "(document body)"
                  and not any(_near(e, x, 12) for x in self._took_none)), None)
+            if self.in_form():
+                # the message was sent to "Name:" by this line, whose box was full already (parabank.parasoft.com)
+                left = [i for i, e in enumerate(els, 1) if e.get("role") == "TextBox" and not e.get("_synthetic") and _name(e) != "(document body)"
+                        and _key(_name(e)) not in self._took and not self.wrote_it(e) and not is_search_field(e, els, self._title)
+                        and not any(_near(e, x, 12) for x in self._took_none)]
+                field = left[0] if len(left) == 1 else None
+                if len(left) > 1:
+                    self.next_line = (f"{self._nowhere!r} stands in no field. Boxes of the form that took no words yet: "
+                                      + ", ".join(f"[{i}] {_name(els[i - 1])[:40]!r}" for i in left[:6]) + ".")
             if printed:
                 # 14 times into the table of results, with the boxes of the form above the window (calculator.net)
                 field = None

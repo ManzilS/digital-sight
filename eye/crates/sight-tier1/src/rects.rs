@@ -8,6 +8,9 @@
 //! A box is a horizontal colour step (its top edge) and the reverse step 14-72 px below it with
 //! the same left and right ends, closed on both sides. Rounded corners shorten the top and bottom
 //! edges by the same amount left and right, which is allowed up to a full pill.
+//!
+//! The box for a longer message is taller than that. An outline up to 420 px high counts too, when
+//! nothing but a first line of words is in it: a card or a picture has more inside.
 
 use sight_core::{BoundingBox, RawFrameView};
 use std::collections::HashMap;
@@ -20,6 +23,11 @@ const FLAT_STEP: i32 = 5;
 const MIN_RUN: usize = 6;
 const MIN_H: i32 = 15;
 const MAX_H: i32 = 72;
+/// Tallest and narrowest box for a longer message.
+const MAX_MESSAGE_H: i32 = 420;
+const MIN_MESSAGE_W: i32 = 120;
+/// Room for its first line of words, from its top.
+const FIRST_LINE: i32 = 34;
 const MIN_W: i32 = 15;
 const MAX_W: i32 = 1150;
 /// A border at least this thick is a fill.
@@ -45,6 +53,27 @@ impl Pixels<'_> {
 
 fn diff(a: [i32; 3], b: [i32; 3]) -> i32 {
     (0..3).map(|c| (a[c] - b[c]).abs()).max().unwrap_or(0)
+}
+
+impl ControlRect {
+    /// An empty box for several lines of words, or one with its first line only.
+    pub(crate) fn for_message(&self) -> bool {
+        self.bounds.height > MAX_H as f32
+    }
+}
+
+/// Nothing but its first line is in the outline `(l, y)..(r, y2)`. The grip in its lower right corner,
+/// with which it is made larger, is left out.
+fn is_empty_below_first_line(px: &Pixels<'_>, l: i32, y: i32, r: i32, y2: i32) -> bool {
+    const IN: i32 = 5;
+    const GRIP: i32 = 24;
+    let paper = px.at((l + r) / 2, y2 - IN - 1);
+    (y + FIRST_LINE..y2 - IN).step_by(2).all(|yy| {
+        let end = if yy > y2 - GRIP { r - GRIP } else { r - IN };
+        (l + IN..end)
+            .step_by(3)
+            .all(|x| diff(px.at(x, yy), paper) <= 12)
+    })
 }
 
 /// Every drawn box of control size in the frame, larger ones first.
@@ -104,7 +133,10 @@ pub(crate) fn find_control_rects(frame: RawFrameView<'_>) -> Vec<ControlRect> {
             .flatten()
             .map(|&i| runs[i])
             .filter(|&(y2, u0, u1)| {
-                (MIN_H..=MAX_H).contains(&(y2 - y)) && (u0 - x0).abs() <= 6 && (u1 - x1).abs() <= 6
+                (MIN_H..=MAX_MESSAGE_H).contains(&(y2 - y))
+                    && (y2 - y <= MAX_H || !filled && x1 - x0 >= MIN_MESSAGE_W)
+                    && (u0 - x0).abs() <= 6
+                    && (u1 - x1).abs() <= 6
             })
             .collect();
         bottoms.sort_unstable();
@@ -155,6 +187,9 @@ pub(crate) fn find_control_rects(frame: RawFrameView<'_>) -> Vec<ControlRect> {
                 .find(|&(l, r)| closed(l, r));
             let Some((l0, r1)) = sides else { continue };
             let bw = r1 - l0 + 1;
+            if bh > MAX_H && !is_empty_below_first_line(&px, l0, y, r1, y2) {
+                continue;
+            }
             // The side runs on above or below: a row of a ruled list, not a box of its own.
             if y > 5
                 && y2 + 5 < h
@@ -251,6 +286,29 @@ mod tests {
                 (20.0, 70.0, 90.0, 32.0, true)
             ]
         );
+    }
+
+    #[test]
+    fn the_box_for_a_message_is_found_and_a_card_is_not() {
+        let mut px = page(255);
+        fill(&mut px, 20, 10, 200, 100, 118);
+        fill(&mut px, 21, 11, 198, 98, 255);
+        // the grip in its corner
+        fill(&mut px, 208, 98, 8, 2, 130);
+        assert_eq!(found(&px), [(20.0, 10.0, 200.0, 100.0, false)]);
+        // with its first line
+        fill(&mut px, 28, 20, 60, 10, 40);
+        assert_eq!(found(&px), [(20.0, 10.0, 200.0, 100.0, false)]);
+        // a card holds more
+        fill(&mut px, 28, 60, 90, 10, 40);
+        assert!(found(&px).is_empty());
+    }
+
+    #[test]
+    fn a_large_filled_panel_is_no_box_for_a_message() {
+        let mut px = page(255);
+        fill(&mut px, 20, 10, 200, 100, 230);
+        assert!(found(&px).is_empty());
     }
 
     #[test]

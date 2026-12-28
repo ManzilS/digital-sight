@@ -2506,4 +2506,18 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - New open set `acts2`: eleven tasks on eleven sites the agent has not used for a form or cart (one real shop, cart only). Each answer comes from a plain script.
 - Why: to find what goes wrong on new forms and carts. No change to the agent in this run, so its score is also a first score on new tasks.
 - Runs: `acts2` x2 with Mistral 5 Flash, Hy4.1 Flash, GLM 5.3 and the local gemma-4-e4b.
+- Result as graded then: Mistral 5 Flash 16/22, Hy4.1 Flash 15/22, GLM 5.3 12/22, gemma-4-e4b 8/22.
+- One check was wrong. The percentage calculator has a page of its own for "percentage change" (`percentage-change-calculator.html`); all eight tries used it and gave the right answer (29.69 %), and all eight were failed for the address. Corrected: Mistral 18/22, Hy4.1 17/22, GLM 14/22, gemma 10/22. My script had filled in the box on the first page and did not show this. The hidden set was not touched for this.
+- What went wrong, by cause:
+  - The eye did not show large empty boxes for a message (sample page 0/8, customer care form 0/2 for GLM and gemma). Drawn boxes counted up to 72 px high only; taller ones came from the detector as a button without a name, and the harness leaves those out.
+  - The hand refused to type into a text box without a name when anything else on the page had changed: up to 17 refusals in a run on the converter of stones, whose adverts load without end (1/8).
+  - The harness told the model to type the message into "Name:", which was full already.
+  - Single cases, not fixed here: a wrong site opened and its pop-up fought for 20 steps (GLM), the wrong colour of a breadboard opened, an advert's "Close" that led to another site.
+
+### E108 - Boxes for a message are seen, nameless text boxes are found again
+
+- Eye: an outline of 73 to 420 px height, empty but for a first line of words, is a text box and takes the name beside or above it. On 174 screens (160 of them drawn at random from earlier runs) 14 changed, all of them such boxes; the first version lost the box where the detector saw a container over half of it, which this comparison showed. The eye's own benchmark is unchanged (34 cases, same scores).
+- Hand: a text box without a name is found again when the one text box in the same place has the same size. Buttons and icons without a name are still refused.
+- Harness: in a form, words that went nowhere are pointed to a box that has taken none yet, or to no box.
+- Runs: `acts2` x2 with the same four models; `acts` x3 with Mistral to see that nothing got worse; `acts_holdout` x2 with the same five models as in E106, totals only.
 - Result: to come.
