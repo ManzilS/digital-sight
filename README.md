@@ -31,6 +31,28 @@ The agent runs on local models by default. To use OpenRouter (or OpenAI), set
 `openrouter:google/gemini-2.5-flash`. See [`hand/docs/cloud-models.md`](hand/docs/cloud-models.md),
 including what screen information is sent to the provider.
 
+### Real websites
+
+The agent also runs whole tasks on live websites, in a visible Firefox on a real Windows desktop: filling in forms, putting items into a shop's cart (never buying), getting directions, looking things up and comparing them. Adverts and pop-ups stay in. A task passes only if the page, the answer and the agent's own "done" are all right.
+
+| Model | Runs on | Forms, carts, directions (12 tasks) | Look-ups (12 tasks) | Unseen look-ups (8 tasks) |
+|---|---|---|---|---|
+| Mistral 5 Flash | cloud | 58/60 | 36/36 | 16/16 |
+| Hy4.1 Flash | cloud | | | 14/16 |
+| Kimi K3.2 Flash | cloud | | | 14/16 |
+| GLM 5.4 | cloud | | | 14/16 |
+| gemma-4-e4b | this PC (RTX 3060) | 16/24 | 20/24 | 10/16 |
+
+As of December 28, 2026. How to read it:
+
+- **The two 12-task columns are development tasks.** The agent was improved on them, so expect less on new ones. The last column was never looked at while tuning, but it holds only look-ups: there is no unseen set of forms and carts yet.
+- An empty cell was not measured on its own. On earlier versions, not all the same, all 24 development tasks were run twice (48 runs): Hy4.1 Flash 46, Mistral 5 Flash 45, DeepSeek V4 Pro 45, Kimi K3.2 Flash 45, GLM 5.4 45, MiniMax M3.1 Flash 42, Qwen4 35B 41, Qwen 3.8 27B 35, Gemma 4 12B 26.
+- Runs per task differ (two, three or five), and the columns were not all measured on the same version.
+- Mistral's two misses were one shop whose item was out of stock; the agent should have said so and did not. The local model still fails on pages full of adverts and on links it does not find.
+- Median time per task with Mistral: about 62 s for forms and carts, 30 s for look-ups. With the local model: about 106 s for forms and carts.
+
+Every change that was tried, including the ones that failed, is in [`hand/benchmarks/assistant/EXPERIMENTS.md`](hand/benchmarks/assistant/EXPERIMENTS.md).
+
 ### Security
 
 Cue listens on this computer only by default. To use it from your phone, run
@@ -57,6 +79,7 @@ Benchmark output (raw results, transcripts, logs, screenshots) is stored in Git 
 - Web & autonomous `"risky"` benchmarks (run-by-run changelog, tuning set): [`hand/benchmarks/web/SUMMARY.md`](hand/benchmarks/web/SUMMARY.md)
 - Held-out web benchmark (unseen, seeded pages; rules for using it): [`hand/benchmarks/web/HOLDOUT.md`](hand/benchmarks/web/HOLDOUT.md)
 - Assistant benchmark (12 everyday chores ranked by difficulty, for comparing local and cloud models): [`hand/benchmarks/assistant/README.md`](hand/benchmarks/assistant/README.md)
+- Real websites, experiment by experiment, failures included: [`hand/benchmarks/assistant/EXPERIMENTS.md`](hand/benchmarks/assistant/EXPERIMENTS.md)
 - Desktop Notepad agent benchmarks: [`hand/benchmarks/agent/SUMMARY.md`](hand/benchmarks/agent/SUMMARY.md)
 
 ### License

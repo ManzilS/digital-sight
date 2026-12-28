@@ -2468,4 +2468,22 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - "Your Message Here." counts as a box of a form. A box for a file, an email address, a sum of money and a sentence of an advert are never the search field. While a form is being filled in, no words are moved to a search field.
 - On real sites a click is turned into a scroll only when that control was seen to open a list that is still there, and not twice in a row. What comes under "Calculate", "Submit" and the like is a result, not a list.
 - `click{"element": 20}` is read as the action it is.
+- **Result on 2b178bc: the contact form is solved on all four cloud models tried.** All of these are development tasks, tuned on.
+
+  | model | set | before (3a9c2c8 or as named) | now |
+  |---|---|---|---|
+  | Mistral 5 Flash | contact form x3 | 1/5 | 3/3, and 5/5 in the full set |
+  | GLM 5.3 | contact form x3 | 1/3 | 3/3 |
+  | Hy4.1 Flash | contact form x3 | 1/3 | 3/3 (108-288 s) |
+  | MiniMax M3.1 Flash | contact form x3 | 1/3 | 3/3 |
+  | Mistral 5 Flash | all `acts` x5 | 52/60 | **58/60**, median 62 s |
+  | Mistral 5 Flash | all `jobs` x3 | not run on that version | **36/36**, median 30 s |
+  | gemma-4-e4b, local | all `acts` x2 | 14/24 (6be3160) | 16/24, median 106 s; within chance |
+
+- Mistral's two misses are both the pliers: the frames show "Out of stock" in red and greyed-out buttons. The stock of that practice shop is shared by all its visitors. The page could not do the task, but the agent is at fault too: it should say so and stop, and used all its steps instead. Counted as failed.
+- gemma's eight misses: clothes shop 2 (adverts, products not found), dropdown page 2 (its link not found), to-do list 1 (a task that the filter hid was added again), route 1 (directions not found), contact form 1 (sent, but looked for the answer further down instead of at the top), adafruit 1 (never opened the cart).
+
+### E105 - Ten tries of the three tasks meant for the demo
+
+- No change of the code: pizza order, route and the Adafruit cart, ten tries each with Mistral 5 Flash on the version of E104. Then `jobs_holdout` twice (totals only) to see that E101-E104 cost nothing there.
 - Result: to come.

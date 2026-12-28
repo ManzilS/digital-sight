@@ -8,6 +8,7 @@ its name:
 |---|---|---|
 | `google/gemma-4-e4b` | local server (`SIGHT_LLM_URL`, default `http://127.0.0.1:1234/v1`) | none |
 | `openrouter:google/gemini-2.5-flash` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` |
+| `nanogpt:mistralai/mistral-5-flash` | `https://api.nano-gpt.com/api/v1`, or `NANOGPT_BASE_URL` (`https://nano-gpt.com/api/subscription/v1` uses the subscription only) | `NANOGPT_API_KEY` |
 | `openai:gpt-4.1-mini` | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
 
 The name after the prefix is the provider's own model id (for OpenRouter, the id shown on the
