@@ -216,7 +216,23 @@ def parse_reply(text: str) -> dict | None:
         return d if d["actions"] else None
     if d.get("action"):
         return {"thought": d.get("thought") or "", "actions": [d]}
-    return None
+    return _named_calls(cleaned)
+
+
+_CALL = re.compile(r"\b(click|double_click|right_click|hover|type|key|scroll|drag|wait|done|give_up)\s*(?=\{)")
+
+
+def _named_calls(text: str) -> dict | None:
+    """'I will set the price.click{"element": 20}': the action stands before the braces instead of in them (Mistral 5 Flash, 8 replies lost)."""
+    acts, said = [], None
+    for m in _CALL.finditer(text):
+        try:
+            args = json.JSONDecoder().raw_decode(text[m.end():])[0]
+        except ValueError:
+            continue
+        said = text[:m.start()].strip() if said is None else said
+        acts.append({**args, "action": m[1]})
+    return {"thought": said or "", "actions": acts} if acts else None
 
 
 def strip_premature_done(batch: list[dict], els: list[dict]) -> list[dict]:
@@ -325,6 +341,10 @@ def open_list_under(dropdown: dict, els: list[dict]) -> dict | None:
     return opts[0] if opts else None
 
 
+# what comes under such a button is the result, not a list: "Calculate New Date" was scrolled five times instead of clicked (timeanddate.com)
+_SENDS_FORM = re.compile(r"^\W*(calculate|compute|submit|send|convert|apply|continue|save|search|add to)\b", re.I)
+
+
 class ListOpeners:
     """Controls seen to open a list, whatever the eye calls them. Once a time is chosen, a list
     control reads "10:30 AM" like any button, and the model clicked it open and shut to the end
@@ -343,7 +363,7 @@ class ListOpeners:
     def look(self, clicked: dict | None, prev_els: list[dict] | None, els: list[dict]) -> None:
         """After a click on `clicked`: three or more things under it that were not there before
         are the list it opened."""
-        if clicked and prev_els is not None:
+        if clicked and prev_els is not None and not _SENDS_FORM.search(clicked.get("label") or ""):
             for o in self._open:
                 o[2] = o[2] or not self._at(o[0], clicked)
             stayed = sum(any(self._at(p, e) and p.get("label") == e.get("label") for e in els) for p in prev_els)
@@ -359,6 +379,10 @@ class ListOpeners:
     def _new(self, control: dict, before: list[dict], els: list[dict]) -> list[dict]:
         return [o for o in open_list_options(control, els)
                 if not any(self._at(o, p) and _squash(o.get("label")) == _squash(p.get("label")) for p in before)]
+
+    def is_open(self, el: dict | None) -> bool:
+        """A click on `el` was seen to open a list, and that list is still there."""
+        return bool(el) and any(self._at(o[0], el) for o in self._open)
 
     def left_open(self, el: dict | None) -> bool:
         """`el` opened a list that is still open although something else was clicked since."""

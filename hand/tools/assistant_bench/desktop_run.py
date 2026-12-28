@@ -1017,7 +1017,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         entry["typed_into_field_used_before"] = n
                         n = field = before
                     # "$300,000" was meant for the box "Home Price" and went into the site's search, four times (calculator.net)
-                    elif field and not wb.is_form_box(aimed, els) and (aimed is None or aimed.get("role") != "TextBox"
+                    elif field and not progress.in_form() and not wb.is_form_box(aimed, els) and (aimed is None or aimed.get("role") != "TextBox"
                                   and not wb.is_search_field(aimed, els, title)
                                   or progress.opened_field and aimed is not els[progress.opened_field - 1]):
                         # typed into a headline, a button "Search" or nothing, with the field on screen
@@ -1196,7 +1196,10 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                     act_item = {**act_item, "amount": -5}
                     entry["held"] = True
                     acted_on_thought, early_choice = False, bool(thought)
-                if (a == "click" and openers.knows(e) and wb.open_list_under(e, els) and not chosen and not progress.wrote_it(e)
+                # on a page something always stands under a control: only a list that was seen to open counts there, and one scroll is
+                # enough. "20 %" and "Calculate New Date" were scrolled 30 times instead of clicked (calculator.net, timeanddate.com)
+                listed = openers.is_open(e) and not (run["actions"] and run["actions"][-1].get("reclick_scrolled")) if live else openers.knows(e)
+                if (a == "click" and listed and wb.open_list_under(e, els) and not chosen and not progress.wrote_it(e)
                         and not openers.left_open(e)):
                     # E22: clicking a Dropdown whose list is open only closes it (calendar run
                     # 2026-12-22_0648 t2 re-clicked "Choose start time" 9 times), so scroll the
@@ -1213,7 +1216,7 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                         # an advert covers the lower third: each scroll jumped over the button "Submit", 16 times (automationexercise.com)
                         req["scroll"] = max(-3, min(3, req["scroll"]))
                     # a task just added to a list is no list control: "All", "Active" and "Completed" came under it (todomvc.com)
-                    opts = wb.open_list_options(e, els) if openers.knows(e) and not progress.wrote_it(e) else []
+                    opts = wb.open_list_options(e, els) if (openers.is_open(e) if live else openers.knows(e)) and not progress.wrote_it(e) else []
                     # a middle option: the ones at the list's edges can be cut off and not found again
                     opt = opts[len(opts) // 2] if opts else None
                     if opt:  # scroll the open list, not the closed Dropdown's button

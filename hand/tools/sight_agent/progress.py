@@ -270,6 +270,11 @@ def search_field(els: list[dict], title: str = "") -> int | None:
     return hits[0] if hits else None
 
 
+# A box for a file, an email address, a sum of money: with an advert's "Search" beside them they were taken for the site's search field, and
+# the message of a form was typed there 130 times, though the model had named the right box (automationexercise.com, calculator.net)
+_NO_SEARCH = re.compile(r"^\W*no files? (selected|chosen)\b|^\W*(your )?e-?mail( address)?\W*$|\S@\S+\.\w|^\W*[$\u20ac\u00a3]\s?\d", re.I)
+
+
 def search_fields(els: list[dict], title: str = "") -> list[int]:
     """Numbers of the elements that may be the page's search field, likeliest first: a field with a
     hint in it ("Search Wikipedia"), one with "Search" beside it, then the rest."""
@@ -277,7 +282,8 @@ def search_fields(els: list[dict], title: str = "") -> list[int]:
         named = bool(_FIELD_NAME.search(_name(e))) and len(_name(e).split()) >= 2
         return (0 if named else 1 if is_search_field(e, els) and e.get("role") == "TextBox" else 2,
                 -e["bounds"]["width"])
-    hits = [(rank(e), i) for i, e in enumerate(els, 1) if not e.get("_synthetic") and is_search_field(e, els, title)]
+    hits = [(rank(e), i) for i, e in enumerate(els, 1) if not e.get("_synthetic") and is_search_field(e, els, title) and not _NO_SEARCH.search(_name(e))
+            and not (len(_name(e).split()) >= 8 and _name(e).rstrip().endswith("."))]  # a sentence: an advert that begins with "Search, read"
     return [i for _, i in sorted(hits)]
 
 
@@ -397,7 +403,8 @@ def form_fields(els: list[dict]) -> list[tuple[str, int, str]]:
 
 def is_form_box(e: dict | None, els: list[dict]) -> bool:
     """A box of a form, or a value that stands in one: words meant for it do not belong into the site's search."""
-    return bool(e) and (any(els[i - 1] is e for _, i, _ in form_fields(els)) or bool(_name(e)) and bool(_VALUE.match(_name(e))))
+    return bool(e) and (any(els[i - 1] is e for _, i, _ in form_fields(els))
+                        or bool(_name(e)) and bool(_VALUE.match(_name(e)) or _EMPTY_NOTE.match(_name(e))))
 
 
 def acts_once(e: dict | None) -> bool:
@@ -915,6 +922,10 @@ class Progress:
         self._site_answered = next((n for n in names if not difflib.get_close_matches(_key(n), self._before_send, 1, 0.8)
                                     # "Thank vou" was read as "Thank you" later: two words alone prove nothing
                                     and not re.fullmatch(r"\W*thank(s| you)\W*", n, re.I)), "")
+
+    def in_form(self) -> bool:
+        """The task is to fill in a form and it has been begun on this page: no words are meant for the site's search."""
+        return bool(_TO_SEND.search(self._task) and self._typed_here.get(self._address))
 
     def check_file_box(self, el: dict | None) -> str | None:
         """"No file selected." is no field: a click on it opens the file window. The message was typed at it ten times

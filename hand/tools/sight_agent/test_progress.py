@@ -2162,6 +2162,22 @@ def test_a_result_that_was_typed_at_twice_is_no_field():
     assert p.check_same_typing(page[1]) is None  # something came of it
 
 
+def test_the_box_of_a_message_is_not_swapped_for_a_search_field():
+    from progress import is_form_box, search_fields
+    page = [el("TextBox", "Email", 120, 300), el("TextLabel", "Your Message  Here.", 120, 450), el("TextBox", "No file selected.", 120, 620),
+            el("TextBox", "$3,045.21 $1,096,274.03", 120, 660), el("Icon", "Search", 330, 620), el("Icon", "Search", 330, 300), el("Icon", "Search", 330, 660),
+            el("Button", "Search, read, and save Calendars from brands and trusted sources.", 120, 760)]
+    assert is_form_box(page[1], page) and not search_fields(page)
+    wiki = el("TextBox", "Search Wikipedia", 120, 100)
+    wiki["bounds"]["width"] = 300
+    assert search_fields([wiki]) == [1]
+    p = Progress("Send this contact form with the name Alex Test and the message This is a test.")
+    p.look(page, address="shop.test/contact_us")
+    assert not p.in_form()
+    p.acted("type", "Email", "Done")
+    assert p.in_form()
+
+
 def test_the_empty_box_of_a_message_is_named_though_it_looks_like_a_text():
     p = Progress("Send this contact form with the name Alex Test and the message This is a test. Report what the site says.")
     at = {"address": "shop.test/contact_us"}

@@ -2439,4 +2439,33 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - Typing at the same thing a third time, when it says what it said before and the page stayed the same, is refused: it is a text or a result, and the field is looked for from the top of the page.
 - "Your Message Here." is named as the empty box of the message while it stands there, whatever the eye calls it.
 - "Send this contact form" counts as a form to send too, not only "send it / the form / this form".
+- **Result on 3a9c2c8: the fixes did not solve it.** Contact form, three tries each: Hy4.1 1/3 (3/3 before), GLM 5.3 1/3 (1/3), MiniMax 1/3 (0/3). gemma mortgage 1/3.
+- Mistral 5 Flash, all twelve `acts` five times (tuned on): **52/60**.
+
+  | task | passed | seconds (passed runs) |
+  |---|---|---|
+  | pizza order | 5/5 | 54-69 |
+  | to-do list | 5/5 | 62-73 |
+  | clothes cart | 5/5 | 79-167 |
+  | ipod cart | 5/5 | 75-120 |
+  | phone cart | 5/5 | 35-66 |
+  | adafruit cart | 5/5 | 35-39 |
+  | route | 5/5 | 42-107 |
+  | dropdown and boxes | 5/5 | 32-35 |
+  | mortgage | 4/5 | 31-66 |
+  | date add | 4/5 | 47-102 |
+  | pliers cart | 3/5 | 53-74 |
+  | contact form | 1/5 | 48 |
+
+- **Why: in the contact form, mortgage and date failures read, the harness overruled a model that was right.**
+  - Contact form: the model named the box of the message, by its right number. The eye calls that box a text, and an old rule for searching ("words typed at a headline are meant for the search field") moved the words into "No file selected.", the email box or an advert. In the logs since 12-26 this happened over 130 times on this one form, and about 30 times on the mortgage calculator.
+  - Mortgage and date: a click on "20 %" or "Calculate New Date" was turned into a scroll, because things stood under it that looked like an open list.
+  - At least eight replies were lost because Mistral wrote `click{"element": 20}` instead of the form asked for.
+- The two pliers failures are of another kind: the shop said "Out of stock" and the model looked for another way in until its steps ran out.
+
+### E104 - The harness no longer overrules a right choice
+
+- "Your Message Here." counts as a box of a form. A box for a file, an email address, a sum of money and a sentence of an advert are never the search field. While a form is being filled in, no words are moved to a search field.
+- On real sites a click is turned into a scroll only when that control was seen to open a list that is still there, and not twice in a row. What comes under "Calculate", "Submit" and the like is a result, not a list.
+- `click{"element": 20}` is read as the action it is.
 - Result: to come.

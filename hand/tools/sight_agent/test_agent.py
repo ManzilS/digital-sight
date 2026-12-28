@@ -45,6 +45,13 @@ class TestSightAgent(unittest.TestCase):
         self.assertEqual(parsed["actions"][0]["action"], "type")
         self.assertEqual(parsed["actions"][0]["element"], 5)
 
+    def test_parse_reply_with_the_action_before_the_braces(self):
+        got = parse_reply('I\u2019ll set the down payment to zero.click{"element": 20, "text": null}type{"element": 20, "text": "0"}')
+        self.assertEqual([(a["action"], a["element"]) for a in got["actions"]], [("click", 20), ("type", 20)])
+        self.assertEqual(got["thought"], "I\u2019ll set the down payment to zero.")
+        self.assertIsNone(parse_reply("I\u2019ll set the down payment to zero."))
+        self.assertIsNone(parse_reply('click{"element": '))
+
     def test_parse_reply_with_a_bare_word_among_the_actions(self):
         self.assertEqual(parse_reply('{"thought": "it costs $24.95", "actions": ["done"]}')["actions"], [{"action": "done"}])
         both = parse_reply('{"thought": null, "actions": [{"action": "click", "element": 3}, "element"]}')
@@ -243,6 +250,19 @@ class OpenListUnderTest(unittest.TestCase):
         o.look(time, [time, save], [time, *opts])
         self.assertTrue(o.knows(_el("Button", 270, 470, 90, 38, "4:30 PM")))  # another time chosen
         self.assertFalse(o.knows(opts[0]))
+
+    def test_only_a_list_that_was_seen_to_open_is_open(self):
+        price = _el("Dropdown", 270, 470, 97, 30, "20")
+        rows = [_el("TextLabel", 283, 510 + 34 * i, 60, 20, f"Row {i}") for i in range(6)]
+        o = ListOpeners()
+        self.assertTrue(o.knows(price) and open_list_under(price, [price, *rows]))
+        self.assertFalse(o.is_open(price))  # other rows of the page stand under it
+        o.look(price, [price], [price, *rows])
+        self.assertTrue(o.is_open(price))
+        go = _el("Button", 270, 470, 150, 30, "Calculate New Date")
+        o = ListOpeners()
+        o.look(go, [go], [go, *rows])  # that is the result
+        self.assertFalse(o.is_open(go) or o.knows(go))
 
     def test_a_list_left_open_over_other_controls_is_pointed_out(self):
         start, end = _el("Button", 270, 470, 90, 38, "4:30 PM"), _el("Button", 380, 470, 90, 38, "Choose end")
