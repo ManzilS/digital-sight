@@ -330,6 +330,7 @@ _AN_ADVERT = re.compile(r"^\W*((click|tap)( here)? to (continue|start|download|o
 _LURES = re.compile(r"^\W*(continue|open|download|start|install|visit site|learn more|shop now|get started|play)( now)?\W*$", re.I)
 _CLOSES = re.compile(r"^\W*(x|close)\W*$", re.I)
 _TO_SEND = re.compile(r"\b(submit|send (it|the form|this form)|fill (in|out))\b", re.I)
+_WENT_OUT = re.compile(r"\b(success\w*|submitted|received|(been|was|message|form) sent|thank(s| you)|error|failed|invalid|required|try again)\b", re.I)
 _LEFT_OVER = re.compile(r"\b(\d+) items? left\b", re.I)
 _ADDED = re.compile(r"\b(added to (your |the )?(shopping )?(cart|basket|bag)|(product|item) (was |has been )?added|you have added)\b", re.I)
 _CART_SIGN = re.compile(r"^\W*(view |open |my |shopping |your )*(cart|basket)\W*\d*\W*$", re.I)
@@ -827,6 +828,8 @@ class Progress:
         self._rows: list[str] = []  # table rows read on this page, also those scrolled away
         self._gone: list[str] = []  # of those, the ones scrolled away
         self._final: dict | None = None  # the last finishing click on this screen, and what came of it
+        self._before_send: set[str] = set()  # names seen on this site before the form was sent
+        self._site_answered = ""  # what the site said after it
         self._done_held: set[str] = set()  # reasons a "done" was already held back for
         self._came: tuple[set[str], str] | None = None  # (dead ends of the screen before, label clicked)
         self._left: set[str] = set()  # labels whose screen was left again unused
@@ -897,6 +900,18 @@ class Progress:
         self._seen: dict[str, str] = {}  # value with digits -> the line it stood in
         self._screens: list[tuple[str, set[str]]] = []  # (what was clicked on it, names on it), of this address, since another step
         self._covered: dict[str, int] = {}  # address -> times said that something lies over the page
+
+    def _hear_answer(self, els: list[dict]) -> None:
+        """What the site says to a form that was sent: words of that kind that did not stand there before, read a little differently or not."""
+        if not _TO_SEND.search(self._task) or self._site_answered:
+            return
+        names = [_name(e) for e in _real(els) if _WENT_OUT.search(_name(e))]
+        if not self._pressed_send:
+            self._before_send.update(map(_key, names))
+            return
+        self._site_answered = next((n for n in names if not difflib.get_close_matches(_key(n), self._before_send, 1, 0.8)
+                                    # "Thank vou" was read as "Thank you" later: two words alone prove nothing
+                                    and not re.fullmatch(r"\W*thank(s| you)\W*", n, re.I)), "")
 
     def check_file_box(self, el: dict | None) -> str | None:
         """"No file selected." is no field: a click on it opens the file window. The message was typed at it ten times
@@ -1398,6 +1413,13 @@ class Progress:
             why = (f"unsent {min(2, sum(h.startswith('unsent') for h in self._done_held))}",
                    "you have filled in the form, but no button that sends it was clicked yet. Find it below the last box (close or scroll past "
                    "an advert that covers it), click it, and report what the site says then.")
+        elif (_TO_SEND.search(self._task) and self._typed_here and self._pressed_send and not self._site_answered
+              and sum(h.startswith("unanswered") for h in self._done_held) < 2):
+            # "Thank you" stood beside the form all the time and was reported as the site's answer, four times over three models; the real
+            # one stood above the window (automationexercise.com)
+            why = (f"unanswered {sum(h.startswith('unanswered') for h in self._done_held)}",
+                   "no answer of the site to the form was on the screen since you sent it; words that stood there before are none. It often "
+                   'stands further up, where the form was: scroll up (action "key" with keys "ctrl+home", then look), and report its exact words.')
         elif re.search(r"\breport both (heights|lengths|prices|years|dates|numbers|versions|totals|ages|times)\b", self._task, re.I) and len(set(re.findall(r"\d[\d.,]*", answer))) == 1:
             # 829.8 was reported, 632 was found eight steps before and left out (Wikipedia)
             why = ("both", "your task asks for both, and your answer has one only. Your earlier notes may hold the other. Reply done again with both.")
@@ -2383,6 +2405,7 @@ class Progress:
         if address and (help_line := self._form_help(els, acts)):
             self.next_line = help_line
         self._assist(els, address)
+        self._hear_answer(els)
         self._remember(els)
         self._more_below = bool(window_bottom and not self._bottom_reached and self.cut_off(els, window_bottom))
         if self._compare and table_rows(els) and not self._more_below and self._rows:

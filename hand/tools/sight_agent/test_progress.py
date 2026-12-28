@@ -2134,3 +2134,16 @@ def test_the_box_for_a_file_takes_no_words():
     p.look(page, address="shop.test/contact_us")
     assert "[1]" in p.check_file_box(page[1])
     assert p.check_file_box(page[0]) is None and p.check_file_box(None) is None
+
+
+def test_words_that_stood_there_before_are_no_answer_to_a_form():
+    p = Progress("This contact form is for practice. Send it with the name Alex Test. Report what the site says afterwards.")
+    at = {"address": "shop.test/contact_us"}
+    p.look([el("TextBox", "Name", 120, 300), el("TextLabel", "Thank vou", 800, 500)], **at)
+    p.acted("type", "Name", "Done")
+    p.look([el("TextBox", "Alex Test", 120, 300), el("Button", "Submit", 120, 600), el("TextLabel", "Thank vou", 800, 500)], **at)
+    p.acted("click", "Submit", "Done")
+    p.look([el("TextLabel", "Thank you", 800, 140), el("TextLabel", "SUBSCRIPTION", 200, 330)], **at)
+    assert "scroll up" in p.check_done("The site says: Thank you.")
+    p.look([el("TextLabel", "Success! Your details have been submitted successfully.", 300, 300), el("TextLabel", "Thank you", 800, 500)], **at)
+    assert "no answer of the site" not in (p.check_done("Success! Your details have been submitted successfully.") or "")

@@ -2399,4 +2399,24 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   Counted as failed in the raw score; named beside it.
 - The same count was wrong in Hy4.1 Flash's only failed try of this form (twelve scrolls past the button).
 - **The message typed at "No file selected.", contact form (Mistral, failed 1 of 2):** ten times the file window opened and was cancelled. Refused now, and the field for the message is named.
-- Result: to come. Not in the E100 runs, which stay on f969605.
+- **Result (b346577):** contact form, three tries each: Mistral 3/3, Hy4.1 Flash 2/3, MiniMax 1/3. No try scrolled past the button or typed at the file box any more, but all three failures
+  were a false "done" (E102). GLM 5.3 `acts` 18/24 (its complete `acts` on f969605 is missing, so no comparison).
+- **The unseen set `jobs_holdout`, first time with cloud models (8 tasks, two tries each, totals only):**
+
+  | model | solved | 95 % range |
+  |---|---|---|
+  | Mistral 5 Flash | 16/16 | 81-100 % |
+  | Hy4.1 Flash | 14/16 | 64-97 % |
+  | Kimi K3.2 Flash | 14/16 | 64-97 % |
+  | GLM 5.4 | 14/16 | 64-97 % |
+
+  58 of 64 together; local gemma-4-e4b had 11/16 on edb86fb. These are tasks of the kind of `jobs` (find, compare, report). There is no unseen set of the kind of `acts` (carts, forms), where
+  the models fail more often: to be made before a score is published.
+
+### E102 - Words that stood there before, reported as the site's answer
+
+- **Contact form, five tries of four models (MiniMax two, Hy4.1, GLM 5.3 and, on f969605, DeepSeek V4 Pro one each):** the form was sent and the box "Press OK to proceed!" confirmed. The site's
+  answer stood above the window. "Thank you" and "We will definitely work on it", which stand beside the form all the time, were reported instead; Hy4.1 even quoted a sentence that was nowhere on the screens.
+- When a form was sent, "done" is held up to twice until words like "success", "sent" or an error message appeared that were not there before. A bare "Thank you" does not count.
+- Seen in GLM 5.3's `acts` and not fixed: a menu opened and closed nine times (Dropdown), nameless signs hovered eight times in search of a cart, adverts over the clothes shop.
+- Result: to come.
