@@ -868,6 +868,9 @@ class Progress:
         self._start_names: list[str] = []  # controls of the first page that were not used
         self._clicked: set[str] = set()  # labels of everything clicked so far
         self._scrolled_here = 0  # scrolls since the address changed
+        self._views: list[list[dict]] = []  # screens of this page since something other than a scroll was done
+        self._depth = 0  # where on the page: scrolls down less scrolls up
+        self._choices: dict[str, tuple[str, bool, int]] = {}  # choices the task names -> (name, chosen, depth seen at)
         self._led: dict[str, str] = {}  # control -> address its click opened
         self._scrolled_at: set[str] = set()  # addresses whose page was scrolled
         self._same_names = True  # the address was read, or half of the names of the screen before are still there
@@ -1071,6 +1074,32 @@ class Progress:
     def form_unsent(self) -> bool:
         """A form on this page was filled in and its button not pressed yet."""
         return bool(_TO_SEND.search(self._task) and self._typed_here.get(self._address, 0) >= 2 and not self._pressed_send)
+
+    def _same_view(self, els: list[dict], acts: list, moved: bool) -> str:
+        """The page was scrolled up and down between the same two places, up to ten times, to see whether all was filled in
+        (globalsqa.com): what is seen for the third time is said, and what of the task's choices is still open."""
+        if moved:
+            self._views, self._depth, self._choices = [], 0, {}
+        if not acts or any(a[0] != "scroll" for a in acts):
+            self._views = []
+        self._depth += sum((a[3] < 0) - (a[3] > 0) for a in acts if a[0] == "scroll" and a[2] == "Done")
+        for e in _real(els):
+            name = _name(e).strip()
+            if e.get("role") in ("Radio", "Checkbox") and len(name) >= 3 and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", self._task, re.I):
+                self._choices[_key(name)] = (name, bool((e.get("state") or {}).get("checked")), self._depth)
+        seen = sum(min(same_place_share(v, els), same_place_share(els, v)) >= 0.85 for v in self._views)
+        self._views.append(els)
+        if seen < 2:
+            return ""
+        # "Graduate" is a part of "Post Graduate"
+        names = [c for c in self._choices.values() if not any(c[0].lower() != o[0].lower() and c[0].lower() in o[0].lower()
+                                                              for o in self._choices.values())]
+        where = {1: "further down", -1: "further up", 0: "on this screen"}
+        still = [f"{n!r} ({where[(d > self._depth) - (d < self._depth)]})" for n, on, d in names if not on]
+        return (f"you see this same part for the {'third' if seen == 2 else str(seen + 1) + 'th'} time, and you only scrolled in between. "
+                "What you typed and chose stays, "
+                "it needs no second look. " + ("Not chosen yet: " + ", ".join(still) + ". Choose that now." if still else
+                "Use a control you can see here, or scroll in one direction only until you find the next one."))
 
     def field_used_before(self, els: list[dict]) -> int | None:
         """The field of this page that took words before."""
@@ -2464,6 +2493,9 @@ class Progress:
             self.next_line = f"the example your task means is [{example[0]}] {example[1]!r}: click it."
         if address and (help_line := self._form_help(els, acts)):
             self.next_line = help_line
+        again = self._same_view(els, acts, moved) if address else ""
+        if again and (not self.next_line or "Not chosen yet" in again):
+            self.next_line = again
         self._assist(els, address)
         self._hear_answer(els)
         self._remember(els)

@@ -2520,4 +2520,21 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - Hand: a text box without a name is found again when the one text box in the same place has the same size. Buttons and icons without a name are still refused.
 - Harness: in a form, words that went nowhere are pointed to a box that has taken none yet, or to no box.
 - Runs: `acts2` x2 with the same four models; `acts` x3 with Mistral to see that nothing got worse; `acts_holdout` x2 with the same five models as in E106, totals only.
+- Result, `acts2` (319909a, each task twice; in brackets E107, corrected): Mistral 5 Flash 19/22 (18), Hy4.1 Flash 20/22 (17), GLM 5.3 18/22 (14), gemma-4-e4b 11/22 (10). Together 68/88 after 59/88.
+- Result, `acts_holdout` (in brackets E106): Mistral 5 Flash 11/16 (8), GLM 5.3 9/16 (7), Hy4.1 Flash 8/16 (9), MiniMax M3.1 Flash 6/16 (8), gemma-4-e4b 3/16 (2). Together 37/80 after 34/80.
+- What it means: the open set, where the faults were found, went up; the hidden set did not measurably. Three more passes of 80 are within chance, and two of the five models went down. The fixes stay because the boxes are now seen, not because of a proven gain on unseen sites.
+- The check on `acts` broke off: a window of another program (a mail being written) stood in front, and the harness stops then instead of typing into it. 14 of 14 tries had passed until then. To be run again in full.
+- Left in `acts2`: the sample page (8 of 8 tries with four models failed), the breadboard in white, the jackets, and the local model's answers.
+
+### E109 - Radio buttons and checkboxes of plain forms; going up and down is said
+
+- Why: the sample page of `acts2` failed 8 of 8 tries in E108. "Post Graduate" was on the screen and missing or misread in the model's list, and the page was scrolled up and down between the same two places up to ten times to look for it.
+- Measured first: public pages with forms were opened in Chromium at several scroll places, and the page itself told where each native radio button and checkbox is. 20 sites gave some (12 in the first group, 8 in the second); the others showed none (custom drawn ones, consent screens, errors). The same box counts once per picture it is in. First group, 392 boxes: 358 were found with the right role before the change. Second group, opened after the first fixes, 210 boxes: 154 before.
+- Causes: choices side by side in one line ("[] Tuesday [] Wednesday") were one text; the browser's circle stands 3 px before its words and 4 were asked for; one frame round circle and words hid the circle; rows 19 px apart; Chromium's large dot in a chosen radio; names on the left ("Soccer: []").
+- Eye: all of these are read now. First group 389 of 392, second group 193 of 210. The second group was used for the last fixes too, so it is no unseen score any more. False ones: 9 before, 9 after.
+- Tried and taken back: looking only 8 px up and down for every size found the tight rows, but made boxes of tab icons and of the O in "OpenStreetMap!" (24 of 234 ordinary screens changed). Now it holds for the browser's own size only. The first version also read the letters o in the title "DemoWeb Shop" as two radio buttons.
+- Side effects: of 234 ordinary screens 7 changed, six for the better, one is the icon in a browser tab. The eye's own benchmark is unchanged (34 cases).
+- Harness: a part of a page that is seen for the third time with nothing but scrolls in between is said, with the choices the task names that are not made yet and whether they are further up or down.
+- Not fixed: "Post Graduate" itself has a banner of the site lying against its circle, so it may still be listed as an icon; three radio buttons in a row without words.
+- Runs: `acts2` x2 with the same four models; `acts` x3 with Mistral, since the check of E108 broke off; `acts_holdout` x2 with the same five models, totals only.
 - Result: to come.

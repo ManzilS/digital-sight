@@ -677,7 +677,8 @@ pub(crate) fn analyze_structural_and_fuse(
         };
         let label_is_borrowed_or_noise = label.as_deref().is_none_or(|l| {
             let n = l.trim().chars().count();
-            (n <= 2 || n as f32 * 5.0 > bounds.width) && text_right_of(&bounds)
+            (n <= 2 || n as f32 * 5.0 > bounds.width)
+                && (text_right_of(&bounds) || caption_left_of(&roi_spans, bounds).is_some())
         });
         // Its caption: the attached text to the right of the box, if any.
         let caption_right: Option<String> = {
@@ -969,19 +970,47 @@ pub(crate) fn analyze_structural_and_fuse(
     // Switches (pill + round knob) next to a short caption. The single-class detector folds them
     // into the surrounding row ("Automatically reply ... Automatic reply ..."), so an agent
     // could not find or click them. Found from pixels beside each caption instead.
-    let small_boxes: Vec<(usize, BoundingBox, ElementRole, bool, String)> = roi_spans
+    type SmallBox = (usize, BoundingBox, ElementRole, bool, String, BoundingBox);
+    let is_line = |sp: &TextSpan| {
+        let words = sp.text.split_whitespace().count();
+        (1..=14).contains(&words) && (8.0..=32.0).contains(&sp.bounds.height)
+    };
+    // Several choices side by side ("[] Tuesday [] Wednesday") are read as one line of text: each
+    // box in it is a control of its own, with the words beside it.
+    let mut small_boxes: Vec<SmallBox> = Vec::new();
+    let mut shared_lines: Vec<usize> = Vec::new();
+    for (s_idx, sp) in roi_spans.iter().enumerate().filter(|(_, sp)| is_line(sp)) {
+        if let Some((choices, text_left)) = choices_in_line(frame, sp.bounds, &sp.text) {
+            if text_left {
+                shared_lines.push(s_idx);
+            }
+            small_boxes.extend(
+                choices
+                    .into_iter()
+                    .map(|(b, role, on, name, tb)| (s_idx, b, role, on, name, tb)),
+            );
+        }
+    }
+    let split_lines: Vec<usize> = small_boxes.iter().map(|b| b.0).collect();
+    let single_boxes: Vec<SmallBox> = roi_spans
         .iter()
         .enumerate()
-        .filter(|(_, sp)| {
-            let words = sp.text.split_whitespace().count();
-            (1..=14).contains(&words) && (8.0..=32.0).contains(&sp.bounds.height)
-        })
+        .filter(|(i, sp)| is_line(sp) && !split_lines.contains(i))
         .filter_map(|(s_idx, sp)| {
             let name = strip_leading_widget_glyph_noise(&sp.text);
             // "O Medium": the line often starts at the box itself, whether or not its glyph was
             // read as a letter, so also look inside the head of the line.
             let mut starts = vec![sp.bounds.x];
             starts.extend(first_gap_in_line(frame, sp.bounds));
+            // The browser's own circle stands 3 px before its words.
+            if name.chars().any(char::is_lowercase) {
+                starts.extend(
+                    boxes_in_line(frame, sp.bounds)
+                        .first()
+                        .filter(|(b, _, _)| b.x <= sp.bounds.x + 8.0)
+                        .map(|(b, _, _)| b.right() + 1.0),
+                );
+            }
             starts
                 .into_iter()
                 .find_map(|from| find_box_beside(frame, from, sp.bounds))
@@ -994,12 +1023,51 @@ pub(crate) fn analyze_structural_and_fuse(
                         && matches!(cs.next(), Some('O' | '0' | 'o'))
                         && cs.next().is_some_and(char::is_uppercase);
                     let name = if glued { name[1..].to_string() } else { name };
-                    (s_idx, b, role, on, name)
+                    (s_idx, b, role, on, name, sp.bounds)
                 })
         })
         .collect();
-    for (k, (s_idx, b, role, on, name)) in small_boxes.into_iter().enumerate() {
-        let text_bounds = roi_spans[s_idx].bounds;
+    small_boxes.extend(single_boxes);
+    // "O Female": the detector drew one box round a choice and its words, and the words were read
+    // from that box, so no line of text led to the circle in it.
+    for e in elements.iter_mut() {
+        let b = e.bounds;
+        let Some(text) = e.label.as_deref().filter(|l| starts_with_box_glyph(l)) else {
+            continue;
+        };
+        if !matches!(
+            e.role,
+            ElementRole::Button
+                | ElementRole::TextBox
+                | ElementRole::Icon
+                | ElementRole::Checkbox
+                | ElementRole::Radio
+        ) || !(16.0..=44.0).contains(&b.height)
+            || b.width < 36.0
+            || has_field_border(frame, b)
+        {
+            continue;
+        }
+        let Ok(line) = BoundingBox::new(b.x + 2.0, b.center().1 - 7.0, b.width - 4.0, 14.0) else {
+            continue;
+        };
+        let boxes = boxes_in_line(frame, line);
+        if let [(at, role, on)] = boxes[..] {
+            if at.x <= b.x + 16.0 && b.right() >= at.right() + 12.0 {
+                let name = text.trim_start().trim_start_matches(['O', '0', 'o']);
+                e.label = Some(name.trim_start().to_string());
+                e.role = role;
+                e.bounds = at;
+                e.safe_point = at.safe_interior_point(1.0);
+                e.parts = Vec::new();
+                e.state = Some(ElementState {
+                    enabled: true,
+                    checked: Some(on),
+                });
+            }
+        }
+    }
+    for (k, (s_idx, b, role, on, name, text_bounds)) in small_boxes.into_iter().enumerate() {
         let (bx, by) = b.center();
         // The detector's own box for it stays when it already reads as the same control.
         if elements.iter().any(|e| {
@@ -1024,6 +1092,14 @@ pub(crate) fn analyze_structural_and_fuse(
                 .bounds
                 .contains(text_bounds.center().0, text_bounds.center().1)
                 && (e.bounds.x - b.x).abs() <= 30.0;
+            // the same control drawn round its words as well ("ODark")
+            if over_box
+                && e.role == role
+                && matches!(role, ElementRole::Checkbox | ElementRole::Radio)
+                && e.bounds.height <= text_bounds.height.max(b.height) * 2.2
+            {
+                return false;
+            }
             !((over_box || line)
                 && e.bounds.height <= text_bounds.height.max(b.height) * 2.2
                 && e.bounds.x >= b.x - 16.0
@@ -1037,7 +1113,7 @@ pub(crate) fn analyze_structural_and_fuse(
                         | ElementRole::Radio
                 ))
         });
-        attached_span_indices[s_idx] = true;
+        attached_span_indices[s_idx] = !shared_lines.contains(&s_idx);
         let elem = UiElement {
             id: format!("t1:box{k}"),
             role,
@@ -1067,6 +1143,11 @@ pub(crate) fn analyze_structural_and_fuse(
     let text_lines: Vec<(BoundingBox, String)> = roi_spans
         .iter()
         .map(|sp| (sp.bounds, sp.text.clone()))
+        .collect();
+    let colon_lines: Vec<TextSpan> = roi_spans
+        .iter()
+        .filter(|sp| sp.text.contains(':'))
+        .cloned()
         .collect();
     for (s_idx, span) in roi_spans.into_iter().enumerate() {
         if attached_span_indices[s_idx] || span.text.is_empty() {
@@ -1386,7 +1467,8 @@ pub(crate) fn analyze_structural_and_fuse(
                 j != i
                     && o.role == inner.role
                     && o.label.is_some()
-                    && containment_ratio(&inner.bounds, &o.bounds) >= 0.70
+                    && (containment_ratio(&inner.bounds, &o.bounds) >= 0.70
+                        || containment_ratio(&o.bounds, &inner.bounds) >= 0.70)
             })
         {
             suppressed[i] = true;
@@ -1426,6 +1508,18 @@ pub(crate) fn analyze_structural_and_fuse(
             // One link on a longer line of text ("comments" on a nav bar, an author in a byline)
             // repeats part of the line's words but is a control of its own: keep both.
             if link_on_line(&cand, kept) || link_on_line(kept, &cand) {
+                i += 1;
+                continue;
+            }
+
+            // A box in a longer line ("Search on: O Package names") has some of the line's words and is
+            // no copy of it.
+            let choice_in_line = |tick: &UiElement, line: &UiElement| {
+                matches!(tick.role, ElementRole::Checkbox | ElementRole::Radio)
+                    && line.role == ElementRole::TextLabel
+                    && line.bounds.width >= tick.bounds.width * 2.5
+            };
+            if choice_in_line(&cand, kept) || choice_in_line(kept, &cand) {
                 i += 1;
                 continue;
             }
@@ -1562,6 +1656,13 @@ pub(crate) fn analyze_structural_and_fuse(
     // Apply spatial context priors (window-chrome trio, nav cluster, search-in-textbox, Home+Menu)
     // after deduplication without clobbering existing OCR text labels.
     apply_spatial_icon_priors(&mut deduped, frame);
+    // "Soccer: []": the words with the colon name the box after them. Only now: with the same name as
+    // the line it stands in, the box was dropped as a second copy of that line.
+    for e in deduped.iter_mut() {
+        if e.label.is_none() && matches!(e.role, ElementRole::Checkbox | ElementRole::Radio) {
+            e.label = caption_left_of(&colon_lines, e.bounds);
+        }
+    }
     mark_selected_in_group(&mut deduped, frame, &rects);
     mark_selected_box_in_row(&mut deduped, &rects);
     level_roles_in_lists(&mut deduped, &text_lines, &rects);
@@ -2787,6 +2888,20 @@ fn find_box_beside(
     from: f32,
     caption: BoundingBox,
 ) -> Option<(BoundingBox, ElementRole, bool)> {
+    // The rows of a plain form can stand 19 px apart, where the next row's box shows 12 px up or
+    // down. Looking less far takes icons and large letters for boxes, so there only the browser's
+    // own size counts.
+    find_box_within(frame, from, caption, 12, 26)
+        .or_else(|| find_box_within(frame, from, caption, 8, 14))
+}
+
+fn find_box_within(
+    frame: RawFrameView<'_>,
+    from: f32,
+    caption: BoundingBox,
+    reach: i32,
+    largest: i32,
+) -> Option<(BoundingBox, ElementRole, bool)> {
     let luma = |x: i32, y: i32| -> i32 {
         let x = x.clamp(0, frame.width as i32 - 1) as u32;
         let y = y.clamp(0, frame.height as i32 - 1) as u32;
@@ -2797,7 +2912,7 @@ fn find_box_beside(
     let start = from as i32 - 3;
     let bg = luma(start, cy);
     let differs = |x: i32, y: i32| (luma(x, y) - bg).abs() > 24;
-    let col_hit = |x: i32| (cy - 12..=cy + 12).any(|y| differs(x, y));
+    let col_hit = |x: i32| (cy - reach..=cy + reach).any(|y| differs(x, y));
     if col_hit(start) {
         return None;
     }
@@ -2817,16 +2932,16 @@ fn find_box_beside(
         return None;
     }
     let row_hit = |y: i32| (left..=right).any(|x| differs(x, y));
-    let mut top = (cy - 12..=cy + 12).find(|&y| row_hit(y))?;
+    let mut top = (cy - reach..=cy + reach).find(|&y| row_hit(y))?;
     while top > cy - 26 && row_hit(top - 1) {
         top -= 1;
     }
-    let mut bottom = (cy - 12..=cy + 12).rev().find(|&y| row_hit(y))?;
+    let mut bottom = (cy - reach..=cy + reach).rev().find(|&y| row_hit(y))?;
     while bottom < cy + 26 && row_hit(bottom + 1) {
         bottom += 1;
     }
     let (w, h) = (right - left + 1, bottom - top + 1);
-    if !(11..=26).contains(&w) || !(11..=26).contains(&h) || (w - h).abs() > 2 {
+    if !(11..=largest).contains(&w) || !(11..=largest).contains(&h) || (w - h).abs() > 2 {
         return None;
     }
     let grown = |m: i32| {
@@ -2843,6 +2958,152 @@ fn find_box_beside(
         .into_iter()
         .find_map(|view| read_tick_box(frame, view))
         .map(|(role, on)| (b, role, on))
+}
+
+/// "Soccer:" for a box that stands just after it. What follows the colon in the same line of text
+/// is the box itself, read as a sign.
+fn caption_left_of(spans: &[TextSpan], b: BoundingBox) -> Option<String> {
+    let cy = b.center().1;
+    spans
+        .iter()
+        .filter(|sp| (sp.bounds.center().1 - cy).abs() <= 7.0 && sp.bounds.x < b.x - 12.0)
+        .filter(|sp| (-24.0..=24.0).contains(&(b.x - sp.bounds.right())))
+        .find_map(|sp| {
+            let (name, rest) = sp.text.rsplit_once(':')?;
+            let read = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).count();
+            (read(name) >= 2 && rest.trim().chars().count() <= 2).then(|| name.trim().to_string())
+        })
+}
+
+/// "O Female", "OFemale": a drawn circle or square read as the first letter of its words.
+fn starts_with_box_glyph(label: &str) -> bool {
+    let cs: Vec<char> = label.trim_start().chars().collect();
+    // "OPEN" is a word: the letters after the first one of the caption have to be small.
+    let first = if cs.get(1) == Some(&' ') { 2 } else { 1 };
+    matches!(cs.first(), Some('O' | '0' | 'o'))
+        && cs.get(first).is_some_and(|c| c.is_uppercase())
+        && cs.get(first + 1).is_some_and(|c| c.is_lowercase())
+}
+
+/// Every checkbox or radio button drawn inside a line of text, left to right.
+fn boxes_in_line(
+    frame: RawFrameView<'_>,
+    line: BoundingBox,
+) -> Vec<(BoundingBox, ElementRole, bool)> {
+    let luma = |x: i32, y: i32| -> i32 {
+        let x = x.clamp(0, frame.width as i32 - 1) as u32;
+        let y = y.clamp(0, frame.height as i32 - 1) as u32;
+        let [r, g, b, _] = frame.rgba_at(x, y);
+        (299 * r as i32 + 587 * g as i32 + 114 * b as i32) / 1000
+    };
+    let cy = line.center().1.round() as i32;
+    let (x0, x1) = (line.x as i32 - 4, line.right() as i32 + 4);
+    let mut above: Vec<i32> = (x0..x1).map(|x| luma(x, line.y as i32 - 1)).collect();
+    if above.is_empty() {
+        return Vec::new();
+    }
+    above.sort_unstable();
+    let bg = above[above.len() / 2];
+    let blank = |x: i32| (cy - 8..=cy + 8).all(|y| (luma(x, y) - bg).abs() <= 24);
+    let mut found = Vec::new();
+    let mut from = None;
+    for x in x0..=x1 {
+        match (blank(x), from) {
+            (false, None) => from = Some(x),
+            (true, Some(l)) => {
+                if (11..=26).contains(&(x - l)) && blank(x + 1) {
+                    // `find_box_beside` starts 3 px left of where it is told the words begin
+                    found.extend(find_box_beside(frame, (x + 3) as f32, line));
+                }
+                from = None;
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// A line that holds several choices: each box with the words that belong to it and their place,
+/// and whether other words stand in the line too. `None` for a line with fewer than two boxes, or
+/// when a box would get no words.
+#[allow(clippy::type_complexity)]
+fn choices_in_line(
+    frame: RawFrameView<'_>,
+    line: BoundingBox,
+    text: &str,
+) -> Option<(
+    Vec<(BoundingBox, ElementRole, bool, String, BoundingBox)>,
+    bool,
+)> {
+    // The letter o of a large title is a ring too ("DemoWeb Shop"): a word with one inside or in
+    // front leaves the line alone when its letters are as large as a box.
+    let has_round_letter = |w: &str| {
+        w.trim_start_matches(['O', '0']).contains(['o', 'O'])
+            || (w.starts_with(['O', '0']) && w.chars().nth(1).is_some_and(char::is_lowercase))
+    };
+    if line.height >= 24.0 && text.split_whitespace().any(has_round_letter) {
+        return None;
+    }
+    let boxes = boxes_in_line(frame, line);
+    // One box alone: only when it was read as a sign between words ("Search on: O Package names").
+    let between = |t: &str| {
+        let w: Vec<&str> = t.split_whitespace().collect();
+        w.len() > 2
+            && w[1..w.len() - 1]
+                .iter()
+                .any(|w| matches!(*w, "O" | "0" | "o"))
+    };
+    if boxes.is_empty() || (boxes.len() == 1 && !between(text)) {
+        return None;
+    }
+    // A box that was read as a letter or a sign is not a word.
+    let is_glyph = |w: &str| {
+        w.chars().count() == 1
+            && !w
+                .chars()
+                .all(|c| c.is_alphanumeric() && !"O0oDyJ".contains(c))
+    };
+    let words: Vec<&str> = text.split_whitespace().filter(|w| !is_glyph(w)).collect();
+    // The stretches of the line between the boxes: before the first, after each.
+    let mut parts = vec![(line.x, boxes[0].0.x)];
+    for (i, b) in boxes.iter().enumerate() {
+        let end = boxes.get(i + 1).map_or(line.right(), |n| n.0.x);
+        parts.push((b.0.right(), end));
+    }
+    let width = |p: &(f32, f32)| (p.1 - p.0).max(0.0);
+    let total: f32 = parts.iter().map(width).sum();
+    let chars: usize = words.iter().map(|w| w.chars().count() + 1).sum();
+    if total < 1.0 || chars == 0 {
+        return None;
+    }
+    // Each word goes to the stretch its middle falls into, by its share of the letters.
+    let mut named: Vec<Vec<&str>> = vec![Vec::new(); parts.len()];
+    let mut read = 0usize;
+    for w in &words {
+        let n = w.chars().count() + 1;
+        let mut at = (read as f32 + n as f32 / 2.0) / chars as f32 * total;
+        read += n;
+        let mut k = 0;
+        while k + 1 < parts.len() && at > width(&parts[k]) {
+            at -= width(&parts[k]);
+            k += 1;
+        }
+        named[k].push(w);
+    }
+    // Words stand after their box, except in a line that begins with words and ends with a box.
+    let after = !named[parts.len() - 1].is_empty();
+    let shift = usize::from(after);
+    let mut out = Vec::new();
+    for (i, (b, role, on)) in boxes.iter().enumerate() {
+        let name = named[i + shift].join(" ");
+        if name.chars().filter(|c| c.is_alphanumeric()).count() == 0 {
+            return None;
+        }
+        let (l, r) = parts[i + shift];
+        let place = BoundingBox::new(l, line.y, (r - l).max(1.0), line.height).ok()?;
+        out.push((*b, *role, *on, name, place));
+    }
+    Some((out, after && !named[0].is_empty()))
 }
 
 fn find_switch_beside(
@@ -3989,6 +4250,83 @@ mod selected_chip_tests {
         let blank = vec![250u8; 160 * 40 * 4];
         let frame = RawFrameView::new(160, 40, &blank).unwrap();
         assert!(find_box_beside(frame, caption.x, caption).is_none());
+    }
+
+    #[test]
+    fn choices_side_by_side_are_each_found_with_their_words() {
+        // Dark bars stand for the words; 13 px squares for the boxes, 3 px before or after them.
+        let draw = |boxes: &[i32], words: &[(i32, i32)]| {
+            let mut px = vec![255u8; 400 * 40 * 4];
+            let mut dot = |x: i32, y: i32| {
+                let o = ((y * 400 + x) * 4) as usize;
+                px[o..o + 3].copy_from_slice(&[90, 90, 90]);
+            };
+            for &l in boxes {
+                for k in 0..13 {
+                    for (x, y) in [(l + k, 14), (l + k, 26), (l, 14 + k), (l + 12, 14 + k)] {
+                        dot(x, y);
+                    }
+                }
+            }
+            for &(l, r) in words {
+                for x in (l..r).filter(|x| x % 4 != 0) {
+                    (16..25).for_each(|y| dot(x, y));
+                }
+            }
+            px
+        };
+        let line = BoundingBox::new(20.0, 13.0, 260.0, 15.0).unwrap();
+        let names = |px: &[u8], text: &str| {
+            let frame = RawFrameView::new(400, 40, px).unwrap();
+            choices_in_line(frame, line, text)
+                .map(|(c, _)| c.into_iter().map(|c| c.3).collect::<Vec<_>>())
+        };
+        let px = draw(&[20, 110, 200], &[(37, 90), (127, 180), (217, 280)]);
+        assert_eq!(
+            names(&px, "O Tuesday Monday Thursday").unwrap(),
+            ["Tuesday", "Monday", "Thursday"]
+        );
+        // words first, box last
+        let px = draw(&[77, 167, 257], &[(20, 73), (110, 163), (200, 253)]);
+        assert_eq!(
+            names(&px, "Tuesday Monday Friday").unwrap(),
+            ["Tuesday", "Monday", "Friday"]
+        );
+        // a plain line of words
+        assert!(names(&draw(&[], &[(20, 280)]), "Tuesday Monday Friday").is_none());
+    }
+
+    #[test]
+    fn words_with_a_colon_name_the_box_after_them() {
+        let line = |text: &str| {
+            vec![TextSpan {
+                text: text.to_string(),
+                bounds: BoundingBox::new(20.0, 10.0, 80.0, 15.0).unwrap(),
+                confidence: 0.9,
+            }]
+        };
+        let after = BoundingBox::new(96.0, 9.0, 19.0, 19.0).unwrap();
+        for text in ["Soccer:", "Soccer: -"] {
+            assert_eq!(
+                caption_left_of(&line(text), after).as_deref(),
+                Some("Soccer"),
+                "{text}"
+            );
+        }
+        assert!(caption_left_of(&line("Soccer"), after).is_none());
+        assert!(caption_left_of(&line("Sport: soccer"), after).is_none());
+        let far = BoundingBox::new(200.0, 9.0, 19.0, 19.0).unwrap();
+        assert!(caption_left_of(&line("Soccer:"), far).is_none());
+    }
+
+    #[test]
+    fn a_circle_read_as_a_letter_is_told_from_a_word() {
+        for l in ["O Female", "OFemale", "0 Yes"] {
+            assert!(starts_with_box_glyph(l), "{l}");
+        }
+        for l in ["Other", "Open", "OPEN", "O P E N", "OK", "o", "Female", "0"] {
+            assert!(!starts_with_box_glyph(l), "{l}");
+        }
     }
 }
 

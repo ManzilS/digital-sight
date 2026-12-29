@@ -125,8 +125,20 @@ pub(crate) fn read_tick_box(
         if empty && share(7, 10) >= 0.3 {
             return Some((ElementRole::Radio, false));
         }
-        // ring and dot: solid middle, clear gap, ring
-        let dot = share(0, 3) >= 0.95 && share(6, 8) <= 0.45 && share(9, 10) >= 0.5;
+        // ring and dot: solid middle, clear gap, ring. Chromium's dot is so large that at 13 px the
+        // gap is one pixel of blurred colour: what has less than half the dot's colour is gap.
+        let half = diff(main, page) / 2;
+        let (mut gap, mut filled) = (0, 0);
+        for y in t..=b {
+            for x in l..=r {
+                let d = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt() / radius;
+                if (0.6..0.8).contains(&d) {
+                    gap += 1;
+                    filled += i32::from(diff(px(x, y), page) > half.max(INK));
+                }
+            }
+        }
+        let dot = share(0, 3) >= 0.95 && filled as f32 <= 0.45 * gap as f32 && share(9, 10) >= 0.5;
         // thick ring or disc with a light middle
         let ring = share(0, 2) <= 0.10 && share(5, 9) >= 0.92;
         // solid disc with a dot of another colour in the middle

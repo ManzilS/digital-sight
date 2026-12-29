@@ -2217,3 +2217,29 @@ def test_the_empty_box_of_a_message_is_named_though_it_looks_like_a_text():
     p.acted("type", "Your Message  Here.", "Done")
     p.look([el("TextBox", "Alex Test", 120, 300), el("TextBox", "This is a test.", 120, 450)], **at)
     assert "box for the message" not in p.next_line
+
+
+def test_scrolling_up_and_down_between_two_places_is_said():
+    p = Progress("Fill in the form with the name Alex Test and the education Post Graduate, and submit it.")
+    at = {"address": "forms.test/sample"}
+    top = [el("TextBox", "Alex Test", 300, 200), el("TextLabel", "Website", 300, 300), el("TextLabel", "Experience", 300, 400)]
+    low = [{**el("Radio", "Graduate", 300, 300), "state": {"checked": False}}, {**el("Radio", "Post Graduate", 300, 340), "state": {"checked": False}},
+           el("TextLabel", "Comment", 300, 500)]
+    p.look(top, **at)
+    for n in range(2):
+        p.acted("scroll", None, "Done", -3)
+        p.look(low, **at)
+        assert "third time" not in p.next_line
+        p.acted("scroll", None, "Done", 3)
+        p.look(top, **at)
+    assert "third time" in p.next_line and "'Post Graduate' (further down)" in p.next_line and "'Graduate'" not in p.next_line
+    # chosen now: the count starts again, and nothing is called open
+    p.acted("scroll", None, "Done", -3)
+    p.look(low, **at)
+    p.acted("click", "Post Graduate", "Done")
+    low = [low[0], {**low[1], "state": {"checked": True}}, low[2]]
+    p.look(low, **at)
+    for view, way in ((top, 3), (low, -3), (top, 3), (low, -3)):
+        p.acted("scroll", None, "Done", way)
+        p.look(view, **at)
+    assert "third time" in p.next_line and "Not chosen yet" not in p.next_line
