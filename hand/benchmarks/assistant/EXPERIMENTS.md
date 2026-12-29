@@ -2537,4 +2537,14 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - Harness: a part of a page that is seen for the third time with nothing but scrolls in between is said, with the choices the task names that are not made yet and whether they are further up or down.
 - Not fixed: "Post Graduate" itself has a banner of the site lying against its circle, so it may still be listed as an icon; three radio buttons in a row without words.
 - Runs: `acts2` x2 with the same four models; `acts` x3 with Mistral, since the check of E108 broke off; `acts_holdout` x2 with the same five models, totals only.
-- Result: to come.
+- Result, `acts2` (c8f0f71, each task twice; in brackets E108): Mistral 5 Flash 19/22 (19), Hy4.1 Flash 20/22 (20), GLM 5.3 16/22 (18), gemma-4-e4b 10/22 (11). Together 65/88 after 68/88: no gain.
+- The sample page itself: 2 of 8 tries passed, after 0 of 8. The choices are read more often now; the runs that fail still spend their steps on scrolling past the form, or click "Graduate" and "Education" without effect.
+- Result, `acts_holdout` (in brackets E108, E106): Hy4.1 Flash 11/16 (8, 9), Mistral 5 Flash 9/16 (11, 8), MiniMax M3.1 Flash 8/16 (6, 8), GLM 5.3 7/16 (9, 7), gemma-4-e4b 2/16 (3, 2). Together 37/80 after 37/80 and 34/80.
+- What it means: two rounds of fixes found on `acts2` have not moved the unseen score. The eye reads these controls better, which was measured on its own, but that is not what most unseen tasks fail on, or not enough of it. Faults found on eleven sites do not stand for the next eight.
+- The check on `acts` broke off again after 14 of 14 passes, in the same task as in E108, and the reason given there was wrong. No other program pushed itself in front: the test's own Firefox window was gone after a click on the "X" of an advert chip (automationexercise.com), and the window that lay behind it was taken for the blocker. The same happened once on December 27 (GLM 5.3, with Chrome behind it).
+
+### E110 - A browser window that closes in the middle of a try
+
+- Harness: a closed browser window is told apart from another program in front. It fails its own try and the set goes on; the exit code, other windows of the same Firefox and crash reports are written to the transcript.
+- Runs: the shop task x5 with Mistral 5 Flash, to see it happen: 5/5 passed, the same advert chip was closed four times, and the window stayed open. A plain click on the chip by a script did nothing bad either. So it happens sometimes only. `acts` x3 with Mistral is repeated in full after this.
+- Not known: why the window closes. No crash report was found, but the profile folder, where one would be, is removed after each try; from now on its name is logged first.

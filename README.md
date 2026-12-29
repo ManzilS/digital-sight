@@ -37,18 +37,18 @@ The agent also runs whole tasks on live websites, in a visible Firefox on a real
 
 | Model | Runs on | Forms, carts, directions (12 tasks) | Look-ups (12 tasks) | Unseen look-ups (8 tasks) | Unseen forms and carts (8 tasks) |
 |---|---|---|---|---|---|
-| Mistral 5 Flash | cloud | 58/60 | 36/36 | 16/16 | **8/16**, then **11/16** |
-| Hy4.1 Flash | cloud | | | 14/16 | **9/16**, then **8/16** |
-| MiniMax M3.1 Flash | cloud | | | | **8/16**, then **6/16** |
-| GLM 5.3 | cloud | | | | **7/16**, then **9/16** |
+| Mistral 5 Flash | cloud | 58/60 | 36/36 | 16/16 | **8**, **11**, **9** of 16 |
+| Hy4.1 Flash | cloud | | | 14/16 | **9**, **8**, **11** of 16 |
+| MiniMax M3.1 Flash | cloud | | | | **8**, **6**, **8** of 16 |
+| GLM 5.3 | cloud | | | | **7**, **9**, **7** of 16 |
 | Kimi K3.2 Flash | cloud | | | 14/16 | |
 | GLM 5.4 | cloud | | | 14/16 | |
-| gemma-4-e4b | this PC (RTX 3060) | 16/24 | 20/24 | 10/16 | **2/16**, then **3/16** |
+| gemma-4-e4b | this PC (RTX 3060) | 16/24 | 20/24 | 10/16 | **2**, **3**, **2** of 16 |
 
-As of December 28, 2026. How to read it:
+As of December 29, 2026. How to read it:
 
 - **The two 12-task columns are development tasks.** The agent was improved on them. The two unseen columns are the ones to go by: nobody looked at those runs while tuning.
-- **On forms and carts it has not seen, the agent does about half of the tasks** with the cloud models, and few with the local one. The two scores are from before and after a round of fixes: 34 of 80 runs passed, then 37 of 80, which is no proven gain. The cloud models cannot be told apart.
+- **On forms and carts it has not seen, the agent does about half of the tasks** with the cloud models, and few with the local one. The three scores are from before, between and after two rounds of fixes: 34, 37 and 37 of 80 runs passed, so the fixes have not measurably helped on unseen sites. The cloud models cannot be told apart.
 - An empty cell was not measured on its own. On earlier versions, not all the same, all 24 development tasks were run twice (48 runs): Hy4.1 Flash 46, Mistral 5 Flash 45, DeepSeek V4 Pro 45, Kimi K3.2 Flash 45, GLM 5.4 45, MiniMax M3.1 Flash 42, Qwen4 35B 41, Qwen 3.8 27B 35, Gemma 4 12B 26.
 - Runs per task differ (two, three or five), and the columns were not all measured on the same version.
 - Mistral's two misses were one shop whose item was out of stock; the agent did not say so. It does since then (5/5). The local model still fails on pages full of adverts and on links it does not find.
