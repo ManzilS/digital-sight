@@ -224,6 +224,16 @@ class AssistantTaskUnitTests(unittest.TestCase):
                         bench.wb.require_front(1, tries=2)
                 self.assertEqual(user32.keybd_event.called, esc)  # Esc goes to Search only
 
+    def test_a_browser_that_closed_ends_its_trial_and_not_the_run(self) -> None:
+        from unittest import mock
+
+        with mock.patch.object(bench.wb, "focus_window"), mock.patch.object(bench.wb, "user32") as user32, \
+                mock.patch.object(bench.wb, "foreground_window", return_value=(7, "New mail", "olk.exe")):
+            user32.IsWindow.return_value = 0
+            with self.assertRaises(bench.wb.BrowserGone) as caught:
+                bench.wb.require_front(1, tries=2)
+        self.assertNotIsInstance(caught.exception, bench.wb.ScreenBlocked)  # that one stops the whole set
+
     def test_answer_parsing(self) -> None:
         self.assertIn((15, 40), at._times("Thursday, May 12 at 3:40 PM"))
         self.assertIn((15, 40), at._times("3:40pm"))

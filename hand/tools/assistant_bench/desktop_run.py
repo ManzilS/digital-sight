@@ -169,6 +169,15 @@ def runs_profile(pid: int, profile: str) -> bool:
     return pathlib.Path(profile).name in out
 
 
+def browser_gone(proc: subprocess.Popen, profile: str, hwnd: int) -> dict | None:
+    """What is left of a Firefox whose window closed in the middle of a trial; None while it is there."""
+    if user32.IsWindow(wintypes.HWND(hwnd)):
+        return None
+    return {"exit_code": proc.poll(),
+            "other_windows": [t for h, t in _firefox_windows().items() if runs_profile(window_pid(h), profile)],
+            "crash_reports": [p.name for p in pathlib.Path(profile, "minidumps").glob("*.dmp")]}
+
+
 def close_firefox(proc: subprocess.Popen, profile: str, hwnd: int) -> None:
     """Close only the Firefox this trial started (its process tree), then remove its profile."""
     pid = window_pid(hwnd) if hwnd else 0
@@ -1437,6 +1446,9 @@ def run_task_desktop(wb, rig, server, model, task: dict, log, frames_dir: pathli
                 break
     finally:
         time.sleep(0.5)  # let the page post its last state
+        gone = browser_gone(proc, profile, hwnd)
+        if gone:
+            log({"browser_gone": gone})
         final_state = ({"url": last_address(profile, went_back_last(run["actions"]), address, window_title(hwnd)),
                         "title": window_title(hwnd)} if live else server.state())
         rig.detach_window()

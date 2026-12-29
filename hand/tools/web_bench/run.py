@@ -84,6 +84,10 @@ class ScreenBlocked(RuntimeError):
     """Another program's window stays in front, so the hand (rightly) refuses all input."""
 
 
+class BrowserGone(RuntimeError):
+    """The trial's own browser window is closed. Only this trial is lost, the next one opens its own."""
+
+
 def foreground_window() -> tuple[int, str, str]:
     """(process id, title, executable name) of the window in front."""
     fg = user32.GetForegroundWindow()
@@ -111,6 +115,9 @@ def require_front(hwnd: int, tries: int = 6) -> None:
     user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
     front = (0, "", "")
     for _ in range(tries):
+        if not user32.IsWindow(wintypes.HWND(hwnd)):
+            # Whatever lay behind it is in front now. Taken for "blocked", that ended three sets (E109).
+            raise BrowserGone("the browser window of this trial is closed")
         focus_window(hwnd)
         front = foreground_window()
         if front[0] == pid.value:
