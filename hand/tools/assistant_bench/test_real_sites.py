@@ -204,3 +204,6 @@ def test_the_hidden_tasks_are_no_copies_of_open_ones():
     names = [r[0] for rows in real_sites.SETS.values() for r in rows]
     assert len(names) == len(set(names))
     assert not {r[1] for r in real_sites._ACTS} & {r[1] for r in real_sites._ACTS_HOLDOUT}
+    old = {r[1] for name, rows in real_sites.SETS.items() if name not in ("acts3", "acts_holdout2") for r in rows}
+    third, second = ({r[1] for r in rows} for rows in (real_sites._ACTS3, real_sites._ACTS_HOLDOUT2))
+    assert not old & (third | second) and not third & second

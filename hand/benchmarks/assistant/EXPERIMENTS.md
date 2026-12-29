@@ -2548,3 +2548,12 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - Harness: a closed browser window is told apart from another program in front. It fails its own try and the set goes on; the exit code, other windows of the same Firefox and crash reports are written to the transcript.
 - Runs: the shop task x5 with Mistral 5 Flash, to see it happen: 5/5 passed, the same advert chip was closed four times, and the window stayed open. A plain click on the chip by a script did nothing bad either. So it happens sometimes only. `acts` x3 with Mistral is repeated in full after this.
 - Not known: why the window closes. No crash report was found, but the profile folder, where one would be, is removed after each try; from now on its name is logged first.
+- Result, `acts` x3 with Mistral 5 Flash (689aa11): 36/36, no window closed. So the changes of E108 and E109 broke nothing there.
+
+### E111 - More sites, open and hidden, drawn at random
+
+- Why: E109 showed that fixing what goes wrong on eleven sites does not move the hidden score. `acts_holdout` has also been scored three times now, and each look at a total steers a little.
+- New: twenty tasks on twenty sites not used before were solved by a plain script; one could not be confirmed and was dropped. Eight of the twenty had been drawn at random by kind (two forms, two shops or lists, four tools) as a new hidden set, `acts_holdout2`; the other eleven are open, `acts3`.
+- Rule from here on: a fault is worked on when it shows on two or more sites.
+- Runs: first scores without any change to the agent: `acts3` x2 and `acts_holdout2` x2 (totals only) with Mistral 5 Flash, Hy4.1 Flash, GLM 5.3, MiniMax M3.1 Flash and gemma-4-e4b.
+- Result: to come.

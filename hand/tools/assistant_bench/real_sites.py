@@ -732,9 +732,75 @@ _ACTS2 = [
      "With this site, convert 17.5 stones into kilograms. Report the result.", r"metric-conversions\.org/", r"\b111\.1", 20),
 ]
 
+# Nineteen more on sites not used before, added on 2026-12-29: two rounds of fixes found on _ACTS2 had not moved the hidden score (E109). They
+# were solved by a plain script first and then drawn at random by kind (forms, shops and lists, tools): these eleven are open, the eight below
+# are the new hidden set.
+_ACTS3 = [
+    ("act3_drink_form", "https://practice-automation.com/form-fields/",
+     "Fill in this practice form: name Alex Test, favourite drink Coffee, favourite colour Blue, Yes for liking automation, and the message Good "
+     "morning. Leave the password empty. Submit it and report what the page's message says.", r"practice-automation\.com/form-fields",
+     r"(?i)message received", 24),
+    ("act3_signup_form", "https://rahulshettyacademy.com/angularpractice/",
+     "Fill in this practice form with the name Alex Test, the email alex.test@example.com, the gender Female and the employment status Student, and "
+     "submit it. Leave the password empty. Report what the site says afterwards.", r"/angularpractice", r"(?i)submitted successfully|success", 20),
+    ("act3_add_product", "https://commitquality.com/",
+     "On this practice site, add a product with the name Garden chair, the price 49 and the date stocked 15 March 2026. Report the ID that the new "
+     "product gets in the list.", r"commitquality\.com/?$", r"\b12\b", 20),
+    ("act3_cheapest_flight", "https://blazedemo.com/",
+     "On this practice travel site, look for flights from Boston to London. Choose nothing yet. Report the airline and the price of the cheapest flight.",
+     r"blazedemo\.com/reserve\.php", _all("(?i:aer lingus)", r"\b200\.98\b"), 16),
+    ("act3_cart_vegetables", "https://rahulshettyacademy.com/seleniumPractise/#/",
+     "In this practice shop, put 2 Cauliflower and 2 Carrot into the cart, open the cart and proceed to the page that lists the order. Do not place the "
+     "order. Report the total amount.", r"seleniumPractise/#/cart", r"\b232\b", 24),
+    ("act3_cart_phones", "https://bstackdemo.com/",
+     "In this practice shop, put one iPhone 12 Mini and one Pixel 4 into the cart. Do not check out. Report the subtotal.",
+     r"bstackdemo\.com", r"\b1,?598(\.00)?\b", 20),
+    ("act3_loan", "https://www.calculatorsoup.com/calculators/financial/loan-calculator.php",
+     "With this calculator, find out the monthly payment for a loan of 17500 dollars at 5.25 percent interest over 48 months. Report it.",
+     r"calculatorsoup\.com/calculators/financial/loan-calculator", r"\b405(\.00)?\b", 20),
+    ("act3_floor_area", "https://www.inchcalculator.com/square-footage-calculator/",
+     "With this calculator, find out the area of a room that is 23.5 feet long and 14 feet wide. Report it in square feet.",
+     r"inchcalculator\.com/square-footage", r"\b329\b", 20),
+    ("act3_route", "https://map.project-osrm.org/",
+     "On this map, get directions by car from York, England to Leeds, England. Report the distance.", r"project-osrm\.org/",
+     r"(?i)\b(3[5-9]|4\d)(\.\d+)? ?km|\b2[2-9](\.\d+)? ?mi", 24),
+    ("act3_time_sum", "https://www.timecalculator.net/",
+     "With this calculator, add 5 hours 37 minutes to 7 hours 48 minutes. Report the result in hours and minutes.", r"timecalculator\.net/",
+     r"(?i)\b13 ?(:|h|hours?)[ ,and]*25\b", 20),
+    ("act3_colour_code", "https://www.rgbtohex.net/",
+     "With this site, find out the HEX code of the colour with red 72, green 133 and blue 237. Report the code.", r"rgbtohex\.net/", r"(?i)\b4885ED\b", 20),
+]
+# Totals only, like _HOLDOUT. sparkfun.com is a real shop: only its cart is used.
+_ACTS_HOLDOUT2 = [
+    ("h2act_short_form", "https://ultimateqa.com/filling-out-forms/",
+     "Fill in the first practice form on this page with the name Alex Test and the message Good morning, and submit it. Report what the page says "
+     "afterwards.", r"ultimateqa\.com/filling-out-forms", r"(?i)thanks for contacting us", 20),
+    ("h2act_guest_house", "https://automationintesting.online/",
+     "This is the practice site of a guest house. Send its contact form with the name Alex Test, the email alex.test@example.com, the phone number "
+     "01234567890, the subject Garden room and the message Is the room free in the spring of next year? Report what the site says afterwards.",
+     r"automationintesting\.online", r"(?i)thanks for getting in touch", 24),
+    ("h2act_cheapest_tablet", "https://webscraper.io/test-sites/e-commerce/allinone",
+     "In this practice shop, go to the tablets under Computers and find the cheapest one. Report its name and price.",
+     r"computers/tablets", _all("(?i:idea ?tab)", r"\b69\.99\b"), 20),
+    ("h2act_cart_redboard", "https://www.sparkfun.com/",
+     "In the SparkFun shop, find the SparkFun RedBoard Qwiic, put 2 of them into the cart and open the cart. Buy nothing. Report the subtotal.",
+     r"sparkfun\.com/checkout/cart", r"\b43\.90\b", 24),
+    ("h2act_cron", "https://crontab.guru/",
+     "With this site, find out what the cron schedule 30 6 * * 2 means. Report the time and the day of the week.", r"crontab\.guru/#30_6_\*_\*_2",
+     _all(r"\b0?6:30\b", "(?i:tuesday)"), 16),
+    ("h2act_roman", "https://www.dcode.fr/roman-numerals",
+     "With this site, convert the number 1987 into Roman numerals. Report the result.", r"dcode\.fr/roman-numerals", r"\bMCMLXXXVII\b", 20),
+    ("h2act_tip", "https://www.omnicalculator.com/other/tip",
+     "With this calculator, find out the tip and the total for a bill of 64 dollars with a tip of 18 percent. Report both.",
+     r"omnicalculator\.com/", _all(r"\b11\.52\b", r"\b75\.52\b"), 20),
+    ("h2act_multiply", "https://testsheepnz.github.io/BasicCalculator.html",
+     "With this practice calculator, multiply 84 by 37. Report the answer that it shows.", r"BasicCalculator", r"\b3,?108\b", 20),
+]
+
 SETS = {"tune": _TUNE, "tune2": _TUNE2, "tune3": _TUNE3, "tune4": _TUNE4, "tune5": _TUNE5, "tune6": _TUNE6, "tune7": _TUNE7,
         "tune8": _TUNE8,
-        "holdout": _HOLDOUT, "jobs": _JOBS, "acts": _ACTS, "acts2": _ACTS2, "jobs_holdout": _JOBS_HOLDOUT, "acts_holdout": _ACTS_HOLDOUT}
+        "holdout": _HOLDOUT, "jobs": _JOBS, "acts": _ACTS, "acts2": _ACTS2, "acts3": _ACTS3, "jobs_holdout": _JOBS_HOLDOUT, "acts_holdout": _ACTS_HOLDOUT,
+        "acts_holdout2": _ACTS_HOLDOUT2}
 
 # A shop that all its visitors share can run out. "It is out of stock" is the right answer then, but only when the shop's own data says so too.
 _SOLD_OUT_NOW = {"act_cart_pliers": lambda: not next(
