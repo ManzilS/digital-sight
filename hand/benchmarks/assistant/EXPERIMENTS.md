@@ -2556,4 +2556,29 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - New: twenty tasks on twenty sites not used before were solved by a plain script; one could not be confirmed and was dropped. Eight of the twenty had been drawn at random by kind (two forms, two shops or lists, four tools) as a new hidden set, `acts_holdout2`; the other eleven are open, `acts3`.
 - Rule from here on: a fault is worked on when it shows on two or more sites.
 - Runs: first scores without any change to the agent: `acts3` x2 and `acts_holdout2` x2 (totals only) with Mistral 5 Flash, Hy4.1 Flash, GLM 5.3, MiniMax M3.1 Flash and gemma-4-e4b.
-- Result: to come.
+- Result, `acts3` (each task twice): MiniMax M3.1 Flash 14/22, Mistral 5 Flash 13/22, GLM 5.3 13/22, Hy4.1 Flash 11/22, gemma-4-e4b 2/22. Together 53/110.
+- Six of the 57 failures are the harness's: Firefox stood on an empty new tab from the first step, without the address it was given. They stay in the numbers above. In all earlier runs this is seen in one start of more than 5,000; why it came up on this day is not known.
+- Result, `acts_holdout2`: Mistral 5 Flash 15/16, MiniMax M3.1 Flash 13/16, GLM 5.3 12/16, Hy4.1 Flash 11/16, gemma-4-e4b 11/16. Together 62/80. One of these 80 also began on an empty tab (counted by a script; no run was opened).
+- This is no gain over the 37/80 of `acts_holdout`: the agent is the same, the eight tasks are easier. The two sets are not to be compared with each other, only each with itself.
+- GLM 5.3's first `acts3` run was stopped by a ZoomIt window in front and repeated in full.
+- What the failures have in common: a text box listed as a Button, so nothing is typed into it (the loan calculator 0/10, the search fields of both shops: three sites); a list without a value yet called "[disabled]" (the drink form); a search sent again and again without effect.
+
+### E112 - Text boxes are seen as text boxes, measured on many sites
+
+- Why: the commonest fault of E111, on three of eleven sites.
+- Measured first: 141 pictures of real public pages were taken in Chromium, and the pages themselves told where their text boxes, lists and buttons are. Sites were split at random in half before anything was scored; sites of the hidden task sets were left out. Before the change 53.1 % of 260 text boxes were listed as TextBox on the half used for tuning, 52.2 % of 295 on the other half.
+- Causes: an empty outline had to be 100 px wide and 20 px high (the loan amount is 67 by 17); a box with words in it was taken for a button; name and box in one frame; three of seven boxes of a form were dropped because the detector was unsure of them; a number alone in a small box ("how many").
+- Eye: a drawn outline is a text box when it is empty, when its words begin at the left with room behind them, or when a magnifying glass or a unit stands at its right end. Soft grey boxes without an outline count too. A list without a value is no longer called disabled.
+- Result: 91.2 % on the tuning half, 66.4 % on the other half, of which only totals were looked at. Buttons taken for text boxes: 8 of 349 and 5 of 303, both as before. Lists (`select`) are still poorly seen: 19 of 63 and 17 of 91.
+- Side effect: text boxes where the page has none rose from 99 to 117 and from 67 to 80. The ones looked at were mostly number boxes the truth had missed, headings in a frame, and links in a frame with an arrow.
+- Harness: a try begins only when its page is open; an empty tab is closed and opened again, up to three times. Temporary Firefox profiles are kept, nothing is deleted.
+- Hand: keys carry their hardware code. Parsec (remote desktop) passed on none of the keys sent without it.
+- Runs: to come, `acts3` and `acts_holdout2` with the same models.
+
+### E113 - A second PC
+
+- A laptop (Core i3-1215U, 8 GB, Intel UHD, on battery) was set up through Parsec by the eye and the hand themselves (`hand/tools/second_pc`): one setup script, one run script, the model's key stays on the main PC.
+- The eye needs 5 to 6 s for a full look at the screen there, 16 s for the first one, against 0.4 s on the main PC (RTX 3060). On its processor alone it is 12 to 13 s.
+- First task there, `act3_colour_code` with Mistral 5 Flash: passed in 108 s, against 21 and 22 s on the main PC. Before that one try ended in a time-out of the eye or the hand that has not been explained.
+- That task proves less than it should: only the red value stood in the page when the model gave the right code, so it can be answered without the page. Its check has to ask for the page's own state.
+- Runs: `acts3` once, under way.

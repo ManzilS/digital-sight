@@ -17,6 +17,7 @@ screen, and input timing is real. The leaderboard keeps the two modes apart.
 from __future__ import annotations
 
 import ctypes
+import os
 import pathlib
 import re
 import shutil
@@ -32,6 +33,7 @@ import pause_key
 FIREFOX_CANDIDATES = (
     r"C:\Program Files\Mozilla Firefox\firefox.exe",
     r"C:\Program Files (x86)\Mozilla Firefox\firefox.exe",
+    os.path.expandvars(r"%LOCALAPPDATA%\Mozilla Firefox\firefox.exe"),  # installed for one user only
 )
 
 # A clean, quiet profile: no welcome pages, default-browser prompts, telemetry, restore
@@ -120,13 +122,14 @@ def window_pid(hwnd: int) -> int:
 
 
 def open_firefox(url: str) -> tuple[subprocess.Popen, str, int]:
-    """Start Firefox on `url`, once more if no window came: 3 of 65 trials of the run of
+    """Start Firefox on `url`, up to twice more if no page came: 3 of 65 trials of the run of
     2026-12-23 were lost to a Firefox that never opened, which says nothing about the agent."""
-    try:
-        return _open_firefox(url)
-    except RuntimeError:
-        time.sleep(30)  # loc.gov answered "Service Unavailable", four times within two minutes
-        return _open_firefox(url)
+    for _ in range(2):
+        try:
+            return _open_firefox(url)
+        except RuntimeError:
+            time.sleep(30)  # loc.gov answered "Service Unavailable", four times within two minutes
+    return _open_firefox(url)
 
 
 def _open_firefox(url: str) -> tuple[subprocess.Popen, str, int]:
@@ -158,7 +161,27 @@ def _open_firefox(url: str) -> tuple[subprocess.Popen, str, int]:
         close_firefox(proc, profile, ours[0] if ours else 0)
         raise RuntimeError("the Firefox benchmark window did not appear within 30 s")
     time.sleep(0.8)
+    if not page_opened(hwnd, profile):
+        # seven of 90 starts on 2026-12-29 stood on an empty new tab, without the address they were given
+        print(f"    [start] no page, the window says {window_title(hwnd)!r}", flush=True)
+        close_firefox(proc, profile, hwnd)
+        raise RuntimeError("Firefox opened an empty tab and not the page")
     return proc, profile, hwnd
+
+
+def page_opened(hwnd: int, profile: str, limit: float = 8.0) -> bool:
+    """The window shows a page and not an empty tab. A page without a title is known by the browser's history,
+    which is written a moment later."""
+    end = time.time() + limit
+    while True:
+        title = window_title(hwnd).lower()
+        if not title.startswith(("new tab", "mozilla firefox")):
+            return True
+        if not title.startswith("new tab") and last_address(profile).startswith("http"):
+            return True
+        if time.time() >= end:
+            return False
+        time.sleep(0.5)
 
 
 def runs_profile(pid: int, profile: str) -> bool:
@@ -179,7 +202,7 @@ def browser_gone(proc: subprocess.Popen, profile: str, hwnd: int) -> dict | None
 
 
 def close_firefox(proc: subprocess.Popen, profile: str, hwnd: int) -> None:
-    """Close only the Firefox this trial started (its process tree), then remove its profile."""
+    """Close only the Firefox this trial started (its process tree), and keep its profile."""
     pid = window_pid(hwnd) if hwnd else 0
     for p in {pid, proc.pid} - {0}:
         subprocess.run(["taskkill", "/PID", str(p), "/T", "/F"], capture_output=True, timeout=15)
@@ -187,8 +210,7 @@ def close_firefox(proc: subprocess.Popen, profile: str, hwnd: int) -> None:
         proc.wait(timeout=5)
     except Exception:
         pass
-    time.sleep(0.8)
-    shutil.rmtree(profile, ignore_errors=True)  # throwaway temp profile outside the repo
+    time.sleep(0.8)  # the profile stays in the temp folder: nothing is deleted
 
 
 # Firefox's own controls (tab strip, address bar, bookmarks bar) end this far below the top of
@@ -577,7 +599,7 @@ def pick_page(visits: list[tuple[str, str]], shown: str, title: str) -> str:
 
 def last_address(profile: str, went_back: bool = False, shown: str = "", title: str = "") -> str:
     """The page visited last, from the throwaway profile's history ('' when it cannot be read)."""
-    copy = tempfile.mkdtemp(prefix="sight_places_")
+    copy = tempfile.mkdtemp(prefix="sight_places_", dir=profile if pathlib.Path(profile).is_dir() else None)
     try:
         for name in ("places.sqlite", "places.sqlite-wal"):
             if pathlib.Path(profile, name).exists():
@@ -591,8 +613,6 @@ def last_address(profile: str, went_back: bool = False, shown: str = "", title: 
         return pick_page(visits if went_back else visits[:1], shown if went_back else "", title)
     except (OSError, sqlite3.Error):
         return ""
-    finally:
-        shutil.rmtree(copy, ignore_errors=True)
 
 
 def _save_frame(wb, rig, path: pathlib.Path) -> None:

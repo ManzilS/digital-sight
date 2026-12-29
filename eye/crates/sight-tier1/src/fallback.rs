@@ -9,7 +9,7 @@ use crate::ocr::{
     compact_alnum, deduplicate_text_spans, sort_reading_order, split_merged_horizontal_spans,
     GlyphOcr, OnnxOcrEngine, TextSpan,
 };
-use crate::rects::{find_control_rects, ControlRect};
+use crate::rects::{find_control_rects, is_drawn_field, ControlRect};
 use crate::tickbox::read_tick_box;
 
 const MAX_OUTPUT_ELEMENTS: usize = 512;
@@ -106,6 +106,8 @@ pub(crate) fn analyze_structural_and_fuse(
     // Which controls are drawn as a box of their own (bounds taken from its pixels).
     let mut boxed = vec![false; controls.len()];
     let mut rects: Vec<ControlRect> = Vec::new();
+    // Drawn boxes to type in, known by what is (not) in them.
+    let mut fields: Vec<BoundingBox> = Vec::new();
     if has_onnx_dets {
         rects = find_control_rects(frame)
             .into_iter()
@@ -114,7 +116,12 @@ pub(crate) fn analyze_structural_and_fuse(
                 search_rois.iter().any(|roi| roi.contains(cx, cy))
             })
             .collect();
-        boxed = snap_to_rects(frame, &mut controls, &rects, &roi_spans);
+        fields = rects
+            .iter()
+            .filter(|r| is_drawn_field(frame, r) && has_neutral_border(frame, r.bounds))
+            .map(|r| r.bounds)
+            .collect();
+        boxed = snap_to_rects(frame, &mut controls, &rects, &roi_spans, &fields);
     }
     let icon_boxes: Vec<BoundingBox> = controls
         .iter()
@@ -859,6 +866,26 @@ pub(crate) fn analyze_structural_and_fuse(
         {
             role = ElementRole::TextBox;
         }
+        // An outline that is empty, or has words at its left and room behind them: the small boxes of
+        // a calculator and the search fields of two shops were Buttons, and nothing was typed there.
+        if matches!(
+            role,
+            ElementRole::Button | ElementRole::Icon | ElementRole::Toggle
+        ) && (fields.iter().any(|f| f.iou(&bounds) >= 0.8)
+            // how many: a number alone in a small outline that is wider than high
+            || label.as_deref().is_some_and(|l| {
+                l.len() == 1 && l.bytes().all(|b| b.is_ascii_digit())
+            }) && rects.iter().any(|r| {
+                !r.filled
+                    && r.bounds.iou(&bounds) >= 0.8
+                    && (34.0..=120.0).contains(&r.bounds.width)
+                    && r.bounds.height <= 44.0
+                    && r.bounds.width >= r.bounds.height * 1.4
+                    && has_neutral_border(frame, r.bounds)
+            }))
+        {
+            role = ElementRole::TextBox;
+        }
         if role == ElementRole::Icon && label.is_some() && bounds.width >= bounds.height * 2.2 {
             role = ElementRole::Button;
         }
@@ -892,7 +919,11 @@ pub(crate) fn analyze_structural_and_fuse(
                 ElementRole::Button | ElementRole::Toggle | ElementRole::Dropdown
             )
         {
-            elem_state = Some(estimate_button_state(frame, bounds, &hsv));
+            let mut state = estimate_button_state(frame, bounds, &hsv);
+            // Only its words can look greyed out: a list with no value yet was called disabled, and
+            // models scrolled past it in search of the real one.
+            state.enabled |= role == ElementRole::Dropdown && attached.is_empty();
+            elem_state = Some(state);
         }
 
         let safe_point = checkbox_sub_box
@@ -2444,6 +2475,7 @@ fn snap_to_rects(
     controls: &mut Vec<(BoundingBox, ElementRole, f32, HsvSignature)>,
     rects: &[ControlRect],
     spans: &[TextSpan],
+    fields: &[BoundingBox],
 ) -> Vec<bool> {
     let n = controls.len();
     let mut boxed = vec![false; n];
@@ -2478,6 +2510,29 @@ fn snap_to_rects(
                 let b = controls[c].0;
                 if owner_of[c] != Some(ri)
                     && (containment_ratio(&b, &rb) >= 0.75 || b.iou(&rb) >= 0.5)
+                {
+                    gone[c] = true;
+                }
+            }
+        }
+        // The detector boxed a field together with the name before it: the name is read as text and
+        // names the field, which stands for itself.
+        let is_field = fields.contains(&rb);
+        if is_field {
+            for c in 0..n {
+                let b = controls[c].0;
+                // What is in it is its own words, or a sign at its end.
+                if owner_of[c] != Some(ri)
+                    && controls[c].1 != ElementRole::Icon
+                    && containment_ratio(&b, &rb) >= 0.75
+                {
+                    gone[c] = true;
+                }
+                if owner_of[c].is_none()
+                    && controls[c].1 != ElementRole::Container
+                    && containment_ratio(&rb, &b) >= 0.9
+                    && b.height <= rb.height * 2.0
+                    && b.width <= rb.width * 3.0 + 120.0
                 {
                     gone[c] = true;
                 }
@@ -2550,12 +2605,26 @@ fn snap_to_rects(
             if r.for_message() {
                 controls[o].1 = ElementRole::TextBox;
             }
+            // Its outline is there, however unsure the detector was: three of seven boxes of a form
+            // (openlibrary.org) were left out for it.
+            if is_field {
+                controls[o].2 = controls[o].2.max(0.50);
+            }
             boxed[o] = true;
             continue;
         }
         let inside = (0..n)
             .filter(|&c| !gone[c] && containment_ratio(&controls[c].0, &rb) >= 0.75)
             .count();
+        if is_field {
+            added.push((
+                rb,
+                ElementRole::TextBox,
+                fragment_conf.max(0.50),
+                analyze_hsv(frame, rb),
+            ));
+            continue;
+        }
         if !((20.0..=58.0).contains(&rb.height) || r.for_message()) || texts.len() > 1 || inside > 1
         {
             continue;

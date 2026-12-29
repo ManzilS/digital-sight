@@ -8,13 +8,13 @@ use windows_sys::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, SendInput, VkKeyScanW, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
-    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_ABSOLUTE,
-    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
-    MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, VK_BACK,
-    VK_CAPITAL, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_HOME, VK_INSERT,
-    VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB,
-    VK_UP,
+    GetKeyState, MapVirtualKeyW, SendInput, VkKeyScanW, INPUT, INPUT_0, INPUT_KEYBOARD,
+    INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
+    MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE,
+    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL,
+    MOUSEINPUT, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1,
+    VK_HOME, VK_INSERT, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT,
+    VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowTextW, SM_CXVIRTUALSCREEN,
@@ -75,7 +75,7 @@ fn key(vk: u16, scan: u16, flags: u32) -> INPUT {
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
                 wVk: vk,
-                wScan: scan,
+                wScan: scan_code(vk, scan),
                 dwFlags: flags,
                 time: 0,
                 dwExtraInfo: 0,
@@ -99,6 +99,16 @@ fn send(inputs: &[INPUT]) -> Result<(), BackendError> {
         )));
     }
     Ok(())
+}
+
+/// The key's place on the keyboard, which a real key press carries too. Remote desktops (Parsec)
+/// pass on only that, and every key sent without it was lost.
+fn scan_code(vk: u16, scan: u16) -> u16 {
+    const MAPVK_VK_TO_VSC: u32 = 0;
+    if scan != 0 || vk == 0 {
+        return scan;
+    }
+    unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) as u16 }
 }
 
 /// Absolute move to a virtual-desktop pixel, normalized to 0..=65535 as SendInput wants.
@@ -331,5 +341,18 @@ impl InputBackend for Win32Input {
         let min_x = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
         let min_y = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
         pt.x <= min_x && pt.y <= min_y
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_carry_their_place_on_the_keyboard() {
+        assert_eq!(scan_code(VK_RETURN, 0), 0x1c);
+        assert_ne!(scan_code(b'P' as u16, 0), 0);
+        // a character without a key keeps its own code
+        assert_eq!(scan_code(0, 0x20ac), 0x20ac);
     }
 }

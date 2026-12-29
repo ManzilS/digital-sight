@@ -234,6 +234,22 @@ class AssistantTaskUnitTests(unittest.TestCase):
                 bench.wb.require_front(1, tries=2)
         self.assertNotIsInstance(caught.exception, bench.wb.ScreenBlocked)  # that one stops the whole set
 
+    def test_a_try_begins_only_when_its_page_is_open(self) -> None:
+        from unittest import mock
+
+        import desktop_run as dr
+
+        def opened(titles: list[str], address: str = "") -> bool:
+            with mock.patch.object(dr, "window_title", side_effect=lambda _: titles.pop(0) if len(titles) > 1 else titles[0]), \
+                    mock.patch.object(dr, "last_address", return_value=address), mock.patch.object(dr.time, "sleep"):
+                return dr.page_opened(1, "p", limit=0.02)
+
+        self.assertTrue(opened(["Loan Calculator \u2014 Mozilla Firefox"]))
+        self.assertTrue(opened(["New Tab \u2014 Mozilla Firefox", "Loan Calculator \u2014 Mozilla Firefox"]))
+        self.assertTrue(opened(["Mozilla Firefox"], "https://httpbin.org/forms/post"))  # a page without a title
+        self.assertFalse(opened(["Mozilla Firefox"]))
+        self.assertFalse(opened(["New Tab \u2014 Mozilla Firefox"]))
+
     def test_answer_parsing(self) -> None:
         self.assertIn((15, 40), at._times("Thursday, May 12 at 3:40 PM"))
         self.assertIn((15, 40), at._times("3:40pm"))

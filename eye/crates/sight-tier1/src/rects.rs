@@ -62,6 +62,63 @@ impl ControlRect {
     }
 }
 
+/// A drawn outline to type in: empty, or with words that begin at its left side and leave room behind
+/// them. A button's caption stands in the middle, a list has its arrow at the right, and a row of a
+/// table or a card has a frame of its own colour or is higher.
+pub(crate) fn is_drawn_field(frame: RawFrameView<'_>, r: &ControlRect) -> bool {
+    const IN: i32 = 4;
+    const INK: i32 = 40;
+    let b = r.bounds;
+    let (x, y, w, h) = (b.x as i32, b.y as i32, b.width as i32, b.height as i32);
+    if !(15..=58).contains(&h) || w < 34 || w * 10 < h * 14 {
+        return false;
+    }
+    let px = Pixels(frame);
+    let paper = [r.inside[0] as i32, r.inside[1] as i32, r.inside[2] as i32];
+    // Without an outline it is a soft grey box, a little off the page's own colour.
+    if r.filled {
+        let page = px.at((x - 3).max(0), y + h / 2);
+        let tint = paper.iter().max().unwrap_or(&0) - paper.iter().min().unwrap_or(&0);
+        if w < 100 || h < 20 || tint > 14 || diff(page, paper) > 40 {
+            return false;
+        }
+    }
+    let inked: Vec<bool> = (x + IN..x + w - IN)
+        .map(|xx| (y + IN..y + h - IN).any(|yy| diff(px.at(xx, yy), paper) > INK))
+        .collect();
+    let n = inked.len();
+    // nothing in it, or a lone caret
+    if inked.iter().filter(|&&i| i).count() <= 2 {
+        return true;
+    }
+    let first = inked.iter().position(|&i| i).unwrap_or(0);
+    let last = inked.iter().rposition(|&i| i).unwrap_or(0);
+    if first as i32 + IN > 18 || w < 60 {
+        return false;
+    }
+    let room = (n - 1 - last) as i32;
+    if room >= (w * 15 / 100).max(first as i32 * 2 + 8) {
+        return true;
+    }
+    // Something stands at the right end too: a magnifying glass or a unit ("base 10") in a field, but
+    // the arrow of a list is small.
+    let (mut gap, mut from, mut run) = (0, 0, 0);
+    for (i, &ink) in inked.iter().enumerate().skip(first) {
+        run = if ink { 0 } else { run + 1 };
+        if run > gap {
+            (gap, from) = (run, i + 1);
+        }
+    }
+    if from >= n || gap < (w * 35 / 100).max(24) {
+        return false;
+    }
+    let rows = (y + IN..y + h - IN)
+        .filter(|&yy| (from..=last).any(|i| diff(px.at(x + IN + i as i32, yy), paper) > INK))
+        .count();
+    let wide = last + 1 - from;
+    !r.filled && (wide >= 24 && rows >= 8 || wide >= 12 && rows >= 13)
+}
+
 /// Nothing but its first line is in the outline `(l, y)..(r, y2)`. The grip in its lower right corner,
 /// with which it is made larger, is left out.
 fn is_empty_below_first_line(px: &Pixels<'_>, l: i32, y: i32, r: i32, y2: i32) -> bool {
@@ -270,6 +327,48 @@ mod tests {
                 (b.x, b.y, b.width, b.height, r.filled)
             })
             .collect()
+    }
+
+    fn outline(px: &mut [u8], x: u32, y: u32, w: u32, h: u32) {
+        fill(px, x, y, w, h, 118);
+        fill(px, x + 1, y + 1, w - 2, h - 2, 255);
+    }
+
+    fn fields(px: &[u8]) -> usize {
+        let view = RawFrameView::new(W, H, px).unwrap();
+        find_control_rects(view)
+            .iter()
+            .filter(|r| is_drawn_field(view, r))
+            .count()
+    }
+
+    #[test]
+    fn a_small_empty_box_is_a_field_and_a_button_is_none() {
+        // the amount of a loan calculator: 67 by 17 px
+        let mut px = page(238);
+        outline(&mut px, 100, 40, 67, 17);
+        assert_eq!(fields(&px), 1);
+        // with a number typed at its left
+        fill(&mut px, 105, 45, 24, 8, 0);
+        assert_eq!(fields(&px), 1);
+        // a caption in the middle
+        let mut px = page(238);
+        outline(&mut px, 100, 40, 90, 28);
+        fill(&mut px, 125, 50, 40, 8, 0);
+        assert_eq!(fields(&px), 0);
+        // a list: its value at the left, its arrow at the right
+        let mut px = page(238);
+        outline(&mut px, 100, 40, 120, 28);
+        fill(&mut px, 108, 50, 40, 8, 0);
+        fill(&mut px, 206, 52, 6, 4, 0);
+        assert_eq!(fields(&px), 0);
+        // a unit at the right end, larger than an arrow
+        fill(&mut px, 191, 48, 24, 10, 0);
+        assert_eq!(fields(&px), 1);
+        // an empty square is a tick box
+        let mut px = page(238);
+        outline(&mut px, 100, 40, 17, 17);
+        assert_eq!(fields(&px), 0);
     }
 
     #[test]
