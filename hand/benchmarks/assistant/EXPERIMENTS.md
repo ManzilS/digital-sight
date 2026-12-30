@@ -2678,4 +2678,12 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - Change: in a run tied to one window, a click on that window's own X (right 55 pixels, top 34) is refused with the reason, unless the goal speaks of closing, quitting, minimising or maximising. In the agent and Cue.
 - Change: `select` takes an option read with a dash or dot at its end, only if no option has exactly the name, and only if one fits. On a text box it says to use `type`.
 - Not covered: Alt+F4, Ctrl+W, the X of the last tab.
-- Runs: `acts3` twice each with Mistral and MiniMax, for faults rather than a comparison. Result: not measured yet.
+- Runs: `acts3` twice each with Mistral and MiniMax, for faults rather than a comparison.
+- **Result (2026-12-30, commit 478068b):** no run broke off (before: 3 on that day). The refusal was never needed in these 44 tries, so that it works live is not shown, only by its test. `select` worked 17 of 21 times (before 14 of 28). Passed: Mistral 17 of 22 in 44.0 s, MiniMax 16 of 22 in 38.9 s (agent's own time, all tasks). In E119 with the moves on it was 16 in 37.8 s and 14 in 47.8 s: this much differs from round to round without a cause we know. The two shops account for 8 of the 11 failures. Kept.
+
+### Side by side with Skydive - preparation (2026-12-30)
+
+- What is known, from OpenAI's own pages: one model (GPT-6.1 Terra) fed with a live video of the whole desktop instead of single pictures; actions 17 times faster than their old computer use at the Default tier; safety checks that can stop an action before it happens; about 2 minutes per OSWorld 2.1 task against 11 before; no success rate published. Frame rate, resolution and how actions are given out are not published.
+- The free trial for Plus is one hour in all for us: it starts at first use and is filled up after seven days, and the offer ends on 2027-01-02, 10:00 PT.
+- `side_by_side.py` opens the same tasks in the same clean Firefox, records the main screen, times them by a key and judges them by the same checks. A person gives Skydive the task. Our own runs are recorded with `SIGHT_RECORD=on`. Only open sets are used, never a hidden one.
+- OpenAI's terms forbid using its output to develop competing models and taking its services apart. So: no training on these recordings, and no looking inside the app. What is measured is what anyone sees on the screen.

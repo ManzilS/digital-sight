@@ -6,11 +6,13 @@ picture of every step, and two limits that hold for every run: no consent is giv
 """
 from __future__ import annotations
 
+import os
 import pathlib
 import time
 
 import desktop_run as dr
 import pause_key
+from recorder import Recorder
 from sight_agent import run_goal
 
 
@@ -24,6 +26,8 @@ def run_task_product(wb, rig, model, task: dict, log, frames_dir: pathlib.Path, 
     start = time.time()
     frames_dir.mkdir(parents=True, exist_ok=True)
     proc, profile, hwnd = dr.open_firefox(task["page"])
+    video = Recorder(frames_dir / f"{task['id']}_t{trial}.mkv") if os.environ.get("SIGHT_RECORD") == "on" else None
+    filmed: dict = {}
     limits = wb.Progress(task["prompt"])
     seen = {"address": "", "paused": 0.0, "harness": 0.0, "agent": 0.0}
 
@@ -53,11 +57,14 @@ def run_task_product(wb, rig, model, task: dict, log, frames_dir: pathlib.Path, 
                        max_steps=task["steps"], max_tokens=model.max_tokens, window=dr.LIVE_WINDOW,
                        before_step=before_step, before_act=before_act)
         seen["agent"] = time.time() - began - seen["harness"]
+        filmed = {"video": video.path.name, "video_began": video.started(), "sent_at": began, "ended_at": time.time()} if video else {}
         actions, status = for_check(out["actions"]), out["status"]
         for a in out["actions"]:
             log(a)
     finally:
         time.sleep(0.5)
+        if video:
+            video.stop()
         gone = dr.browser_gone(proc, profile, hwnd)
         if gone:
             log({"browser_gone": gone})
@@ -67,6 +74,6 @@ def run_task_product(wb, rig, model, task: dict, log, frames_dir: pathlib.Path, 
         dr.close_firefox(proc, profile, hwnd)
     ok, detail = task["check"](final_state, actions)
     run = {"task": task["id"], "actions": actions, "pass": ok, "check": detail, "ended": status, "steps": len(actions),
-           "seconds": round(time.time() - start - seen["paused"], 1), "agent_seconds": round(seen["agent"], 1), "final_state": final_state}
+           "seconds": round(time.time() - start - seen["paused"], 1), "agent_seconds": round(seen["agent"], 1), "final_state": final_state, **filmed}
     log({"task": task["id"], "pass": ok, "check": detail, "ended": status})
     return run

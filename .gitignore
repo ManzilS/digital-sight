@@ -26,3 +26,7 @@ __pycache__/
 
 # assistant bench: per-step screenshots and scenes stay on the bench machine
 /hand/benchmarks/assistant/*/frames/
+
+# screen recordings: large, and they show the whole main screen
+*.mkv
+/hand/benchmarks/side_by_side/
