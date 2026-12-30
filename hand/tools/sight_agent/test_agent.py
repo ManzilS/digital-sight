@@ -123,6 +123,20 @@ class TestSightAgent(unittest.TestCase):
         st.observe_after_step(fp3)
         self.assertEqual(st.consecutive_failures, 0)
 
+    def test_a_step_that_was_never_sent_is_no_failed_approach(self):
+        st = StuckTracker()
+        for _ in range(12):
+            st.begin_step_result('click "Blue"', [{"status": "TargetLost", "detail": "'Blue' isn't on screen"}], "x")
+        self.assertIsNone(st.should_abort())
+        self.assertFalse(st.is_exhausted('click "Blue"')[0])
+
+    def test_seven_different_tries_are_not_yet_stuck(self):
+        st = StuckTracker()
+        for i in range(8):
+            self.assertIsNone(st.should_abort())
+            st.begin_step_result(f"way {i}", [{"status": "NoEffect", "detail": ""}], "x")
+        self.assertIsNotNone(st.should_abort())
+
     def test_risky_mode_self_piloting_recovery_budget(self):
         prompt = build_system_prompt("risky")
         self.assertIn("self-piloting RISKY mode", prompt)

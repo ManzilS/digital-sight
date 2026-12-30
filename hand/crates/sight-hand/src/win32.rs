@@ -163,6 +163,11 @@ fn vk_for(name: &str) -> Option<(u16, bool)> {
         "down" => (VK_DOWN, true),
         "left" => (VK_LEFT, true),
         "right" => (VK_RIGHT, true),
+        // the same keys on every layout (VK_OEM_PLUS and the like)
+        "plus" | "=" => (0xBB, false),
+        "," => (0xBC, false),
+        "-" => (0xBD, false),
+        "." => (0xBE, false),
         _ => {
             if let Some(n) = name.strip_prefix('f').and_then(|n| n.parse::<u16>().ok()) {
                 if (1..=24).contains(&n) {

@@ -33,6 +33,7 @@ from scene_text import select_and_format_scene  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from llm_providers import ProviderConfigError, resolve, response_text  # noqa: E402
+from progress import same_place_share  # noqa: E402
 
 NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -569,11 +570,12 @@ class StuckTracker:
     repeating exhausted approaches, and triggers graceful user notification when stuck."""
 
     MAX_FAILED_RETRIES = 2
-    MAX_CONSECUTIVE_FAILURES = 4
+    # With 4 the agent gave up in all ten tries that it failed, after 5 to 17 steps of 20 and more (E115)
+    MAX_CONSECUTIVE_FAILURES = 8
 
     def __init__(self, gate_mode: str = "strict") -> None:
         self.gate_mode = (gate_mode or "strict").lower()
-        self.max_consecutive_failures = 8 if self.gate_mode == "risky" else self.MAX_CONSECUTIVE_FAILURES
+        self.max_consecutive_failures = self.MAX_CONSECUTIVE_FAILURES
         self.max_exhausted_blocks = 4 if self.gate_mode == "risky" else 2
         self.recent: list[tuple[str, str, str, str]] = []
         self.failed_attempts: dict[str, dict[str, object]] = {}
@@ -618,6 +620,10 @@ class StuckTracker:
             (r for r in step_results if r.get("status") not in ("Done", "done", "NeedsUser")),
             None,
         )
+        if fail_res is not None and fail_res.get("status") in ("Stale", "TargetLost", "FrameUnstable"):
+            # nothing was sent: the screen moved between the look and the step. That says nothing about the approach (E116)
+            self._pending_step = None
+            return
         if fail_res is not None:
             st = str(fail_res.get("status") or "Error")
             det = str(fail_res.get("detail") or "").strip()
@@ -725,6 +731,34 @@ class StuckTracker:
         return ""
 
 
+def act_where_it_stands(observe, act, req: dict, res: dict, el: dict, els: list[dict], tries: int = 3) -> dict:
+    """A page that never stands still (an advert, a clock) outdates what was seen, and the hand sends nothing. Look again, and send
+    the same step while the page and the control are where they were. A list that moved on by a row is no such page."""
+    for _ in range(tries):
+        if res.get("status") not in ("Stale", "TargetLost"):
+            return res
+        obs = observe()
+        if not isinstance(obs, dict) or "revision" not in obs:
+            return res
+        now, _text = select_and_format_scene(obs, prev_obs=None)
+        still = min(same_place_share(els, now), same_place_share(now, els))
+        same = next((x for x in now if x.get("role") == el.get("role") and (x.get("label") or "") == (el.get("label") or "")
+                     and all(abs(x["bounds"][k] - el["bounds"][k]) <= 8 for k in ("x", "y", "width", "height"))), None)
+        # Never by its place alone when it has a name: the hand would not see that it says "Buy".
+        nameless = el.get("_synthetic") or not el.get("label")
+        if still < 0.6 or not same and not (nameless and still >= 0.9):
+            break
+        rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
+        place = same or el
+        target = ({"bounds": place["bounds"], "rev": rev, "any_frame": True} if nameless else
+                  {"id": same["id"], "label": same["label"], "role": same["role"], "bounds": same["bounds"], "region": same.get("region"), "rev": rev})
+        res = act({**req, "target": target})
+        res = res if isinstance(res, dict) else {"status": "Error", "detail": str(res)}
+    if res.get("status") in ("Stale", "TargetLost") and req.get("do") == "scroll" and el.get("_synthetic"):
+        res = act({k: v for k, v in req.items() if k != "target"})  # the page itself needs no place
+    return res
+
+
 def http_req(
     method: str,
     url: str,
@@ -814,12 +848,14 @@ def run_goal(
 
     try:
         for step in range(1, max_steps + 1):
+            looked = time.time()
             o_status, obs = http_req(
                 "GET", f"{eye_url.rstrip('/')}/sessions/{session_id}/observe", token=eye_token
             )
             if o_status != 200 or not isinstance(obs, dict) or "revision" not in obs:
                 raise RuntimeError(f"eye observe failed: HTTP {o_status} {str(obs)[:200]}")
 
+            look_s = round(time.time() - looked, 2)
             els, formatted = select_and_format_scene(obs, prev_obs=prev_obs)
             prev_obs = obs
             stop = before_step(step, obs, els) if before_step else None
@@ -968,11 +1004,17 @@ def run_goal(
                 elif act_kind == "scroll":
                     req["scroll"] = item.get("amount") or -5
 
+                sent_at = time.time()
                 refused = before_act(act_kind, el, els) if before_act else None
                 if refused:
                     res = {"status": "Rejected", "detail": refused}
                 else:
                     _, res = http_req("POST", f"{hand_url.rstrip('/')}/act", req, token=hand_token)
+                    if isinstance(res, dict) and el and res.get("status") in ("Stale", "TargetLost"):
+                        res = act_where_it_stands(
+                            lambda: http_req("GET", f"{eye_url.rstrip('/')}/sessions/{session_id}/observe", token=eye_token)[1],
+                            lambda r: http_req("POST", f"{hand_url.rstrip('/')}/act", r, token=hand_token)[1],
+                            req, res, el, els)
                 res = res if isinstance(res, dict) else {"status": "Error", "detail": str(res)}
                 st = res.get("status", "Error")
                 detail = (res.get("detail") or "")[:180]
@@ -994,6 +1036,8 @@ def run_goal(
                     "detail": detail,
                     "bypassed_gate": res.get("bypassed_gate"),
                     "llm_s": llm_s if b_idx == 0 else 0.0,
+                    "look_s": look_s if b_idx == 0 else 0.0,
+                    "act_s": round(time.time() - sent_at, 2),
                 })
                 print(f"  [step {step}.{b_idx}] {act_kind} {target_lbl!r} -> {st}", flush=True)
                 if st != "Done":

@@ -134,8 +134,17 @@ impl InputBackend for DryRun {
 
 /// Parses `"ctrl+shift+a"` into lowercase parts, with common aliases folded together.
 pub fn parse_combo(combo: &str) -> Result<Vec<String>, BackendError> {
-    let parts: Vec<String> = combo
+    // "ctrl++" is ctrl and the plus key
+    let (front, plus) = match combo.trim().strip_suffix('+') {
+        Some(front) if front.is_empty() || front.trim_end().ends_with('+') => {
+            (front.trim_end().trim_end_matches('+'), true)
+        }
+        _ => (combo, false),
+    };
+    let parts: Vec<String> = front
         .split('+')
+        .filter(|p| !(plus && front.is_empty() && p.is_empty()))
+        .chain(plus.then_some("plus"))
         .map(|p| p.trim().to_ascii_lowercase())
         .map(|p| match p.as_str() {
             "control" => "ctrl".to_string(),
@@ -143,6 +152,14 @@ pub fn parse_combo(combo: &str) -> Result<Vec<String>, BackendError> {
             "escape" => "esc".to_string(),
             "del" => "delete".to_string(),
             "option" => "alt".to_string(),
+            // the names models use, "page_down" also in our own prompt
+            "page_down" | "page down" | "pgdn" | "pgdown" => "pagedown".to_string(),
+            "page_up" | "page up" | "pgup" => "pageup".to_string(),
+            "arrowdown" | "arrow_down" => "down".to_string(),
+            "arrowup" | "arrow_up" => "up".to_string(),
+            "arrowleft" | "arrow_left" => "left".to_string(),
+            "arrowright" | "arrow_right" => "right".to_string(),
+            "minus" => "-".to_string(),
             "cmd" | "super" | "meta" => "win".to_string(),
             _ => p,
         })
@@ -151,4 +168,28 @@ pub fn parse_combo(combo: &str) -> Result<Vec<String>, BackendError> {
         return Err(BackendError(format!("can't read key combo '{combo}'")));
     }
     Ok(parts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_combo;
+
+    #[test]
+    fn the_names_models_use_for_keys_are_understood() {
+        for (said, meant) in [
+            ("page_down", vec!["pagedown"]),
+            ("PageUp", vec!["pageup"]),
+            ("shift+arrow_down", vec!["shift", "down"]),
+            ("ctrl+-", vec!["ctrl", "-"]),
+            ("ctrl++", vec!["ctrl", "plus"]),
+            ("ctrl + +", vec!["ctrl", "plus"]),
+            ("+", vec!["plus"]),
+            ("ctrl+a", vec!["ctrl", "a"]),
+        ] {
+            assert_eq!(parse_combo(said).unwrap(), meant, "{said}");
+        }
+        for broken in ["", "ctrl+", "+a"] {
+            assert!(parse_combo(broken).is_err(), "{broken}");
+        }
+    }
 }
