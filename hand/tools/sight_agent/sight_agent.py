@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT / "tools" / "agent_bench"))
 from scene_text import select_and_format_scene  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from llm_providers import ProviderConfigError, resolve, response_text  # noqa: E402
+from llm_providers import ProviderConfigError, resolve, response_text, response_usage, thinking_fields  # noqa: E402
 from progress import same_place_share  # noqa: E402
 
 NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -905,6 +905,7 @@ def run_goal(
                 "temperature": 0,
                 "max_tokens": max_tokens,
                 "stream": False,
+                **thinking_fields(llm.provider.name, model_id),
             }
             if use_schema:
                 body["response_format"] = {
@@ -924,6 +925,7 @@ def run_goal(
                 actions_log.append({"step": step, "error": last, "llm_s": llm_s})
                 continue
 
+            usage = response_usage(l_resp)
             raw_content = response_text(l_resp)
             reply = parse_reply(raw_content)
             if reply is None:
@@ -1049,6 +1051,7 @@ def run_goal(
                     "bypassed_gate": res.get("bypassed_gate"),
                     "llm_s": llm_s if b_idx == 0 else 0.0,
                     "look_s": look_s if b_idx == 0 else 0.0,
+                    "tokens": usage if b_idx == 0 else {},
                     "act_s": round(time.time() - sent_at, 2),
                 })
                 print(f"  [step {step}.{b_idx}] {act_kind} {target_lbl!r} -> {st}", flush=True)

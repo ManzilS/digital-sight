@@ -2628,3 +2628,15 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - On `acts3` 11 runs ended as "stuck" instead of 18; 13 ran out of steps instead of 11, so part of the gain is only a later end. gemma still ended 9 of its 16 failures as "stuck".
 - The vegetables shop failed all 6 tries again, the phones shop too (MiniMax had 2 of 2 there in E116).
 - Found on saved pictures of the vegetables shop: the bag that opens the cart has no name in the list, or is called "Home", and the minus and plus of the amount mostly have none. The models click the words "Items / Price" beside the bag, which do nothing. The eye's list of icons has neither a cart, a bag nor a minus. Next.
+
+### E118 - Where the time goes, and models that think less
+
+- Why: Nick wants it as fast as OpenAI's Skydive or faster. Speed comes before the names of filled boxes.
+- **Counted (E117, `acts3`, plain agent, 22 tries per model):** a task takes 81 s (Mistral), 116 s (MiniMax) and 110 s (gemma-4-e4b) on average. Of that the model has 55, 72 and 69 %, looking at the screen 2 %, clicking and typing 16, 13 and 11 %, and the rest 27, 13 and 18 %: Firefox starting and closing, saving pictures, and calls whose step was blocked. A task has 9 to 12 calls.
+- So cutting repeated looks, planned before, can save 2 % at most. It is dropped.
+- **What a reply is made of (cloud, streamed, one request at a time, saved screens of shops):** nearly all of it is waiting and hidden thinking; the first word of the answer comes at 1.95 of 2.08 s (Mistral) and 2.31 of 2.31 s (MiniMax). A shorter answer format halved the answer and saved nothing.
+- Mistral 5 Flash and MiniMax M3.1 Flash refuse to stop thinking and take "low". 6 screens, 3 times each, now / low: Mistral median 2.2 / 2.2 s, slowest 10.9 / 6.6 s, right first step 12 / 12 of 18; MiniMax 2.0 / 1.5 s, slowest 12.5 / 3.3 s, right 10 / 9.
+- DeepSeek V4.1 Flash and Qwen 3.8 27B do not think unless told how much, and "low" makes them begin: 1.8 to 2.4 s and 1.2 to 1.7 s. They must not get it. Qwen without it was the fastest of the four, 1.2 s, and right 15 of 18.
+- Few screens, one kind of page, first steps only: a hint, no result.
+- Change: `SIGHT_THINKING=low` asks for less thinking, only from the two models above. Off unless set. The tokens of every call are logged.
+- Runs: `acts3` as `--product`, one try per task and set, in turn low and as before, twice, for Mistral and MiniMax; Qwen 3.8 27B twice. Result: not measured yet.

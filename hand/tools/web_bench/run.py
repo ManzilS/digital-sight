@@ -376,7 +376,7 @@ class Rig:
 
 sys.path.insert(0, str(ROOT / "tools" / "sight_agent"))
 from ahead import ASK as ASK_AHEAD, Ahead, with_next  # noqa: E402, F401  (Ahead for desktop_run.py)
-from llm_providers import is_cloud_ref, resolve, response_text, response_usage, safe_filename  # noqa: E402
+from llm_providers import is_cloud_ref, resolve, response_text, response_usage, safe_filename, thinking_fields  # noqa: E402
 from plan import PLAN_SCHEMA, PLAN_SYSTEM, Plan  # noqa: E402, F401  (for desktop_run.py)
 from progress import (  # noqa: E402, F401  (for desktop_run.py)
     Progress,
@@ -490,6 +490,7 @@ class Model:
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
             "stream": False,
+            **thinking_fields(self.endpoint.provider.name, self.model_id),
         }
         if self.use_schema:
             body["response_format"] = {

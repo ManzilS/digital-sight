@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import re
 import shutil
 import socket
@@ -940,7 +941,7 @@ def main() -> None:
     finally:
         rig.stop()
         (out / "results.json").write_text(json.dumps(
-            {"set": args.set, "plan": args.planner or args.plan, "ahead": args.ahead, "product": args.product, "trials": args.trials, "commit": bench._git_commit(), "not_run": not_run, "results": results},
+            {"set": args.set, "plan": args.planner or args.plan, "ahead": args.ahead, "product": args.product, "thinking": os.environ.get("SIGHT_THINKING", ""), "trials": args.trials, "commit": bench._git_commit(), "not_run": not_run, "results": results},
             indent=1), encoding="utf-8")
 
 

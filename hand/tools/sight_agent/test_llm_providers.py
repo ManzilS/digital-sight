@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 import unittest
+import unittest.mock
 from pathlib import Path
 from unittest import mock
 
@@ -209,6 +210,24 @@ class TestCueCloudRouting(unittest.TestCase):
 
             llm.chat_completions({"model": "m1", "messages": []})
             self.assertIsNone(self.fake.requests[-1]["auth"])  # local: no key
+
+
+class ThinkLess(unittest.TestCase):
+    def fields(self, setting: str, provider: str, model: str) -> dict:
+        with unittest.mock.patch.dict(os.environ, {"SIGHT_THINKING": setting}):
+            return lp.thinking_fields(provider, model)
+
+    def test_only_when_asked_and_only_for_models_that_think_first(self):
+        low = {"reasoning_effort": "low"}
+        self.assertEqual(self.fields("low", "nanogpt", "minimax/minimax-m3.1-flash"), low)
+        self.assertEqual(self.fields("low", "nanogpt", "mistralai/mistral-5-flash"), low)
+        self.assertEqual(self.fields("", "nanogpt", "minimax/minimax-m3.1-flash"), {})
+        self.assertEqual(self.fields("low", "nanogpt", "qwen/qwen3.8-27b"), {})  # it would begin to think
+        self.assertEqual(self.fields("low", "local", "google/gemma-4-e4b"), {})
+
+    def test_the_tokens_it_thought_are_counted(self):
+        usage = {"completion_tokens": 90, "completion_tokens_details": {"reasoning_tokens": 40}}
+        self.assertEqual(lp.response_usage({"usage": usage})["reasoning_tokens"], 40)
 
 
 if __name__ == "__main__":

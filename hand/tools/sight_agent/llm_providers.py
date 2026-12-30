@@ -243,10 +243,24 @@ def response_text(resp: Any) -> str:
         return ""
 
 
+# Cloud models that think before every answer and cannot be told not to, only to do it less. A model that answers at
+# once must not be in here: told "low", DeepSeek V4.1 Flash and Qwen 3.8 27B begin to think and get slower (E118).
+THINKS_FIRST = ("mistralai/mistral-5-flash", "minimax/minimax-m3.1-flash")
+
+
+def thinking_fields(provider: str, model_id: str) -> dict[str, str]:
+    """What to add to a request so that the model thinks less; only with SIGHT_THINKING=low."""
+    low = os.environ.get("SIGHT_THINKING", "").strip().lower() == "low"
+    return {"reasoning_effort": "low"} if low and provider == "nanogpt" and model_id in THINKS_FIRST else {}
+
+
 def response_usage(resp: Any) -> dict[str, Any]:
     """Token counts (and OpenRouter's cost in USD, when reported) from a chat completion."""
     usage = resp.get("usage") if isinstance(resp, dict) else None
     if not isinstance(usage, dict):
         return {}
     out = {k: usage[k] for k in ("prompt_tokens", "completion_tokens", "total_tokens", "cost") if k in usage}
+    thought = usage.get("reasoning_tokens") or (usage.get("completion_tokens_details") or {}).get("reasoning_tokens")
+    if thought:
+        out["reasoning_tokens"] = thought
     return out
