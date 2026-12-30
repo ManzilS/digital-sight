@@ -62,46 +62,99 @@ impl ControlRect {
     }
 }
 
-/// A drawn outline to type in: empty, or with words that begin at its left side and leave room behind
-/// them. A button's caption stands in the middle, a list has its arrow at the right, and a row of a
-/// table or a card has a frame of its own colour or is higher.
-pub(crate) fn is_drawn_field(frame: RawFrameView<'_>, r: &ControlRect) -> bool {
+/// What a drawn box is, going by what stands in it and where.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Drawn {
+    /// Empty, or with words that begin at its left side and leave room behind them.
+    Field,
+    /// A small arrow at its right end, with a value at the left or none yet.
+    List,
+}
+
+/// A box to type in or a closed list. A button's caption stands in the middle; a row of a table or a
+/// card has a frame of its own colour or is higher.
+pub(crate) fn drawn_as(frame: RawFrameView<'_>, r: &ControlRect) -> Option<Drawn> {
     const IN: i32 = 4;
     const INK: i32 = 40;
     let b = r.bounds;
     let (x, y, w, h) = (b.x as i32, b.y as i32, b.width as i32, b.height as i32);
     if !(15..=58).contains(&h) || w < 34 || w * 10 < h * 14 {
-        return false;
+        return None;
     }
     let px = Pixels(frame);
     let paper = [r.inside[0] as i32, r.inside[1] as i32, r.inside[2] as i32];
     // Without an outline it is a soft grey box, a little off the page's own colour.
+    let mut list_only = false;
     if r.filled {
         let page = px.at((x - 3).max(0), y + h / 2);
         let tint = paper.iter().max().unwrap_or(&0) - paper.iter().min().unwrap_or(&0);
-        if w < 100 || h < 20 || tint > 14 || diff(page, paper) > 40 {
-            return false;
+        if w < 100 || h < 20 || tint > 14 {
+            return None;
         }
+        list_only = diff(page, paper) > 40;
     }
-    let inked: Vec<bool> = (x + IN..x + w - IN)
-        .map(|xx| (y + IN..y + h - IN).any(|yy| diff(px.at(xx, yy), paper) > INK))
+    let is_ink = |i: usize, yy: i32| diff(px.at(x + IN + i as i32, yy), paper) > INK;
+    let lines = y + IN..y + h - IN;
+    let inked: Vec<bool> = (0..(w - 2 * IN).max(0) as usize)
+        .map(|i| lines.clone().any(|yy| is_ink(i, yy)))
         .collect();
     let n = inked.len();
     // nothing in it, or a lone caret
     if inked.iter().filter(|&&i| i).count() <= 2 {
-        return true;
+        return (!list_only).then_some(Drawn::Field);
     }
     let first = inked.iter().position(|&i| i).unwrap_or(0);
     let last = inked.iter().rposition(|&i| i).unwrap_or(0);
+    // The sign at the right end: from the last gap of four empty columns on.
+    let from = (first..last)
+        .rev()
+        .find(|&i| i + 1 >= 4 && i >= first + 3 && !(i - 3..=i).any(|k| inked[k]))
+        .map_or(first, |i| i + 1);
+    let rows: Vec<i32> = lines
+        .clone()
+        .filter(|&yy| (from..=last).any(|i| is_ink(i, yy)))
+        .collect();
+    let tall = match (rows.first(), rows.last()) {
+        (Some(a), Some(b)) => b - a + 1,
+        _ => 0,
+    };
+    let wide = (last + 1 - from) as i32;
+    let end = (n - 1 - last) as i32;
+    let middle = rows
+        .first()
+        .map_or(0, |a| (2 * a + tall - 2 * y - h).abs() / 2);
+    let alone = from == first && first as i32 >= w / 2;
+    let value_at_left = from > first && first as i32 + IN <= 22;
+    if (5..=14).contains(&wide)
+        && (3..=9).contains(&tall)
+        && wide > tall
+        && end <= 22
+        && middle <= 4
+        && (alone || value_at_left)
+        && points_down(
+            &(from..=last)
+                .map(|i| {
+                    rows.iter()
+                        .filter(|&&yy| is_ink(i, yy))
+                        .map(|yy| yy - rows[0])
+                        .max()
+                        .unwrap_or(-1)
+                })
+                .collect::<Vec<_>>(),
+        )
+    {
+        return Some(Drawn::List);
+    }
+    if list_only {
+        return None;
+    }
     if first as i32 + IN > 18 || w < 60 {
-        return false;
+        return None;
     }
-    let room = (n - 1 - last) as i32;
-    if room >= (w * 15 / 100).max(first as i32 * 2 + 8) {
-        return true;
+    if end >= (w * 15 / 100).max(first as i32 * 2 + 8) {
+        return Some(Drawn::Field);
     }
-    // Something stands at the right end too: a magnifying glass or a unit ("base 10") in a field, but
-    // the arrow of a list is small.
+    // Something stands at the right end too: a magnifying glass or a unit ("base 10") in a field.
     let (mut gap, mut from, mut run) = (0, 0, 0);
     for (i, &ink) in inked.iter().enumerate().skip(first) {
         run = if ink { 0 } else { run + 1 };
@@ -110,13 +163,54 @@ pub(crate) fn is_drawn_field(frame: RawFrameView<'_>, r: &ControlRect) -> bool {
         }
     }
     if from >= n || gap < (w * 35 / 100).max(24) {
-        return false;
+        return None;
     }
-    let rows = (y + IN..y + h - IN)
-        .filter(|&yy| (from..=last).any(|i| diff(px.at(x + IN + i as i32, yy), paper) > INK))
+    let rows = lines
+        .filter(|&yy| (from..=last).any(|i| is_ink(i, yy)))
         .count();
     let wide = last + 1 - from;
-    !r.filled && (wide >= 24 && rows >= 8 || wide >= 12 && rows >= 13)
+    (!r.filled && (wide >= 24 && rows >= 8 || wide >= 12 && rows >= 13)).then_some(Drawn::Field)
+}
+
+/// A field and the list of its units often stand in one outline with a line between them: two boxes.
+pub(crate) fn split_at_line(frame: RawFrameView<'_>, r: &ControlRect) -> Option<[ControlRect; 2]> {
+    let b = r.bounds;
+    let (x, y, w, h) = (b.x as i32, b.y as i32, b.width as i32, b.height as i32);
+    if r.filled || !(20..=58).contains(&h) || w < 100 {
+        return None;
+    }
+    let px = Pixels(frame);
+    let is_line = |xx: i32| {
+        (y + 3..y + h - 3).all(|yy| {
+            diff(px.at(xx, yy), px.at(xx - 2, yy)) >= 8
+                && diff(px.at(xx, yy), px.at(xx + 2, yy)) >= 8
+                && diff(px.at(xx, yy), px.at(xx, y + h / 2)) <= 6
+        })
+    };
+    let lines: Vec<i32> = (x + 34..x + w - 34).filter(|&xx| is_line(xx)).collect();
+    let (&at, &end) = (lines.first()?, lines.last()?);
+    if end - at > 2 {
+        return None; // several lines: a row of a table
+    }
+    let part = |from: i32, to: i32| {
+        let c = px.at(from + 5, y + 5);
+        Some(ControlRect {
+            bounds: BoundingBox::new(from as f32, b.y, (to - from) as f32, b.height).ok()?,
+            filled: false,
+            inside: [c[0] as u8, c[1] as u8, c[2] as u8],
+        })
+    };
+    Some([part(x, at)?, part(at, x + w)?])
+}
+
+/// The lowest ink of each column goes down to the middle and up again: "v", not "^" or a dash.
+fn points_down(lowest: &[i32]) -> bool {
+    let n = lowest.len();
+    if n < 5 {
+        return false;
+    }
+    let mid = lowest[n / 2 - 1..=n / 2].iter().max().copied().unwrap_or(0);
+    mid >= lowest[0] + 2 && mid >= lowest[n - 1] + 2
 }
 
 /// Nothing but its first line is in the outline `(l, y)..(r, y2)`. The grip in its lower right corner,
@@ -338,8 +432,53 @@ mod tests {
         let view = RawFrameView::new(W, H, px).unwrap();
         find_control_rects(view)
             .iter()
-            .filter(|r| is_drawn_field(view, r))
+            .filter(|r| drawn_as(view, r) == Some(Drawn::Field))
             .count()
+    }
+
+    fn arrow(px: &mut [u8], x: u32, y: u32, down: bool) {
+        for i in 0..5 {
+            let yy = if down { y + i } else { y + 4 - i };
+            fill(px, x + i, yy, 2, 1, 0);
+            fill(px, x + 9 - i, yy, 2, 1, 0);
+        }
+    }
+
+    #[test]
+    fn a_box_with_an_arrow_down_at_its_end_is_a_list() {
+        let is = |px: &[u8]| {
+            let view = RawFrameView::new(W, H, px).unwrap();
+            find_control_rects(view)
+                .iter()
+                .find_map(|r| drawn_as(view, r))
+        };
+        // no value yet, soft grey without an outline
+        let mut px = page(255);
+        fill(&mut px, 20, 40, 151, 40, 235);
+        arrow(&mut px, 152, 58, true);
+        assert_eq!(is(&px), Some(Drawn::List));
+        // with a value
+        fill(&mut px, 30, 54, 40, 10, 0);
+        assert_eq!(is(&px), Some(Drawn::List));
+        // the arrow up closes something that is open
+        let mut px = page(255);
+        fill(&mut px, 20, 40, 151, 40, 235);
+        arrow(&mut px, 152, 58, false);
+        assert_ne!(is(&px), Some(Drawn::List));
+    }
+
+    #[test]
+    fn a_field_and_its_units_in_one_outline_are_two() {
+        let mut px = page(238);
+        outline(&mut px, 20, 40, 200, 36);
+        fill(&mut px, 150, 41, 1, 34, 200);
+        fill(&mut px, 160, 53, 8, 10, 0);
+        arrow(&mut px, 198, 56, true);
+        let view = RawFrameView::new(W, H, &px).unwrap();
+        let whole = find_control_rects(view)[0];
+        let [a, b] = split_at_line(view, &whole).unwrap();
+        assert_eq!(drawn_as(view, &a), Some(Drawn::Field));
+        assert_eq!(drawn_as(view, &b), Some(Drawn::List));
     }
 
     #[test]

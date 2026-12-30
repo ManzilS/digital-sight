@@ -1991,8 +1991,9 @@ def test_buttons_of_the_same_name_are_told_apart_by_what_stands_above():
         page += [el("TextLabel", price, x, 300), el("TextLabel", name, x, 335), el("Button", "Add to cart", x, 370), el("Button", "+ View Product", x, 430)]
     of = owners(page)
     assert of[3] == "Blue Top" and of[7] == "Men Tshirt" and of[11] == "Sleeveless Dress"
-    said = Progress("Add the Men Tshirt to the cart.").look(page)[0]
-    assert "[7] 'Add to cart' of 'Men Tshirt'" in said
+    from scene_text import select_and_format_scene
+    text = select_and_format_scene({"elements": page})[1]
+    assert """Button "Add to cart", for 'Men Tshirt'""" in text
     assert not owners([el("Button", "Edit", 300, 300), el("Button", "Edit", 500, 300)])
 
 

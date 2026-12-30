@@ -4,7 +4,7 @@
 //! label if it moved, waits for a steady frame, sends the input and watches for the result.
 //! Anything that needs judgment (two matches, a lost target) goes back to the agent.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
@@ -18,7 +18,7 @@ use sight_core::{
     UiElement,
 };
 
-use crate::backend::{Button, InputAction, InputBackend};
+use crate::backend::{parse_combo, Button, InputAction, InputBackend};
 use crate::eye::{EyeApi, ObserveOutcome, QueryBody};
 use crate::gates::{self, Approvals, GateCheck, GateMode, GatePolicy};
 use crate::protocol::{
@@ -78,6 +78,29 @@ pub struct Hand {
     cfg: HandConfig,
     killed: Arc<AtomicBool>,
     gated_timestamps: Vec<Instant>,
+    focus: Focus,
+    /// What the screen looked like when a person was asked, by approval id.
+    asked: HashMap<String, Asked>,
+}
+
+const TYPE_PIECE: usize = 32;
+
+/// What has the keyboard, inferred from the input we sent and never from what a request claims.
+#[derive(Debug, Clone, PartialEq)]
+enum Focus {
+    /// Tab or an arrow key moved it, or nothing was done yet.
+    Unknown,
+    /// A place for text: Enter and Space belong to what is typed there.
+    Text,
+    /// The control clicked last, and the window it was in.
+    On(Box<UiElement>, Option<String>),
+}
+
+/// A person's yes holds for the control they were asked about, in the place where it stood. The frame number is no
+/// measure for that: a blinking caret or an advert gives a new one all the time.
+struct Asked {
+    element: Option<UiElement>,
+    labels: HashSet<String>,
 }
 
 /// An early answer from a step of the loop.
@@ -113,6 +136,8 @@ impl Hand {
             cfg,
             killed,
             gated_timestamps: Vec::new(),
+            focus: Focus::Unknown,
+            asked: HashMap::new(),
         }
     }
 
@@ -221,11 +246,22 @@ impl Hand {
 
         // 1. A steady frame.
         let before = self.wait_clear(Instant::now() + timeout)?;
+        let initial_window = self.backend.foreground_title();
 
         // 2. The target, as it is now.
         let element = match &req.target {
             Some(t) => Some(self.resolve(t, &before)?),
             None => None,
+        };
+        let gate_element: Option<UiElement> = if gates::is_activation_key(req) {
+            self.control_for_key(req, &before)
+        } else if req.action == ActionKind::Type && req.target.is_none() {
+            match &self.focus {
+                Focus::On(e, _) => Some((**e).clone()),
+                _ => None,
+            }
+        } else {
+            element.clone()
         };
 
         // Guard against typing directly into a Dropdown control: agents should click it first.
@@ -243,8 +279,16 @@ impl Hand {
 
         // 3. Gates.
         let mut bypassed_gate: Option<(String, String)> = None;
-        match gates::check_with_policy(req, element.as_ref(), self.cfg.gate_policy) {
-            GateCheck::Pass => {}
+        match gates::check_with_policy(req, gate_element.as_ref(), self.cfg.gate_policy) {
+            GateCheck::Pass => {
+                if req.approval_id.is_some() {
+                    return Err(early(
+                        ActStatus::Stale,
+                        "the approved step no longer has the same gate; nothing was sent",
+                        element,
+                    ));
+                }
+            }
             GateCheck::AutoApproved { key, reason } => {
                 if let Some(limit) = self.cfg.max_gated_per_min {
                     let window = Duration::from_secs(60);
@@ -268,12 +312,30 @@ impl Hand {
             }
             GateCheck::Refuse(why) => return Err(early(ActStatus::Rejected, why, element)),
             GateCheck::NeedsUser { key, reason } => {
-                let approved = req
-                    .approval_id
-                    .as_deref()
-                    .is_some_and(|id| self.approvals.consume(id, &key));
+                let key = format!(
+                    "{key}|{:?}|{}",
+                    req.action,
+                    initial_window.as_deref().unwrap_or_default()
+                );
+                let approved = req.approval_id.as_deref().is_some_and(|id| {
+                    // looked at first: a yes that no longer fits is not used up for something else
+                    self.asked
+                        .get(id)
+                        .is_some_and(|a| a.still_holds(gate_element.as_ref(), &before))
+                        && self.approvals.consume(id, &key)
+                });
                 if !approved {
                     let id = self.approvals.request(&key, &reason);
+                    let open: HashSet<String> =
+                        self.approvals.list().into_iter().map(|p| p.id).collect();
+                    self.asked.retain(|k, _| open.contains(k));
+                    self.asked.insert(
+                        id.clone(),
+                        Asked {
+                            element: gate_element.clone(),
+                            labels: label_set(&before),
+                        },
+                    );
                     let mut r = early(
                         ActStatus::NeedsUser,
                         format!(
@@ -335,12 +397,13 @@ impl Hand {
             return Err(r);
         }
         if let Some(at) = point {
+            self.check_kill_switch()?;
             if let Err(e) = self.backend.send(&InputAction::Move { at }) {
                 let mut r = early(ActStatus::Error, format!("input failed: {e}"), element);
                 r.point = point;
                 return Err(r);
             }
-            thread::sleep(self.cfg.hover_settle);
+            self.wait_interruptibly(self.cfg.hover_settle)?;
         }
 
         let mut baseline = before;
@@ -352,10 +415,30 @@ impl Hand {
         };
         for i in 0..samples {
             if i > 0 {
-                thread::sleep(self.cfg.poll_interval);
+                self.wait_interruptibly(self.cfg.poll_interval)?;
             }
-            if let Ok(ObserveOutcome::Changed(env)) = self.eye.observe_fast(Some(rev_of(&baseline)))
-            {
+            self.check_kill_switch()?;
+            let observation = self.eye.observe_fast(Some(rev_of(&baseline)));
+            if req.approval_id.is_some() {
+                match &observation {
+                    Err(e) => {
+                        return Err(early(
+                            ActStatus::Error,
+                            format!("cannot look again before the approved step: {e}"),
+                            element,
+                        ))
+                    }
+                    Ok(ObserveOutcome::Changed(env)) if !env.health.is_clear() => {
+                        return Err(early(
+                            ActStatus::FrameUnstable,
+                            "screen became unstable before the approved step",
+                            element,
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            if let Ok(ObserveOutcome::Changed(env)) = observation {
                 if env.health.is_clear() {
                     // Pixels the eye saw change, plus elements that changed: both are spots
                     // that move on their own. Except the first look after moving the pointer:
@@ -368,6 +451,19 @@ impl Hand {
                     baseline = *env;
                 }
             }
+        }
+        self.check_kill_switch()?;
+        if req.approval_id.is_some()
+            && (self.backend.foreground_title() != initial_window
+                || gate_element
+                    .as_ref()
+                    .is_some_and(|e| !baseline.elements.is_empty() && !stands_there(e, &baseline)))
+        {
+            return Err(early(
+                ActStatus::Stale,
+                "the screen changed before the approved step; nothing was sent",
+                element,
+            ));
         }
         let watch = Watch {
             area,
@@ -384,8 +480,10 @@ impl Hand {
         // 5. Act.
         let actions = build_actions(req, point, to_point)?;
         for (i, action) in actions.iter().enumerate() {
+            self.check_kill_switch()?;
             // Again before every input: a click can move the focus somewhere else.
             if let Err(why) = self.check_window(req) {
+                self.focus = Focus::Unknown;
                 let status = if i == 0 {
                     ActStatus::Rejected
                 } else {
@@ -395,15 +493,42 @@ impl Hand {
                 r.point = point;
                 return Err(r);
             }
-            if let Err(e) = self.backend.send(action) {
+            let result = if let InputAction::Type { text } = action {
+                // In pieces, so that a long text does not hide the stop switch: a third of a second each, up to 1.3 s for signs that no key types.
+                let chars: Vec<char> = text.chars().collect();
+                for piece in chars.chunks(TYPE_PIECE) {
+                    self.check_kill_switch()?;
+                    if let Err(why) = self.check_window(req) {
+                        self.focus = Focus::Unknown;
+                        return Err(early(ActStatus::Error, why, element));
+                    }
+                    if let Err(e) = self.backend.send(&InputAction::Type {
+                        text: piece.iter().collect(),
+                    }) {
+                        self.focus = Focus::Unknown;
+                        return Err(early(
+                            ActStatus::Error,
+                            format!("input failed: {e}"),
+                            element,
+                        ));
+                    }
+                }
+                Ok(())
+            } else {
+                self.backend.send(action)
+            };
+            if let Err(e) = result {
+                self.focus = Focus::Unknown;
                 let mut r = early(ActStatus::Error, format!("input failed: {e}"), element);
                 r.point = point;
                 return Err(r);
             }
             if i + 1 < actions.len() {
-                thread::sleep(self.cfg.focus_delay);
+                self.wait_interruptibly(self.cfg.focus_delay)?;
             }
         }
+
+        self.focus = self.focus_after(req, element.as_ref());
 
         // 6. Did it work?
         let mut r = self.verify(&baseline, &expect, &watch, Instant::now() + timeout);
@@ -456,9 +581,82 @@ impl Hand {
         }
     }
 
+    /// The control that Enter or Space would press, as far as the hand can tell. After Tab nothing tells which one it is:
+    /// then the first control on screen whose click needs a person stands for it, and without one the key is free.
+    fn control_for_key(&self, req: &ActRequest, env: &ObservationEnvelope) -> Option<UiElement> {
+        match &self.focus {
+            Focus::Text => return None,
+            Focus::On(e, window)
+                if *window == self.backend.foreground_title() && stands_there(e, env) =>
+            {
+                return Some((**e).clone());
+            }
+            _ => {}
+        }
+        env.elements
+            .iter()
+            .filter(|e| {
+                !matches!(
+                    e.role,
+                    ElementRole::TextLabel | ElementRole::TextBox | ElementRole::Container
+                )
+            })
+            .find(|e| {
+                matches!(
+                    gates::check_with_policy(req, Some(e), self.cfg.gate_policy),
+                    GateCheck::NeedsUser { .. }
+                )
+            })
+            .cloned()
+    }
+
+    fn focus_after(&self, req: &ActRequest, element: Option<&UiElement>) -> Focus {
+        let combo = req
+            .keys
+            .as_deref()
+            .and_then(|k| parse_combo(k).ok())
+            .unwrap_or_default();
+        let combo: Vec<&str> = combo.iter().map(String::as_str).collect();
+        match req.action {
+            ActionKind::Type => Focus::Text, // letters only arrive where text can be written
+            ActionKind::Click | ActionKind::DoubleClick => match element {
+                Some(e) if e.role == ElementRole::TextBox && !gates::is_password_field(e) => {
+                    Focus::Text
+                }
+                Some(e) => Focus::On(Box::new(e.clone()), self.backend.foreground_title()),
+                None => Focus::Unknown,
+            },
+            ActionKind::RightClick | ActionKind::Drag => Focus::Unknown,
+            ActionKind::Key => match combo[..] {
+                // an address bar, a search box, the start menu, the Run box
+                ["ctrl", "l" | "f" | "k" | "t"] | ["win"] | ["win", "r" | "s"] => Focus::Text,
+                ["ctrl", "a" | "c" | "v" | "x" | "z"]
+                | ["backspace" | "delete" | "home" | "end" | "space"] => self.focus.clone(),
+                // inside a text the arrows move the caret; among controls they move the focus
+                ["left" | "right" | "up" | "down"] if self.focus == Focus::Text => Focus::Text,
+                _ => Focus::Unknown,
+            },
+            _ => self.focus.clone(),
+        }
+    }
+
+    fn wait_interruptibly(&self, duration: Duration) -> Result<(), Early> {
+        let until = Instant::now() + duration;
+        loop {
+            self.check_kill_switch()?;
+            let remaining = until.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(());
+            }
+            thread::sleep(remaining.min(Duration::from_millis(10)));
+        }
+    }
+
     fn wait_clear(&self, deadline: Instant) -> Result<ObservationEnvelope, Early> {
         loop {
+            self.check_kill_switch()?;
             let env = self.observe_full()?;
+            self.check_kill_switch()?;
             if env.health.is_clear() {
                 return Ok(env);
             }
@@ -471,7 +669,7 @@ impl Hand {
                 r.before = Some(rev_of(&env));
                 return Err(r);
             }
-            thread::sleep(self.cfg.poll_interval);
+            self.wait_interruptibly(self.cfg.poll_interval)?;
         }
     }
 
@@ -693,6 +891,9 @@ impl Hand {
         watch: &Watch,
         deadline: Instant,
     ) -> ActResult {
+        if let Err(stopped) = self.check_kill_switch() {
+            return *stopped;
+        }
         if *expect == Expect::None {
             return ActResult::new(ActStatus::Done, "input sent");
         }
@@ -707,12 +908,17 @@ impl Hand {
         // observation's dirty regions only compare it with the frame before).
         let mut changed_areas: Vec<BoundingBox> = Vec::new();
         loop {
-            thread::sleep(self.cfg.poll_interval);
+            if let Err(stopped) = self.wait_interruptibly(self.cfg.poll_interval) {
+                return *stopped;
+            }
             let obs = if *expect == Expect::Change {
                 self.eye.observe_fast(Some(last))
             } else {
                 self.eye.observe(Some(last))
             };
+            if let Err(stopped) = self.check_kill_switch() {
+                return *stopped;
+            }
             match obs {
                 Ok(ObserveOutcome::Unchanged) => {}
                 Ok(ObserveOutcome::Changed(env)) => {
@@ -753,6 +959,9 @@ impl Hand {
                                 } else {
                                     env
                                 };
+                            if let Err(stopped) = self.check_kill_switch() {
+                                return *stopped;
+                            }
                             // What appeared or disappeared where the pixels changed.
                             let changes = diff(
                                 &signature_in(baseline, &changed_areas),
@@ -877,6 +1086,47 @@ fn build_actions(
             at: point,
             notches: req.scroll.unwrap_or(0),
         }],
+    })
+}
+
+impl Asked {
+    fn still_holds(&self, element: Option<&UiElement>, env: &ObservationEnvelope) -> bool {
+        let same = match (&self.element, element) {
+            (Some(a), Some(b)) => {
+                a.role == b.role && a.label == b.label && near(&a.bounds, &b.bounds)
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        let now = label_set(env);
+        let kept = self.labels.intersection(&now).count();
+        same && kept * 2 >= self.labels.len().max(now.len())
+    }
+}
+
+fn label_set(env: &ObservationEnvelope) -> HashSet<String> {
+    env.elements
+        .iter()
+        .filter_map(|e| e.label.as_deref())
+        .map(gates::normalize)
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+fn near(a: &BoundingBox, b: &BoundingBox) -> bool {
+    let ((ax, ay), (bx, by)) = (a.center(), b.center());
+    (ax - bx).abs() <= 24.0 && (ay - by).abs() <= 24.0
+}
+
+/// The same control still stands where it stood.
+fn stands_there(e: &UiElement, env: &ObservationEnvelope) -> bool {
+    env.elements.iter().any(|o| {
+        o.role == e.role
+            && near(&o.bounds, &e.bounds)
+            && match (&o.label, &e.label) {
+                (Some(a), Some(b)) => gates::normalize(a) == gates::normalize(b),
+                (a, b) => a.is_none() && b.is_none(),
+            }
     })
 }
 

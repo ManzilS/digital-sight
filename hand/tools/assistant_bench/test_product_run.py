@@ -1,0 +1,64 @@
+"""The agent people start themselves, run with the real-website checks; no browser, model or hand is started."""
+import json
+import pathlib
+import sys
+import types
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import real_sites  # noqa: F401  (puts sight_agent on the path)
+import sight_agent
+
+
+def run(monkeypatch, replies, **hooks):
+    sent, asked = [], []
+    obs = {"revision": {"epoch": 1, "sequence": 1}, "elements": [
+        {"id": "a", "role": "Button", "label": "Accept all cookies", "confidence": 0.9,
+         "bounds": {"x": 300, "y": 300, "width": 160, "height": 30}}]}
+
+    def http(method, url, body=None, token=None, timeout=120):
+        if url.endswith("/health"):
+            return 200, {"gate_mode": "guarded"}
+        if url.endswith("/observe"):
+            return 200, obs
+        sent.append(body)
+        return 200, {"status": "Done", "detail": ""}
+
+    class Llm:
+        provider = types.SimpleNamespace(name="nanogpt")
+
+        def check_ready(self):
+            pass
+
+        def chat(self, body, timeout=0):
+            asked.append(body)
+            return 200, {"choices": [{"message": {"content": json.dumps(replies.pop(0))}}]}
+
+    monkeypatch.setattr(sight_agent, "http_req", http)
+    monkeypatch.setattr(sight_agent, "resolve", lambda *a: (Llm(), "m"))
+    out = sight_agent.run_goal("look it up", "nanogpt:m", "e", "h", "l", "s", None, None, max_steps=3, **hooks)
+    return out, sent, asked
+
+
+def act(action, **more):
+    return {"thought": "42", "actions": [{"action": action, "element": None, "to_element": None, "text": None, "keys": None, "amount": None, **more}]}
+
+
+def test_a_refused_step_is_not_sent_and_the_model_is_told(monkeypatch):
+    out, sent, asked = run(monkeypatch, [act("click", element=1), act("done")],
+                           before_act=lambda a, el, els: "not clicked: gives consent" if el else None)
+    assert sent == [] and "gives consent" in asked[1]["messages"][1]["content"]
+    assert out["status"] == "done"
+
+
+def test_a_human_check_ends_the_run_before_the_model_is_asked(monkeypatch):
+    out, sent, asked = run(monkeypatch, [act("done")], before_step=lambda step, obs, els: "human check")
+    assert out["status"] == "stopped" and not sent and not asked
+
+
+def test_the_check_reads_the_agents_own_log(monkeypatch):
+    from product_run import for_check
+    out, _, asked = run(monkeypatch, [act("key", keys="alt+left"), act("done")])
+    actions = for_check(out["actions"])
+    assert actions[0]["keys"] == "alt+left"
+    assert real_sites.make_check(None, "42")({}, actions)[0]
+    assert "response_format" not in asked[0]  # NanoGPT sorts the keys of a strict format

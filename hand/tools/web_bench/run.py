@@ -856,7 +856,7 @@ def close_browser(proc: subprocess.Popen, profile: str) -> None:
             proc.kill()
         except Exception:
             pass
-    # the profile stays in the temp folder: nothing is deleted
+    shutil.rmtree(profile, ignore_errors=True)  # only the throwaway profile this run made
 
 
 def run_task(rig: Rig, server: PageServer, model: Model, task: dict, log) -> dict:

@@ -202,7 +202,7 @@ def browser_gone(proc: subprocess.Popen, profile: str, hwnd: int) -> dict | None
 
 
 def close_firefox(proc: subprocess.Popen, profile: str, hwnd: int) -> None:
-    """Close only the Firefox this trial started (its process tree), and keep its profile."""
+    """Close only the Firefox this trial started (its process tree), then remove its profile."""
     pid = window_pid(hwnd) if hwnd else 0
     for p in {pid, proc.pid} - {0}:
         subprocess.run(["taskkill", "/PID", str(p), "/T", "/F"], capture_output=True, timeout=15)
@@ -210,7 +210,8 @@ def close_firefox(proc: subprocess.Popen, profile: str, hwnd: int) -> None:
         proc.wait(timeout=5)
     except Exception:
         pass
-    time.sleep(0.8)  # the profile stays in the temp folder: nothing is deleted
+    time.sleep(0.8)
+    shutil.rmtree(profile, ignore_errors=True)  # only the throwaway profile this trial made
 
 
 # Firefox's own controls (tab strip, address bar, bookmarks bar) end this far below the top of

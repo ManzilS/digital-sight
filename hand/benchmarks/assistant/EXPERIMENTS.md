@@ -2573,7 +2573,10 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - Side effect: text boxes where the page has none rose from 99 to 117 and from 67 to 80. The ones looked at were mostly number boxes the truth had missed, headings in a frame, and links in a frame with an arrow.
 - Harness: a try begins only when its page is open; an empty tab is closed and opened again, up to three times. Temporary Firefox profiles are kept, nothing is deleted.
 - Hand: keys carry their hardware code. Parsec (remote desktop) passed on none of the keys sent without it.
-- Runs: to come, `acts3` and `acts_holdout2` with the same models.
+- Result, `acts3` (5cfb0ab, each task twice; in brackets E111): MiniMax M3.1 Flash 18/22 (14), Hy4.1 Flash 17/22 (11), Mistral 5 Flash 15/22 (13), GLM 5.3 15/22 (13), gemma-4-e4b 9/22 (2). The four cloud models together 65/88 after 51/88. This is the open set on which the fault was found.
+- Part of the gain can be the harness: the check that a page is open came with this version, and six tries of E111 had begun on an empty tab.
+- What is left there: the two shops (vegetables 0 of 8 tries of the cloud models, phones 2 of 8) and the drink form.
+- The hidden set was not run on this version. It is run once with the changes of E114 and E115 in, so that it is looked at less often.
 
 ### E113 - A second PC
 
@@ -2582,3 +2585,22 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - First task there, `act3_colour_code` with Mistral 5 Flash: passed in 108 s, against 21 and 22 s on the main PC. Before that one try ended in a time-out of the eye or the hand that has not been explained.
 - That task proves less than it should: only the red value stood in the page when the model gave the right code, so it can be answered without the page. Its check has to ask for the page's own state.
 - Runs: `acts3` once, under way.
+
+### E114 - Lists are seen as lists
+
+- Why: E112 left 19 of 63 and 17 of 91 lists (`select`) seen as such. A list taken for a text box is typed into, one taken for a button is not known to have options.
+- Eye: a drawn outline with an arrow that points down at its right end is a list, also when its value stands in the middle; a text box and the list of units in one outline are two controls. (The two counts of E112 and those here are not counted alike: here a list counts as seen when any element on it is a Dropdown, which gives 24 and 18 before the change.)
+- Result: 50 of 63 on the tuning half (24 before), 38 of 91 on the other half (18), totals only looked at. Text boxes unchanged.
+- Side effects, against the eye before E112: 64 of 234 ordinary screens changed. All the new lists that were looked at are lists. Among the new text boxes are wrong ones, from E112: headings in a frame ("MANUFACTURERS"), the cells of a table, links in a frame ("Time conversion"). The eye's own benchmark is unchanged (34 cases).
+
+### E115 - Whose "Add to cart" it is, and the agent without the harness's rules
+
+- Why, first part: both shops of `acts3` fail although their pages are easy to read. In the list the names of a row of products come first and then a row of equal buttons, and nothing ties them together. The rule from before looked 60 px up from the button: too little for the phones (name, price, instalments, button), and for the vegetables it named the "-" and "+" of the amount.
+- Measured first: 59 pictures of real shops and lists of cards, where the page tells which card a button belongs to. Sites split at random before scoring; the two shops and one more were put in the tuning half by hand. Only buttons that do something (add, view, buy, ...) count; that was decided after the first look at the tuning half, before the other half was scored.
+- Change, in the list itself (`scene_text.py`), so for every agent: `Button "Add to cart", for 'Pixel 4'`. The name is looked for in the button's column up to the next button of that name, over it or under it; prices, ratings and signs are no names; it has to stand where the names of the other cards stand.
+- Result, tuning half (71 buttons): right 42, wrong 3, unclear 2, no name 24; the rule from before 35, 6, 13, 17. Other half (61 buttons): right 23, wrong 4, no name 30, button not seen 4; before 12, 0 (5 unclear), 40, 4. The version before the last one had 24 right and 7 wrong there; the totals of that half were therefore looked at twice.
+- Why, second part: an audit by another model pointed out that all scores here are those of `desktop_run.py` with the rules of `progress.py` (about 2,700 lines), while the agent people start themselves (`sight_agent.py`, Cue) has none of them. That is right, and it was never measured.
+- New: `real_sites.py --product` runs `sight_agent.run_goal` in the same Firefox with the same checks. Of the harness only the pause key, the window in front, the pictures and two limits stay: no consent is given, and a human check ends the run.
+- `sight_agent.py` no longer sends a strict format to NanoGPT, for the reason found in E94.
+- Hand and Cue, not part of the scores: Enter and Space on a control whose click needs a person need one too; after Tab they ask only where such a control is on screen. A field that shows only dots is a password field. The emergency stop is read while typing and waiting. A person's yes holds for that control in its place, no longer for any control of that name. Cue replaces the old text of a field, hands the model its earlier notes, and waits for a yes instead of ending. Not covered: Enter in a text field of a form whose button is "Buy".
+- Runs: `acts3` x2 and `acts_holdout2` x2 (totals only), each with the rules and as `--product`, with Mistral 5 Flash, MiniMax M3.1 Flash and gemma-4-e4b.

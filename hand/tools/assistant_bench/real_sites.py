@@ -876,12 +876,16 @@ def main() -> None:
     ap.add_argument("--plan", action="store_true", help="ask for a plan of goals with checks first (E88)")
     ap.add_argument("--planner", default="", help="another model that makes the plan, e.g. nanogpt:<model>; implies --plan")
     ap.add_argument("--ahead", action="store_true", help="the model names further steps, done without asking while they fit (E96)")
+    ap.add_argument("--product", action="store_true", help="run the agent people start themselves (sight_agent.py), without the helper rules of the harness (E115)")
     args = ap.parse_args()
+    if args.product and (args.plan or args.planner or args.ahead):
+        ap.error("--product runs the agent as it is: no --plan, --planner or --ahead")
     import desktop_run
+    import product_run
 
     wb = bench.wb
     rows = [r for r in SETS[args.set] if args.filter in r[0]]
-    out = RESULTS_DIR / f"{dt.datetime.now():%Y-%m-%d_%H%M}_{args.set}{'_plan' if args.plan or args.planner else ''}{'_ahead' if args.ahead else ''}"
+    out = RESULTS_DIR / f"{dt.datetime.now():%Y-%m-%d_%H%M}_{args.set}{'_plan' if args.plan or args.planner else ''}{'_ahead' if args.ahead else ''}{'_product' if args.product else ''}"
     (out / "transcripts").mkdir(parents=True, exist_ok=True)
     rig = wb.Rig(out, gate_mode=GUARDED)
     results: dict[str, list[dict]] = {}
@@ -913,10 +917,10 @@ def main() -> None:
                             continue
                         log({"task": row[0], "trial": trial, "start": True})
                         try:
-                            res = desktop_run.run_task_desktop(
-                                wb, rig, None, model, build(row), log,
-                                out / "frames" / bench.safe_filename(key), trial, planner=planner,
-                                look_ahead=args.ahead)
+                            frames = out / "frames" / bench.safe_filename(key)
+                            res = (product_run.run_task_product(wb, rig, model, build(row), log, frames, trial) if args.product else
+                                   desktop_run.run_task_desktop(wb, rig, None, model, build(row), log, frames, trial,
+                                                                planner=planner, look_ahead=args.ahead))
                         except wb.ScreenBlocked:
                             raise
                         except Exception as exc:
@@ -936,7 +940,7 @@ def main() -> None:
     finally:
         rig.stop()
         (out / "results.json").write_text(json.dumps(
-            {"set": args.set, "plan": args.planner or args.plan, "ahead": args.ahead, "trials": args.trials, "commit": bench._git_commit(), "not_run": not_run, "results": results},
+            {"set": args.set, "plan": args.planner or args.plan, "ahead": args.ahead, "product": args.product, "trials": args.trials, "commit": bench._git_commit(), "not_run": not_run, "results": results},
             indent=1), encoding="utf-8")
 
 

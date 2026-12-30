@@ -1,0 +1,146 @@
+"""Runner regressions using in-memory services, never desktop input."""
+import copy
+import json
+import threading
+from unittest.mock import Mock
+
+import pytest
+
+from cue.server.runner import EventBus, GoalRunner
+
+
+def setup_runner(tmp_path, monkeypatch, actions):
+    element = {"id": "field", "label": "Search", "role": "TextBox",
+               "bounds": {"x": 10, "y": 10, "width": 100, "height": 30}}
+    obs = {"revision": {"epoch": 1, "sequence": 1}, "elements": [element]}
+    monkeypatch.setattr("cue.server.runner.select_and_format_scene", lambda *a, **k: ([element], "1 Search"))
+    hand = Mock()
+    hand.health.return_value = (True, {"gate_mode": "strict"})
+    hand.act.return_value = (200, {"status": "Done"})
+    eye = Mock()
+    eye.observe.side_effect = lambda sid: (200, copy.deepcopy(obs))
+    llm = Mock()
+    replies = iter(actions)
+    llm.chat_completions.side_effect = lambda *a, **k: (200, {"choices": [{"message": {"content": json.dumps(next(replies))}}]})
+    runner = GoalRunner(mock_mode=False, mock_backend=None, eye_client=eye,
+                        hand_client=hand, llm_client=llm, event_bus=EventBus(),
+                        get_active_session=lambda: "session", set_active_session=lambda _: None,
+                        runs_path=tmp_path / "runs.jsonl")
+    return runner, hand, llm, obs
+
+
+def start(runner):
+    return runner.start_run(goal="Use the form", model="test", max_steps=3)["run_id"]
+
+
+def finish(runner):
+    runner._thread.join(3)
+    if runner._thread.is_alive():
+        runner.stop()
+        runner._thread.join(3)
+        pytest.fail("runner did not finish")
+
+
+DONE = {"thought": "Finished", "actions": [{"action": "done"}]}
+
+
+@pytest.mark.parametrize("targeted", [True, False])
+def test_type_replaces_only_targeted_field(tmp_path, monkeypatch, targeted):
+    action = {"action": "type", "text": "new"}
+    if targeted:
+        action["element"] = 1
+    runner, hand, _, _ = setup_runner(tmp_path, monkeypatch, [{"actions": [action]}, DONE])
+    start(runner)
+    finish(runner)
+    assert hand.act.call_args.args[0]["replace"] is targeted
+
+
+def test_previous_notes_reach_next_prompt(tmp_path, monkeypatch):
+    runner, _, llm, _ = setup_runner(tmp_path, monkeypatch, [
+        {"thought": "The reference is ABC-42", "actions": [{"action": "key", "keys": "ctrl+a"}]}, DONE])
+    start(runner)
+    finish(runner)
+    assert "Your earlier notes (oldest first): The reference is ABC-42" in llm.chat_completions.call_args.args[0]["messages"][1]["content"]
+
+
+@pytest.mark.parametrize("outcome", ["approved", "missing", "stop", "retry_stale"])
+def test_approval_wait_and_resume(tmp_path, monkeypatch, outcome):
+    runner, hand, _, _ = setup_runner(tmp_path, monkeypatch, [
+        {"actions": [{"action": "click", "element": 1}]}, DONE])
+    pending = threading.Event()
+    release = threading.Event()
+    hand.act.side_effect = [
+        (200, {"status": "NeedsUser", "approval_id": "local-1", "detail": "Approve at hand"}),
+        (200, {"status": "Stale" if outcome == "retry_stale" else "Done", "detail": "screen changed"}),
+    ]
+
+    def approvals():
+        pending.set()
+        release.wait(2)
+        return 200, [] if outcome == "missing" else [{"id": "local-1", "approved": True}]
+
+    hand.approvals.side_effect = approvals
+    rid = start(runner)
+    try:
+        assert pending.wait(1), "NeedsUser must wait and poll the hand"
+        assert runner.status_snapshot()["state"] == "needs_approval"
+        assert runner.get_run(rid)["finished_at_ms"] is None
+        with pytest.raises(RuntimeError):
+            start(runner)
+        if outcome == "stop":
+            runner.stop()
+        release.set()
+        finish(runner)
+        rec = runner.get_run(rid)
+        if outcome == "approved":
+            assert rec["status"] == "done"
+            initial, retry = [c.args[0] for c in hand.act.call_args_list]
+            assert retry == {**initial, "approval_id": "local-1"}
+        else:
+            assert rec["status"] == ("stopped" if outcome == "stop" else "error")
+            assert hand.act.call_count == (2 if outcome == "retry_stale" else 1)
+            assert any(word in rec["summary"].lower() for word in ["stop", "refus", "expir", "chang", "stale"])
+    finally:
+        release.set()
+        runner.stop()
+        runner._thread.join(3)
+
+
+def test_stop_while_approval_remains_unapproved(tmp_path, monkeypatch):
+    runner, hand, _, _ = setup_runner(tmp_path, monkeypatch, [
+        {"actions": [{"action": "click", "element": 1}]}])
+    polled = threading.Event()
+    hand.act.return_value = (200, {"status": "NeedsUser", "approval_id": "local-1"})
+
+    def approvals():
+        polled.set()
+        return 200, [{"id": "local-1", "approved": False}]
+
+    hand.approvals.side_effect = approvals
+    rid = start(runner)
+    try:
+        assert polled.wait(1)
+        assert runner.get_run(rid)["finished_at_ms"] is None
+        runner.stop()
+        finish(runner)
+        assert runner.get_run(rid)["status"] == "stopped"
+        assert hand.act.call_count == 1
+    finally:
+        runner.stop()
+        runner._thread.join(3)
+
+
+def test_stop_wins_over_a_polling_error(tmp_path, monkeypatch):
+    runner, hand, _, _ = setup_runner(tmp_path, monkeypatch, [
+        {"actions": [{"action": "click", "element": 1}]}])
+    hand.act.return_value = (200, {"status": "NeedsUser", "approval_id": "local-1"})
+
+    def approvals():
+        runner.stop()
+        raise RuntimeError("connection closed")
+
+    hand.approvals.side_effect = approvals
+    rid = start(runner)
+    finish(runner)
+    assert runner.get_run(rid)["status"] == "stopped"
+    assert hand.act.call_count == 1

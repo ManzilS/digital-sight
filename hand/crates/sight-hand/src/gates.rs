@@ -123,6 +123,29 @@ pub fn is_password_field(el: &UiElement) -> bool {
     let label = el.label.as_deref().map(normalize).unwrap_or_default();
     // Any role: clicking a "Password" label usually focuses its field.
     label.split(' ').any(|w| w == "password" || w == "passcode")
+        || el.role == sight_core::ElementRole::TextBox
+            && el
+                .label
+                .iter()
+                .chain(el.parts.iter().filter_map(|p| p.label.as_ref()))
+                .any(|text| {
+                    // three or more: a single star only marks a field that has to be filled in
+                    let dots: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+                    dots.len() >= 3
+                        && dots
+                            .iter()
+                            .all(|c| matches!(c, '*' | '•' | '●' | '·' | '.' | '∗' | '＊'))
+                })
+}
+
+/// Bare activation keys depend on the actual remembered focus, never a claimed key target.
+pub fn is_activation_key(req: &ActRequest) -> bool {
+    req.action == ActionKind::Key
+        && req
+            .keys
+            .as_deref()
+            .and_then(|k| parse_combo(k).ok())
+            .is_some_and(|parts| parts.len() == 1 && matches!(parts[0].as_str(), "enter" | "space"))
 }
 
 /// What a gate decided about a step.
@@ -184,7 +207,7 @@ pub fn check_with_policy(
             );
         }
     }
-    if matches!(req.action, ActionKind::Click | ActionKind::DoubleClick) {
+    if matches!(req.action, ActionKind::Click | ActionKind::DoubleClick) || is_activation_key(req) {
         if let Some(el) = element {
             let label = el.label.as_deref().map(normalize).unwrap_or_default();
             let words: Vec<&str> = label.split(' ').collect();

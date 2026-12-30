@@ -1,0 +1,68 @@
+"""One try of a real-website task with the agent people start themselves (`sight_agent.run_goal`), in the same
+visible Firefox and with the same check as `desktop_run.py`, but without that file's helper rules (E115).
+
+Kept from the harness are only things that are no help with the task: the pause key, the window in front, a
+picture of every step, and two limits that hold for every run: no consent is given and no human check is touched.
+"""
+from __future__ import annotations
+
+import pathlib
+import time
+
+import desktop_run as dr
+import pause_key
+from sight_agent import run_goal
+
+
+def for_check(actions: list[dict]) -> list[dict]:
+    """The agent's log in the shape the checks read: the `done` has to be the last action."""
+    return [a for a in actions if a.get("action")]
+
+
+def run_task_product(wb, rig, model, task: dict, log, frames_dir: pathlib.Path, trial: int) -> dict:
+    pause_key.hold()
+    start = time.time()
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    proc, profile, hwnd = dr.open_firefox(task["page"])
+    limits = wb.Progress(task["prompt"])
+    seen = {"address": "", "paused": 0.0}
+
+    def before_step(step: int, obs: dict, els: list[dict]) -> str | None:
+        seen["paused"] += pause_key.hold(hwnd)
+        wb.require_front(hwnd)
+        title = dr.window_title(hwnd)
+        seen["address"] = dr.address_of(obs) or seen["address"]
+        dr._save_frame(wb, rig, frames_dir / f"{task['id']}_t{trial}_s{step:02d}.jpg")
+        log({"step": step, "title": title, "address": seen["address"], "elements": len(els)})
+        limits._prev = els
+        return "human check" if wb.human_check(els, title) else None
+
+    def before_act(action: str, el: dict | None, _els: list[dict]) -> str | None:
+        return limits.check_consent(el) if action in ("click", "double_click") else None
+
+    actions: list[dict] = []
+    status = "error"
+    try:
+        wb.require_front(hwnd)
+        r0 = wb.window_rect(hwnd)
+        rig.attach_window(f"hwnd:{hwnd:x}", (r0.l, r0.t), gate_mode=task.get("gate_mode"), guard=dr.LIVE_WINDOW)
+        out = run_goal(task["prompt"], model.key, wb.EYE, wb.HAND, wb.LLM, rig.session, rig.eye_tok, rig.hand_tok,
+                       max_steps=task["steps"], max_tokens=model.max_tokens, window=dr.LIVE_WINDOW,
+                       before_step=before_step, before_act=before_act)
+        actions, status = for_check(out["actions"]), out["status"]
+        for a in out["actions"]:
+            log(a)
+    finally:
+        time.sleep(0.5)
+        gone = dr.browser_gone(proc, profile, hwnd)
+        if gone:
+            log({"browser_gone": gone})
+        title = dr.window_title(hwnd)
+        final_state = {"url": dr.last_address(profile, dr.went_back_last(actions), seen["address"], title), "title": title}
+        rig.detach_window()
+        dr.close_firefox(proc, profile, hwnd)
+    ok, detail = task["check"](final_state, actions)
+    run = {"task": task["id"], "actions": actions, "pass": ok, "check": detail, "ended": status, "steps": len(actions),
+           "seconds": round(time.time() - start - seen["paused"], 1), "final_state": final_state}
+    log({"task": task["id"], "pass": ok, "check": detail, "ended": status})
+    return run

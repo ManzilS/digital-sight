@@ -767,7 +767,11 @@ def run_goal(
     max_steps: int = 25,
     max_tokens: int = 1500,
     window: str | None = None,
+    before_step=None,
+    before_act=None,
 ) -> dict:
+    """`before_step(step, obs, els)` may return a reason to end the run. `before_act(action, element, els)` may return a reason
+    not to do a step, which the model is told."""
     llm, model_id = resolve(model_key, llm_url)
     llm.check_ready()
 
@@ -804,7 +808,8 @@ def run_goal(
     prev_obs = None
     actions_log: list[dict] = []
     final_status = "max_steps"
-    use_schema = True
+    # NanoGPT sorts the keys of a strict format, so "actions" came before "thought" and elements were left out (E94)
+    use_schema = llm.provider.name != "nanogpt"
     no_think = "qwen3" in model_id.lower()
 
     try:
@@ -817,6 +822,11 @@ def run_goal(
 
             els, formatted = select_and_format_scene(obs, prev_obs=prev_obs)
             prev_obs = obs
+            stop = before_step(step, obs, els) if before_step else None
+            if stop:
+                final_status = "stopped"
+                actions_log.append({"step": step, "action": "abort", "detail": stop})
+                break
             curr_fp = screen_fingerprint(formatted)
             tracker.observe_after_step(curr_fp)
             abort_msg = tracker.should_abort()
@@ -958,7 +968,11 @@ def run_goal(
                 elif act_kind == "scroll":
                     req["scroll"] = item.get("amount") or -5
 
-                _, res = http_req("POST", f"{hand_url.rstrip('/')}/act", req, token=hand_token)
+                refused = before_act(act_kind, el, els) if before_act else None
+                if refused:
+                    res = {"status": "Rejected", "detail": refused}
+                else:
+                    _, res = http_req("POST", f"{hand_url.rstrip('/')}/act", req, token=hand_token)
                 res = res if isinstance(res, dict) else {"status": "Error", "detail": str(res)}
                 st = res.get("status", "Error")
                 detail = (res.get("detail") or "")[:180]
@@ -974,6 +988,8 @@ def run_goal(
                     "batch_idx": b_idx,
                     "action": act_kind,
                     "target": target_lbl,
+                    "keys": req.get("keys"),
+                    "text": req.get("text"),
                     "status": st,
                     "detail": detail,
                     "bypassed_gate": res.get("bypassed_gate"),

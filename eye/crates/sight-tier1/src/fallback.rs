@@ -9,7 +9,7 @@ use crate::ocr::{
     compact_alnum, deduplicate_text_spans, sort_reading_order, split_merged_horizontal_spans,
     GlyphOcr, OnnxOcrEngine, TextSpan,
 };
-use crate::rects::{find_control_rects, is_drawn_field, ControlRect};
+use crate::rects::{drawn_as, find_control_rects, split_at_line, ControlRect, Drawn};
 use crate::tickbox::read_tick_box;
 
 const MAX_OUTPUT_ELEMENTS: usize = 512;
@@ -107,7 +107,7 @@ pub(crate) fn analyze_structural_and_fuse(
     let mut boxed = vec![false; controls.len()];
     let mut rects: Vec<ControlRect> = Vec::new();
     // Drawn boxes to type in, known by what is (not) in them.
-    let mut fields: Vec<BoundingBox> = Vec::new();
+    let mut fields: Vec<(BoundingBox, ElementRole)> = Vec::new();
     if has_onnx_dets {
         rects = find_control_rects(frame)
             .into_iter()
@@ -116,10 +116,24 @@ pub(crate) fn analyze_structural_and_fuse(
                 search_rois.iter().any(|roi| roi.contains(cx, cy))
             })
             .collect();
+        // both parts must be known for what they are, or the outline stays whole
+        rects = rects
+            .into_iter()
+            .flat_map(|r| match split_at_line(frame, &r) {
+                Some(parts) if parts.iter().all(|p| drawn_as(frame, p).is_some()) => parts.to_vec(),
+                _ => vec![r],
+            })
+            .collect();
         fields = rects
             .iter()
-            .filter(|r| is_drawn_field(frame, r) && has_neutral_border(frame, r.bounds))
-            .map(|r| r.bounds)
+            .filter(|r| has_neutral_border(frame, r.bounds))
+            .filter_map(|r| {
+                let role = match drawn_as(frame, r)? {
+                    Drawn::Field => ElementRole::TextBox,
+                    Drawn::List => ElementRole::Dropdown,
+                };
+                Some((r.bounds, role))
+            })
             .collect();
         boxed = snap_to_rects(frame, &mut controls, &rects, &roi_spans, &fields);
     }
@@ -868,10 +882,17 @@ pub(crate) fn analyze_structural_and_fuse(
         }
         // An outline that is empty, or has words at its left and room behind them: the small boxes of
         // a calculator and the search fields of two shops were Buttons, and nothing was typed there.
+        let drawn = fields
+            .iter()
+            .find(|(f, _)| f.iou(&bounds) >= 0.8)
+            .map(|(_, r)| *r);
+        if drawn == Some(ElementRole::Dropdown) && role != ElementRole::Container {
+            role = ElementRole::Dropdown;
+        }
         if matches!(
             role,
             ElementRole::Button | ElementRole::Icon | ElementRole::Toggle
-        ) && (fields.iter().any(|f| f.iou(&bounds) >= 0.8)
+        ) && (drawn == Some(ElementRole::TextBox)
             // how many: a number alone in a small outline that is wider than high
             || label.as_deref().is_some_and(|l| {
                 l.len() == 1 && l.bytes().all(|b| b.is_ascii_digit())
@@ -2475,7 +2496,7 @@ fn snap_to_rects(
     controls: &mut Vec<(BoundingBox, ElementRole, f32, HsvSignature)>,
     rects: &[ControlRect],
     spans: &[TextSpan],
-    fields: &[BoundingBox],
+    fields: &[(BoundingBox, ElementRole)],
 ) -> Vec<bool> {
     let n = controls.len();
     let mut boxed = vec![false; n];
@@ -2517,13 +2538,15 @@ fn snap_to_rects(
         }
         // The detector boxed a field together with the name before it: the name is read as text and
         // names the field, which stands for itself.
-        let is_field = fields.contains(&rb);
+        let field_role = fields.iter().find(|(f, _)| *f == rb).map(|(_, r)| *r);
+        let is_field = field_role.is_some();
         if is_field {
             for c in 0..n {
                 let b = controls[c].0;
                 // What is in it is its own words, or a sign at its end.
                 if owner_of[c] != Some(ri)
-                    && controls[c].1 != ElementRole::Icon
+                    && (controls[c].1 != ElementRole::Icon
+                        || field_role == Some(ElementRole::Dropdown))
                     && containment_ratio(&b, &rb) >= 0.75
                 {
                     gone[c] = true;
@@ -2619,7 +2642,7 @@ fn snap_to_rects(
         if is_field {
             added.push((
                 rb,
-                ElementRole::TextBox,
+                field_role.unwrap_or(ElementRole::TextBox),
                 fragment_conf.max(0.50),
                 analyze_hsv(frame, rb),
             ));

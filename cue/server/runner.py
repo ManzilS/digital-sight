@@ -30,6 +30,7 @@ from sight_agent import (  # noqa: E402
     StuckTracker,
     batch_signature,
     build_system_prompt,
+    notes_line,
     parse_reply,
     screen_fingerprint,
     strip_premature_done,
@@ -223,7 +224,7 @@ class GoalRunner:
         max_tokens = max(128, min(int(max_tokens or 1500), 8192))
 
         with self._lock:
-            if self._state in ("running", "paused") and self._thread and self._thread.is_alive():
+            if self._thread and self._thread.is_alive():
                 raise RuntimeError("A run is already in progress. Stop it before starting a new one.")
 
             run_id = f"run_{uuid.uuid4().hex[:10]}"
@@ -369,6 +370,54 @@ class GoalRunner:
         _, res = self.hand.act(req)
         return res if isinstance(res, dict) else {"status": "Error", "detail": str(res)}
 
+    def _await_approval(
+        self, rec: dict[str, Any], req: dict[str, Any], result: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Read-only polling; only the hand's console can authorize a retry."""
+        aid = result.get("approval_id")
+        if not aid:
+            raise RuntimeError("Hand requested approval without an approval_id.")
+        with self._lock:
+            if self._stop_event.is_set():
+                return {"status": "Stopped", "detail": "Stopped by operator."}
+            self._state = rec["status"] = "needs_approval"
+            rec["summary"] = result.get("detail") or "Approve this step at the hand console."
+        self.events.publish("status", self.status_snapshot())
+        self.events.publish("log", {"run_id": rec["run_id"], "level": "warn",
+                                    "message": rec["summary"], "approval_id": aid})
+        while not self._stop_event.is_set():
+            if self.mock_mode and self.mock_backend:
+                code, pending = 200, self.mock_backend.hand_approvals()
+            else:
+                code, pending = self.hand.approvals()
+            if self._stop_event.is_set():
+                break
+            if code != 200 or not isinstance(pending, list):
+                raise RuntimeError("Unable to read hand approvals; step was not retried.")
+            approval = next((p for p in pending if p.get("id", p.get("approval_id")) == aid), None)
+            if approval is None:
+                raise RuntimeError("Approval was refused, expired, or removed at the hand; step was not retried.")
+            if approval.get("approved") is True:
+                # The hand checks that the control and its screen are still those the person was asked about.
+                if self._stop_event.is_set():
+                    break
+                again = {**req, "approval_id": aid}
+                if isinstance(req.get("target"), dict) and "id" not in req["target"]:
+                    raise RuntimeError("The approved step had no named control to find again; step was not retried.")
+                retried = self._act(again)
+                if self._stop_event.is_set():
+                    break
+                if retried.get("status") != "Done":
+                    raise RuntimeError(f"Approved step did not complete: {retried.get('status')}: {retried.get('detail', '')}")
+                with self._lock:
+                    if self._stop_event.is_set():
+                        break
+                    self._state = rec["status"] = "running"
+                self.events.publish("status", self.status_snapshot())
+                return {**retried, "approval_id": aid}
+            self._stop_event.wait(0.2)
+        return {"status": "Stopped", "detail": "Stopped by operator."}
+
     # ------------------------------------------------------------------
     # Background worker loop
     # ------------------------------------------------------------------
@@ -398,6 +447,7 @@ class GoalRunner:
             session_id, created_session = self._ensure_session(window)
 
             history: list[str] = []
+            thoughts: list[str] = []
             tracker = StuckTracker(gate_mode=gate_mode)
             last = "none yet"
             prev_obs = None
@@ -442,6 +492,7 @@ class GoalRunner:
                     f"Goal: {goal}\nStep {step} of {max_steps}.\n"
                     f"Done so far: {'; '.join(history[-12:]) or 'nothing'}\n"
                     f"Last result: {last}\n"
+                    f"{notes_line(thoughts)}"
                     f"{(failures_block + chr(10)) if failures_block else ''}"
                     f"{(hint + chr(10)) if hint else ''}\n"
                     f"Screen:\n{formatted}"
@@ -513,9 +564,9 @@ class GoalRunner:
 
                 batch = strip_premature_done(reply.get("actions") or [], els)
                 thought = (reply.get("thought") or "")[:240]
+                thoughts.append(thought)
                 step_results: list[dict[str, Any]] = []
                 finished = False
-                needs_approval = False
                 t_hand0 = time.perf_counter()
 
                 is_terminal_only = all(item.get("action") in ("done", "give_up") for item in batch)
@@ -609,6 +660,7 @@ class GoalRunner:
 
                     if act_kind == "type":
                         req["text"] = item.get("text") or ""
+                        req["replace"] = "target" in req
                         req["expect"] = "change"
                     elif act_kind == "key":
                         req["keys"] = item.get("keys") or ""
@@ -616,6 +668,8 @@ class GoalRunner:
                         req["scroll"] = item.get("amount") or -5
 
                     res = self._act(req)
+                    if res.get("status") == "NeedsUser":
+                        res = self._await_approval(rec, req, res)
                     st = res.get("status", "Error")
                     detail = (res.get("detail") or "")[:200]
                     target_lbl = (
@@ -641,17 +695,16 @@ class GoalRunner:
                         }
                     )
 
-                    if st == "NeedsUser":
-                        needs_approval = True
-                        final_status = "needs_approval"
-                        final_summary = detail or f"Approval required for {target_lbl}"
+                    if st == "Stopped":
+                        final_status = "stopped"
+                        final_summary = "Stopped by operator."
                         finished = True
                         break
                     if st != "Done":
                         break
 
                 hand_ms = int((time.perf_counter() - t_hand0) * 1000)
-                if sig and not finished and not needs_approval and not exhausted:
+                if sig and not finished and not exhausted:
                     tracker.begin_step_result(sig, step_results, curr_fp)
                     abort_msg = tracker.should_abort()
                     if abort_msg:
@@ -676,15 +729,15 @@ class GoalRunner:
                 }
                 self._append_step(rec, step_rec)
 
-                if needs_approval or finished:
+                if finished:
                     break
 
             if final_status == "max_steps":
                 final_summary = f"Reached max_steps ({max_steps})."
 
         except (RuntimeError, UpstreamError, Exception) as exc:
-            final_status = "error"
-            final_summary = str(exc)
+            final_status = "stopped" if self._stop_event.is_set() else "error"
+            final_summary = "Stopped by operator." if self._stop_event.is_set() else str(exc)
             self.events.publish("error", {"run_id": run_id, "detail": final_summary})
         finally:
             if created_session and session_id and not self.mock_mode:

@@ -8,8 +8,13 @@ the eye saw, never the page.
 from __future__ import annotations
 
 import difflib
+import pathlib
 import re
+import sys
 from collections.abc import Callable
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "agent_bench"))
+from scene_text import card_names  # noqa: E402
 
 # Never suggested as "not tried yet".
 _RISKY = re.compile(r"\b(delete|remove|pay|buy|checkout|check out|purchase|place order|unsubscribe|"
@@ -660,22 +665,9 @@ def priced_items(els: list[dict]) -> list[tuple[str, float, dict]]:
 
 
 def owners(els: list[dict]) -> dict[int, str]:
-    """Number -> the text above it, for buttons that stand there several times: "Add to cart" under each product. A better model
-    took the wrong one of three twice (automationexercise.com)."""
-    real = [(i, e) for i, e in enumerate(els, 1) if not e.get("_synthetic")]
-    names = [_key(_name(e)) for _, e in real if e.get("role") == "Button"]
-    out: dict[int, str] = {}
-    for i, e in real:
-        k, b = _key(_name(e)), e["bounds"]
-        if e.get("role") != "Button" or len(k) < 3 or not 2 <= names.count(k) <= 16:
-            continue
-        above = sorted((b["y"] - x["bounds"]["y"], _name(x)) for _, x in real
-                       if 0 <= b["y"] - x["bounds"]["y"] - x["bounds"]["height"] <= 60 and re.search(r"[A-Za-z]{3}", _name(x))
-                       and abs(x["bounds"]["x"] + x["bounds"]["width"] / 2 - b["x"] - b["width"] / 2) <= 90 and names.count(_key(_name(x))) < 2)
-        if above:
-            out[i] = " / ".join(n.strip(" .") for _, n in reversed(above[:2]))[:70]
-    # only where it tells them apart
-    return {i: t for i, t in out.items() if sum(_key(_name(els[j - 1])) == _key(_name(els[i - 1])) and u != t for j, u in out.items())}
+    """Number -> what a button belongs to, for buttons that stand there several times: "Add to cart" under each product. A better model
+    took the wrong one of three twice (automationexercise.com). The list itself says it too (scene_text.py)."""
+    return card_names(els)
 
 
 def closer(els: list[dict]) -> tuple[int, str] | None:
@@ -2233,9 +2225,6 @@ class Progress:
                                 if self._surveyed else "."))
             self._rows = gone + rows
         lines += self._priced(els, acts, prev)
-        if of := owners(els):
-            lines.append("Buttons of the same name, each with what stands above it: "
-                         + ", ".join(f"[{i}] {_name(els[i - 1])!r} of {t!r}" for i, t in list(of.items())[:12]) + ".")
         if _ASKS.search(self._task) and self._title != self._start_title:
             if self._title != self._facts_title:
                 if self._facts:

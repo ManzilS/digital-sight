@@ -96,6 +96,83 @@ def _format_state_tags(el: dict[str, Any]) -> str:
     return (" " + " ".join(tags)) if tags else ""
 
 
+_NOT_A_NAME = re.compile(
+    r"(?i)^\W*(add|minimi[sz]e|maximi[sz]e|menu|plus|minus|close|more|new|sale|sold ?out|in stock|out of stock|free shipping|quick ?view|"
+    r"(as low as|from|or|now|was|regular|unit|sale)\b.{0,14}\d.*|(\d[\d.,]*\s*)?(reviews?|ratings?|stars?)\b.*|.{0,12}\b(off|usd|eur|gbp)\W*)\W*$")
+
+# Buttons that do something with one thing of several. A link of the same name twice (an author, a brand) needs no owner.
+_DOES = re.compile(r"(?i)\b(add|buy|view|details?|learn|read|shop|select|choose|quick|order|notify|pre-?order|remove|delete|edit|open|install|"
+                   r"download|get|book|reserve|try|see|preview|compare|save|reply|archive|options?|cart|basket|bag|apply|rent|watch|start)\b")
+
+
+def _squeezed(text: str | None) -> str:
+    return re.sub(r"[^a-z0-9]", "", (text or "").lower())
+
+
+def _is_name(text: str) -> bool:
+    """Words that can be the name of a thing: no price, no sign, no "from $4"."""
+    letters, digits = len(re.findall(r"[^\W\d_]", text)), len(re.findall(r"\d", text))
+    return letters >= 3 and letters >= digits and not _NOT_A_NAME.match(text)
+
+
+def card_names(els: list[dict[str, Any]]) -> dict[int, str]:
+    """Number -> what a button belongs to, where buttons of one name stand there several times: the product over each "Add to cart".
+    In the list the names of a row of products come first and then a row of equal buttons, so nothing tied them together (E115)."""
+    def mid(b: dict[str, float]) -> float:
+        return b["x"] + b["width"] / 2
+
+    named = [(i, e, _squeezed(e.get("label"))) for i, e in enumerate(els, 1) if e.get("label") and not e.get("_synthetic")]
+    times: dict[str, int] = {}
+    for _, _, k in named:
+        times[k] = times.get(k, 0) + 1
+    texts = [(e["bounds"], " ".join(e["label"].split()), k) for _, e, k in named if e.get("role") != "Icon" and _is_name(e["label"])]
+    out: dict[int, str] = {}
+    for key in {k for _, e, k in named if e.get("role") == "Button" and len(k) >= 3 and 2 <= times[k] <= 24 and _DOES.search(e["label"])}:
+        group = [(i, e["bounds"]) for i, e, k in named if k == key and e.get("role") == "Button"]
+        steps = [abs(mid(a) - mid(b)) for _, a in group for _, b in group if abs(a["y"] - b["y"]) <= 14 and abs(mid(a) - mid(b)) > 40]
+        reach = min(steps) / 2 if steps else 0.0  # half a column; 0: the buttons stand under each other, one per row
+        ways: list[dict[int, tuple[float, str, float, float]]] = []
+        for up in (True, False):  # the name stands over its button, or (some shops) under it
+            found: dict[int, tuple[float, str, float, float]] = {}
+            for i, b in group:
+                column = [g for _, g in group if g is not b and (not reach or abs(mid(g) - mid(b)) < reach)]
+                low, high = b["y"], b["y"] + b["height"]
+                near = []
+                for t, text, k in texts:
+                    top, end = t["y"], t["y"] + t["height"]
+                    if times[k] > 1 or k == key or reach and abs(mid(t) - mid(b)) >= reach:
+                        continue
+                    gap = low - end if up else top - high
+                    if not (-6 if reach else -b["height"] - 4) <= gap <= 420:
+                        continue
+                    if any(g["y"] + g["height"] <= low and g["y"] >= top - 4 if up else g["y"] >= high and g["y"] + g["height"] <= end + 4 for g in column):
+                        continue  # another button of this name stands between them: it belongs to that one
+                    near.append((gap, text, t["x"] - b["x"], mid(t) - mid(b)))
+                near.sort(key=lambda x: x[0])
+                if near:
+                    pair = near[:2] if len(near) > 1 and near[1][0] - near[0][0] <= 45 else near[:1]
+                    found[i] = (near[0][0], " / ".join(x[1].strip(" .") for x in (reversed(pair) if up else pair))[:80], *near[0][2:])
+            ways.append(found)
+        over, under = ways
+        gaps = [sorted(x[0] for x in w.values())[len(w) // 2] if len(w) * 2 >= len(group) else 1e9 for w in ways]
+        usual = 1 if reach and gaps[1] < gaps[0] * 0.6 else 0
+        # a card cut off by the top of the page has the page's own headline over its button, at another distance than the others
+        best = {i: x for i, x in (over, under)[usual].items() if not reach or abs(x[0] - gaps[usual]) <= max(30.0, gaps[usual] * 0.35)}
+        if reach and len(best) > 2:
+            # names stand at one edge of their buttons, or over the middle of them; what stands elsewhere is no name of a card
+            def spread(n: int) -> tuple[float, float]:
+                at = sorted(x[n] for x in best.values())
+                middle = at[len(at) // 2]
+                return sorted(abs(v - middle) for v in at)[len(at) // 2], middle
+
+            n = min((2, 3), key=lambda n: spread(n)[0])
+            middle = spread(n)[1]
+            best = {i: x for i, x in best.items() if abs(x[n] - middle) <= 14}
+        if len({x[1] for x in best.values()}) > 1:  # only where it tells them apart
+            out |= {i: x[1] for i, x in best.items()}
+    return out
+
+
 def _format_element_line(idx: int, el: dict[str, Any], include_coords: bool = False) -> str:
     b = el["bounds"]
     role = el.get("role") or "Unknown"
@@ -652,4 +729,7 @@ def select_and_format_scene(
     if len(ordered) >= MAX_ELEMENTS and left_out > 0 and not (active_modal and mask_behind_modal):
         lines.append(f"[{left_out} more things on this screen are not listed: scroll down a little to read them]")
 
-    return ordered, "\n".join(lines)
+    text = "\n".join(lines)
+    for i, whose in card_names(ordered).items():
+        text = re.sub(rf"(?m)^( *\[{i}\] .*)$", lambda m, whose=whose: f"{m[1]}, for {whose!r}", text, count=1)
+    return ordered, text
