@@ -265,9 +265,10 @@ def screen_fingerprint(formatted_scene: str) -> str:
             # Ignore clock-like labels (e.g. "5:23 pm 12/7/2026") so ticking clocks don't look like progress.
             if re.search(r"\b\d{1,2}:\d{2}\s*(?:am|pm)\b", lbl):
                 continue
-            labels.append(lbl[:40])
-    # Keep sorted unique labels (capped) for a stable fingerprint.
-    parts.extend(sorted(set(labels))[:40])
+            # A choice that was ticked changes nothing but its state.
+            state = re.search(r"\[(?:un)?checked\]|\[selected\]", s[m.end():])
+            labels.append(lbl[:40] + (state.group(0) if state else ""))
+    parts.extend(sorted(set(labels)))
     return "|".join(parts)
 
 
@@ -583,6 +584,7 @@ class StuckTracker:
         self.consecutive_failures: int = 0
         self.exhausted_blocks: int = 0
         self._pending_step: tuple[str, list[dict], str] | None = None
+        self._seen: set[str] = set()
 
     def record(self, action: str, target_desc: str, status: str, role: str = "") -> None:
         self.recent.append((action, target_desc, status, role or ""))
@@ -641,14 +643,24 @@ class StuckTracker:
         sig, _results, before_fp = self._pending_step
         self._pending_step = None
         same_screen = bool(before_fp) and (after_fp == before_fp)
+        new_screen = bool(after_fp) and after_fp not in self._seen and not same_screen
+        self._seen.update(fp for fp in (before_fp, after_fp) if fp)
         repeated = self.attempt_counts.get(sig, 0) >= 2
         if same_screen:
             self._mark_failure(sig, "screen did not change after action")
-        elif repeated:
-            # Repeating the exact same batch multiple times means it isn't reaching the goal.
-            self._mark_failure(sig, "repeated same approach without reaching goal")
+        elif repeated and not (new_screen and sig.startswith("scroll ") and " -> " not in sig):
+            # Scrolling on to a part not seen yet is progress (E117). Repeating the exact same batch multiple times means it isn't reaching the goal.
+            self._mark_failure(sig, "done more than once; it may have worked already, go on with the next part")
         else:
-            self.consecutive_failures = 0
+            self._progress()
+
+    def _progress(self) -> None:
+        """The task moved on: what failed before may work now (Submit once the form is filled), so it
+        gets one more try, and earlier blocks no longer count towards giving up (E117)."""
+        self.consecutive_failures = 0
+        self.exhausted_blocks = 0
+        for entry in self.failed_attempts.values():
+            entry["count"] = min(int(entry.get("count", 0)), self.MAX_FAILED_RETRIES - 1)
 
     def _mark_failure(self, sig: str, reason: str) -> None:
         self.consecutive_failures += 1

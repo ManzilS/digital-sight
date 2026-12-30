@@ -137,6 +137,47 @@ class TestSightAgent(unittest.TestCase):
             st.begin_step_result(f"way {i}", [{"status": "NoEffect", "detail": ""}], "x")
         self.assertIsNotNone(st.should_abort())
 
+    @staticmethod
+    def _sent(st, sig, before, after):
+        st.begin_step_result(sig, [{"status": "Done", "detail": "input sent"}], before)
+        st.observe_after_step(after)
+
+    def test_scrolling_on_through_a_long_page_is_no_failed_approach(self):
+        st = StuckTracker()
+        for i in range(10):
+            self._sent(st, "scroll 5", f"part {i}", f"part {i + 1}")
+        self.assertFalse(st.is_exhausted("scroll 5")[0])
+        self.assertIsNone(st.should_abort())
+
+    def test_scrolling_up_and_down_over_the_same_screens_is_still_stuck(self):
+        st = StuckTracker()
+        for _ in range(8):
+            self._sent(st, "scroll 5", "top", "bottom")
+            self._sent(st, "scroll -5", "bottom", "top")
+        self.assertIsNotNone(st.should_abort())
+
+    def test_blocks_before_real_progress_do_not_end_the_task_later(self):
+        st = StuckTracker()
+        for i in range(4):
+            st.record_blocked('click "Male"', "repeated")
+            self._sent(st, f'type "{i}"', f"form {i}", f"form {i + 1}")
+            self.assertIsNone(st.should_abort())
+
+    def test_submit_may_be_tried_again_once_the_form_was_filled(self):
+        st = StuckTracker()
+        for _ in range(2):
+            st.begin_step_result('click "Submit"', [{"status": "NoEffect", "detail": ""}], "empty")
+        self.assertTrue(st.is_exhausted('click "Submit"')[0])
+        self._sent(st, 'type "a@b.c" into "Email"', "empty", "filled")
+        self.assertFalse(st.is_exhausted('click "Submit"')[0])
+        self.assertIn("Submit", st.format_failures())  # still told that it did nothing before
+
+    def test_a_ticked_box_and_the_forty_first_name_are_changes(self):
+        off = '[1] Radio "Male" [unchecked]'
+        self.assertNotEqual(screen_fingerprint(off), screen_fingerprint('[1] Radio "Male" [checked]'))
+        names = [f'[{i}] Button "a{i:02}"' for i in range(45)]
+        self.assertNotEqual(screen_fingerprint("\n".join(names)), screen_fingerprint("\n".join(names + ['[46] Text "zz"'])))
+
     def test_risky_mode_self_piloting_recovery_budget(self):
         prompt = build_system_prompt("risky")
         self.assertIn("self-piloting RISKY mode", prompt)
