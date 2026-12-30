@@ -249,8 +249,8 @@ THINKS_FIRST = ("mistralai/mistral-5-flash", "minimax/minimax-m3.1-flash")
 
 
 def thinking_fields(provider: str, model_id: str) -> dict[str, str]:
-    """What to add to a request so that the model thinks less; only with SIGHT_THINKING=low."""
-    low = os.environ.get("SIGHT_THINKING", "").strip().lower() == "low"
+    """What to add to a request so that the model thinks less. The default since E118; SIGHT_THINKING=full leaves it as the model comes."""
+    low = os.environ.get("SIGHT_THINKING", "").strip().lower() != "full"
     return {"reasoning_effort": "low"} if low and provider == "nanogpt" and model_id in THINKS_FIRST else {}
 
 

@@ -144,3 +144,19 @@ def test_stop_wins_over_a_polling_error(tmp_path, monkeypatch):
     finish(runner)
     assert runner.get_run(rid)["status"] == "stopped"
     assert hand.act.call_count == 1
+
+
+def test_the_shortcuts_run_in_cue_too_and_stop_ends_them(tmp_path, monkeypatch):
+    monkeypatch.setenv("SIGHT_SHORTCUTS", "on")
+    runner, hand, llm, _ = setup_runner(tmp_path, monkeypatch, [
+        {"actions": [{"action": "scroll", "element": 1, "text": "Submit", "amount": -5}]}, DONE])
+    start(runner)
+    finish(runner)
+    assert hand.act.call_count == 2 and "the page ended" in runner.list_runs()[0]["summary"] + llm.chat_completions.call_args.args[0]["messages"][1]["content"]
+
+    runner, hand, _, _ = setup_runner(tmp_path, monkeypatch, [
+        {"actions": [{"action": "scroll", "element": 1, "text": "Submit", "amount": -5}]}, DONE])
+    hand.act.side_effect = lambda _req: (runner.stop(), (200, {"status": "Done"}))[1]
+    start(runner)
+    finish(runner)
+    assert hand.act.call_count == 1 and runner.list_runs()[0]["status"] == "stopped"

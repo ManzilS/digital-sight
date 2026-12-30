@@ -1,0 +1,164 @@
+"""Moves the program finishes by itself, so that the model is asked less often (E119, `SIGHT_SHORTCUTS=on`).
+
+- `select`: opens a dropdown and clicks the option of that name.
+- `scroll` with a text: scrolls on until that text is on the screen or the page ends.
+- A control that moved in the middle of several steps is found again by its name, if only one has it.
+
+Every press still goes through the hand (`act`) and its gates. What cannot be told for certain goes back to the model.
+"""
+from __future__ import annotations
+
+import os
+import re
+
+PROMPT = (
+    "\n\nFewer turns (each turn costs seconds):\n"
+    '- "select": choose from a Dropdown in ONE action: "element" is the Dropdown, "text" the exact option. It opens the list and clicks '
+    "the option. Use it instead of clicking the Dropdown, also in the middle of a batch.\n"
+    '- "scroll" with "text": scrolls on by itself until that text is on the screen (a label or heading you expect further down, '
+    'e.g. "Submit"), or the page ends. Use it whenever you look for something that is not on the screen.\n'
+    "- When all fields of a form are filled by this batch, put the click on its button (Calculate, Search, Submit) at the end of the same batch. "
+    "The batch stops by itself if a step before it fails.\n"
+    '- Never click a text box before typing: "type" does that. Do every step you can already see in this one reply, not only the first.\n'
+    "Example, a form with a name box [4], a Dropdown [6] and a button [9], all in one reply:\n"
+    '{"thought": "Fill the form and send it.", "actions": [{"action": "type", "element": 4, "text": "Ann Lee"}, '
+    '{"action": "select", "element": 6, "text": "Canada"}, {"action": "click", "element": 9}]}\n'
+    'Example, the button is further down: {"thought": "Look for the button.", "actions": [{"action": "scroll", "text": "Submit", "amount": -5}]}'
+)
+MAX_SCROLLS = 10
+CLICK_WAIT_MS = 1800  # of 657 clicks that worked, about 1 in 50 took longer than 1.8 s in all (E119)
+
+
+def on() -> bool:
+    return os.environ.get("SIGHT_SHORTCUTS", "").strip().lower() in ("on", "1", "true")
+
+
+def with_select(schema: dict) -> dict:
+    """The reply format with `select` among the actions."""
+    acts = schema["properties"]["actions"]
+    item = acts["items"]
+    action = {**item["properties"]["action"], "enum": [*item["properties"]["action"]["enum"], "select"]}
+    item = {**item, "properties": {**item["properties"], "action": action}}
+    return {**schema, "properties": {**schema["properties"], "actions": {**acts, "items": item}}}
+
+
+def perform(kind: str, item: dict, el: dict | None, req: dict, look, act, els: list[dict], els_now: list[dict], again=None, refuse=None) -> dict:
+    """One step of a reply with the shortcuts on, for the agent and Cue alike. `els` is the list the model saw, `els_now` the last look;
+    `again(answer)` may send the step once more where it stands (E116)."""
+    if kind == "select" and el:
+        return select(look, act, el, req, item.get("text") or "", els_now, refuse)
+    if kind == "scroll" and item.get("text"):
+        return scroll_to(look, act, req, item["text"], els_now)
+    res = act(req)
+    lost = ("Stale", "TargetLost")
+    if el and res.get("status") in lost and again:
+        res = again(res)
+    if el and res.get("status") in lost:
+        obs, now = look()
+        moved = same_by_name(el, els, now)
+        if moved:
+            res = act({**req, "target": target_of(moved, obs)})
+    return res
+
+
+def _plain(text: str | None) -> str:
+    return re.sub(r"[^\w.+-]+", " ", (text or "").lower()).strip()
+
+
+def _inside(e: dict, box: dict) -> bool:
+    b = e["bounds"]
+    x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+    return box["x"] <= x <= box["x"] + box["width"] and box["y"] <= y <= box["y"] + box["height"]
+
+
+def target_of(el: dict, obs: dict) -> dict:
+    rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
+    if el.get("_synthetic"):
+        return {"bounds": el["bounds"], "rev": rev}
+    return {"id": el["id"], "label": el["label"], "role": el["role"], "bounds": el["bounds"], "region": el.get("region"), "rev": rev}
+
+
+def same_by_name(el: dict, before: list[dict], now: list[dict]) -> dict | None:
+    """The control `el` where it is now: same kind, same name, and the only one of that name both then and now."""
+    if el.get("_synthetic") or not _plain(el.get("label")):
+        return None
+
+    def alike(els: list[dict]) -> list[dict]:
+        return [e for e in els if e.get("role") == el.get("role") and e.get("label") == el.get("label")]
+    then, there = alike(before), alike(now)
+    return there[0] if len(then) == 1 and len(there) == 1 else None
+
+
+def dropdown_for(el: dict, els: list[dict]) -> dict:
+    """The dropdown meant when its caption was named instead: the nearest one right below it or beside it in its row."""
+    if el.get("role") != "TextLabel":
+        return el
+    a, near = el["bounds"], []
+    for e in els:
+        b = e["bounds"]
+        if e.get("role") != "Dropdown":
+            continue
+        below, beside = b["y"] - (a["y"] + a["height"]), b["x"] - (a["x"] + a["width"])
+        if -5 <= below <= 60 and b["x"] < a["x"] + a["width"] and a["x"] < b["x"] + b["width"]:
+            near.append((below, id(e), e))
+        elif -5 <= beside <= 200 and abs(b["y"] + b["height"] / 2 - a["y"] - a["height"] / 2) <= 15:
+            near.append((beside, id(e), e))
+    return min(near)[2] if near else el
+
+
+def select(look, act, dropdown: dict, req: dict, option: str, before: list[dict], refuse=None) -> dict:
+    """`look()` gives (observation, elements), `act(req)` the hand's answer; `req` is the click on the dropdown.
+    `refuse(option element, elements)` may return a reason not to click it."""
+    wanted = _plain(option)
+    if not wanted:
+        return {"status": "Error", "detail": "select needs the option in \"text\""}
+    if _plain(dropdown.get("label")) == wanted:
+        return {"status": "Done", "detail": f"{option!r} was chosen already"}
+    res = act(req)
+    if res.get("status") != "Done":
+        return res
+    obs, els = look()
+    old = {(e.get("label"), round(e["bounds"]["x"]), round(e["bounds"]["y"])) for e in before}
+    # New since the list opened, so that a word of the page behind it is not taken for the option
+    fits = [e for e in els if _plain(e.get("label")) == wanted and not e.get("_synthetic") and not _inside(e, dropdown["bounds"])
+            and (e.get("label"), round(e["bounds"]["x"]), round(e["bounds"]["y"])) not in old]
+    if len(fits) != 1:
+        why = "is not among the options that show" if not fits else "is there more than once"
+        return {"status": "NotSeen", "detail": f"the list was opened, but {option!r} {why}: look at the list and click the option, or scroll the list"}
+    no = refuse(fits[0], els) if refuse else None
+    if no:
+        return {"status": "Rejected", "detail": no}
+    res = act({**{k: v for k, v in req.items() if k != "target"}, "do": "click", "target": target_of(fits[0], obs)})
+    return {**res, "detail": f"chose {fits[0]['label']!r}"} if res.get("status") == "Done" else res
+
+
+def _shows(text: str, els: list[dict]) -> str | None:
+    wanted = _plain(text)
+    return next((e["label"] for e in els if f" {wanted} " in f" {_plain(e.get('label'))} "), None) if wanted else None
+
+
+def scroll_to(look, act, req: dict, text: str, els: list[dict]) -> dict:
+    """Scrolls by the amount of `req` until `text` shows. The page has ended when two looks after a scroll are the same."""
+    found = _shows(text, els)
+    if found:
+        return {"status": "Done", "detail": f"{found[:60]!r} is on the screen already"}
+
+    def picture(now: list[dict]) -> list[tuple]:
+        return [(e.get("label"), round(e["bounds"]["y"] / 8)) for e in now if e.get("label")]
+    seen, still = picture(els), 0
+    for n in range(1, MAX_SCROLLS + 1):
+        res = act(req)
+        if res.get("status") in ("Stale", "TargetLost") and "target" in req:
+            req = {k: v for k, v in req.items() if k != "target"}  # what the pointer stood on has scrolled away
+            res = act(req)
+        if res.get("status") != "Done":
+            return res
+        _obs, now = look()
+        found = _shows(text, now)
+        if found:
+            return {"status": "Done", "detail": f"scrolled {n} times, {found[:60]!r} is on the screen now"}
+        still = still + 1 if picture(now) == seen else 0
+        if still >= 2:
+            return {"status": "Done", "detail": f"the page ended and {text!r} did not show"}
+        seen = picture(now)
+    return {"status": "Done", "detail": f"scrolled {MAX_SCROLLS} times and {text!r} did not show"}

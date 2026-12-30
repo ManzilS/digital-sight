@@ -30,6 +30,7 @@ from llm_providers import (  # noqa: E402
     ProviderConfigError,
     is_cloud_ref,
     parse_model_ref,
+    thinking_fields,
 )
 
 NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -294,7 +295,7 @@ class LlmClient:
             endpoint = LlmEndpoint(provider)
         except ProviderConfigError as exc:
             return 400, {"error": "provider_config", "detail": str(exc)}
-        return endpoint.chat({**payload, "model": model_id}, timeout=timeout)
+        return endpoint.chat({**payload, "model": model_id, **thinking_fields(provider, model_id)}, timeout=timeout)
 
 
 def _is_tailscale_ipv4(ip_str: str) -> bool:

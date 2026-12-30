@@ -217,11 +217,12 @@ class ThinkLess(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, {"SIGHT_THINKING": setting}):
             return lp.thinking_fields(provider, model)
 
-    def test_only_when_asked_and_only_for_models_that_think_first(self):
+    def test_unless_told_otherwise_and_only_for_models_that_think_first(self):
         low = {"reasoning_effort": "low"}
         self.assertEqual(self.fields("low", "nanogpt", "minimax/minimax-m3.1-flash"), low)
         self.assertEqual(self.fields("low", "nanogpt", "mistralai/mistral-5-flash"), low)
-        self.assertEqual(self.fields("", "nanogpt", "minimax/minimax-m3.1-flash"), {})
+        self.assertEqual(self.fields("", "nanogpt", "minimax/minimax-m3.1-flash"), low)
+        self.assertEqual(self.fields("full", "nanogpt", "minimax/minimax-m3.1-flash"), {})
         self.assertEqual(self.fields("low", "nanogpt", "qwen/qwen3.8-27b"), {})  # it would begin to think
         self.assertEqual(self.fields("low", "local", "google/gemma-4-e4b"), {})
 

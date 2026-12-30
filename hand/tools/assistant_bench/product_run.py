@@ -25,9 +25,10 @@ def run_task_product(wb, rig, model, task: dict, log, frames_dir: pathlib.Path, 
     frames_dir.mkdir(parents=True, exist_ok=True)
     proc, profile, hwnd = dr.open_firefox(task["page"])
     limits = wb.Progress(task["prompt"])
-    seen = {"address": "", "paused": 0.0}
+    seen = {"address": "", "paused": 0.0, "harness": 0.0, "agent": 0.0}
 
     def before_step(step: int, obs: dict, els: list[dict]) -> str | None:
+        came = time.time()
         seen["paused"] += pause_key.hold(hwnd)
         wb.require_front(hwnd)
         title = dr.window_title(hwnd)
@@ -35,6 +36,7 @@ def run_task_product(wb, rig, model, task: dict, log, frames_dir: pathlib.Path, 
         dr._save_frame(wb, rig, frames_dir / f"{task['id']}_t{trial}_s{step:02d}.jpg")
         log({"step": step, "title": title, "address": seen["address"], "elements": len(els)})
         limits._prev = els
+        seen["harness"] += time.time() - came  # the pause, the picture and the log are not the agent's time
         return "human check" if wb.human_check(els, title) else None
 
     def before_act(action: str, el: dict | None, _els: list[dict]) -> str | None:
@@ -46,9 +48,11 @@ def run_task_product(wb, rig, model, task: dict, log, frames_dir: pathlib.Path, 
         wb.require_front(hwnd)
         r0 = wb.window_rect(hwnd)
         rig.attach_window(f"hwnd:{hwnd:x}", (r0.l, r0.t), gate_mode=task.get("gate_mode"), guard=dr.LIVE_WINDOW)
+        began = time.time()
         out = run_goal(task["prompt"], model.key, wb.EYE, wb.HAND, wb.LLM, rig.session, rig.eye_tok, rig.hand_tok,
                        max_steps=task["steps"], max_tokens=model.max_tokens, window=dr.LIVE_WINDOW,
                        before_step=before_step, before_act=before_act)
+        seen["agent"] = time.time() - began - seen["harness"]
         actions, status = for_check(out["actions"]), out["status"]
         for a in out["actions"]:
             log(a)
@@ -63,6 +67,6 @@ def run_task_product(wb, rig, model, task: dict, log, frames_dir: pathlib.Path, 
         dr.close_firefox(proc, profile, hwnd)
     ok, detail = task["check"](final_state, actions)
     run = {"task": task["id"], "actions": actions, "pass": ok, "check": detail, "ended": status, "steps": len(actions),
-           "seconds": round(time.time() - start - seen["paused"], 1), "final_state": final_state}
+           "seconds": round(time.time() - start - seen["paused"], 1), "agent_seconds": round(seen["agent"], 1), "final_state": final_state}
     log({"task": task["id"], "pass": ok, "check": detail, "ended": status})
     return run

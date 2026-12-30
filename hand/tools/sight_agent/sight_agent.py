@@ -34,6 +34,7 @@ from scene_text import select_and_format_scene  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from llm_providers import ProviderConfigError, resolve, response_text, response_usage, thinking_fields  # noqa: E402
 from progress import same_place_share  # noqa: E402
+import shortcuts  # noqa: E402
 
 NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -220,7 +221,7 @@ def parse_reply(text: str) -> dict | None:
     return _named_calls(cleaned)
 
 
-_CALL = re.compile(r"\b(click|double_click|right_click|hover|type|key|scroll|drag|wait|done|give_up)\s*(?=\{)")
+_CALL = re.compile(r"\b(select|click|double_click|right_click|hover|type|key|scroll|drag|wait|done|give_up)\s*(?=\{)")
 
 
 def _named_calls(text: str) -> dict | None:
@@ -302,7 +303,12 @@ def batch_signature(batch: list[dict], els: list[dict]) -> str:
                 lbl = str(el_n)
             segs.append(f'{act} "{lbl[:24]}"')
         elif act == "scroll":
-            segs.append(f"scroll {item.get('amount') or -5}")
+            to = str(item.get("text") or "").strip()
+            segs.append(f"scroll {item.get('amount') or -5}" + (f' to "{to[:24]}"' if to else ""))
+        elif act == "select":
+            el_n = item.get("element")
+            lbl = (els[el_n - 1].get("label") or "").strip() if isinstance(el_n, int) and 1 <= el_n <= len(els) else str(el_n)
+            segs.append(f'select "{str(item.get("text") or "")[:24]}" in "{lbl[:24]}"')
         elif act == "drag":
             segs.append(f"drag #{item.get('element')}->#{item.get('to_element')}")
         else:
@@ -828,7 +834,9 @@ def run_goal(
     if h_body.get("killed"):
         raise RuntimeError("sight-hand kill-switch is active; restart sight-hand first")
     gate_mode = str(h_body.get("gate_mode") or "strict")
-    system_prompt = build_system_prompt(gate_mode)
+    short = shortcuts.on()
+    system_prompt = build_system_prompt(gate_mode) + (shortcuts.PROMPT if short else "")
+    schema = shortcuts.with_select(SCHEMA) if short else SCHEMA
 
     # 2. Resolve or open an eye session.
     created_session = False
@@ -852,6 +860,7 @@ def run_goal(
     tracker = StuckTracker(gate_mode=gate_mode)
     last = "none yet"
     prev_obs = None
+    prev_fp = ""
     actions_log: list[dict] = []
     final_status = "max_steps"
     # NanoGPT sorts the keys of a strict format, so "actions" came before "thought" and elements were left out (E94)
@@ -883,6 +892,9 @@ def run_goal(
                 actions_log.append({"step": step, "action": "abort", "detail": abort_msg})
                 print(f"  [step {step}] ABORT: {abort_msg}", flush=True)
                 break
+            if short and last.startswith("NoEffect") and prev_fp and curr_fp != prev_fp:
+                last += " (the screen did change a little later: look at it before trying again)"
+            prev_fp = curr_fp
 
             hint = tracker.hint()
             failures_block = tracker.format_failures()
@@ -910,7 +922,7 @@ def run_goal(
             if use_schema:
                 body["response_format"] = {
                     "type": "json_schema",
-                    "json_schema": {"name": "action", "strict": True, "schema": SCHEMA},
+                    "json_schema": {"name": "action", "strict": True, "schema": schema},
                 }
 
             t0 = time.time()
@@ -938,6 +950,18 @@ def run_goal(
             thoughts.append(thought)
             finished = False
             step_results: list[dict] = []
+            obs_now, els_now = obs, els  # the last look, newer than `els` once a shortcut has looked again
+
+            def look() -> tuple[dict, list[dict]]:
+                nonlocal obs_now, els_now
+                got = http_req("GET", f"{eye_url.rstrip('/')}/sessions/{session_id}/observe", token=eye_token)[1]
+                if isinstance(got, dict) and "revision" in got:
+                    obs_now, els_now = got, select_and_format_scene(got, prev_obs=None)[0]
+                return obs_now, els_now
+
+            def act(r: dict) -> dict:
+                got = http_req("POST", f"{hand_url.rstrip('/')}/act", r, token=hand_token)[1]
+                return got if isinstance(got, dict) else {"status": "Error", "detail": str(got)}
 
             is_terminal_only = all(item.get("action") in ("done", "give_up") for item in batch)
             sig = "" if is_terminal_only else batch_signature(batch, els)
@@ -972,6 +996,8 @@ def run_goal(
                 el = None
                 if isinstance(n, int) and 1 <= n <= len(els):
                     el = els[n - 1]
+                    if act_kind == "select":
+                        el = shortcuts.dropdown_for(el, els)
                     rev = {"epoch": obs["revision"]["epoch"], "sequence": obs["revision"]["sequence"]}
                     if el.get("_synthetic"):
                         req["target"] = {"bounds": el["bounds"], "rev": rev}
@@ -984,7 +1010,7 @@ def run_goal(
                             "region": el.get("region"),
                             "rev": rev,
                         }
-                elif act_kind in ("click", "double_click", "right_click", "hover", "drag"):
+                elif act_kind in ("click", "double_click", "right_click", "hover", "drag", "select"):
                     last = f"element {n!r} not in list"
                     break
 
@@ -1017,18 +1043,25 @@ def run_goal(
                     req["keys"] = item.get("keys") or ""
                 elif act_kind == "scroll":
                     req["scroll"] = item.get("amount") or -5
+                elif act_kind == "select":
+                    req["do"] = "click"
+                if short and req["do"] == "click":
+                    req["timeout_ms"] = shortcuts.CLICK_WAIT_MS
 
                 sent_at = time.time()
-                refused = before_act(act_kind, el, els) if before_act else None
+                refused = before_act("click" if act_kind == "select" else act_kind, el, els) if before_act else None
                 if refused:
                     res = {"status": "Rejected", "detail": refused}
                 else:
-                    _, res = http_req("POST", f"{hand_url.rstrip('/')}/act", req, token=hand_token)
-                    if isinstance(res, dict) and el and res.get("status") in ("Stale", "TargetLost"):
-                        res = act_where_it_stands(
-                            lambda: http_req("GET", f"{eye_url.rstrip('/')}/sessions/{session_id}/observe", token=eye_token)[1],
-                            lambda r: http_req("POST", f"{hand_url.rstrip('/')}/act", r, token=hand_token)[1],
-                            req, res, el, els)
+                    def again(first: dict, req: dict = req, el: dict | None = el) -> dict:
+                        return act_where_it_stands(lambda: look()[0], act, req, first, el, els)
+                    if short:
+                        res = shortcuts.perform(act_kind, item, el, req, look, act, els, els_now, again,
+                                                (lambda o, now: before_act("click", o, now)) if before_act else None)
+                    else:
+                        res = act(req)
+                        if el and res.get("status") in ("Stale", "TargetLost"):
+                            res = again(res)
                 res = res if isinstance(res, dict) else {"status": "Error", "detail": str(res)}
                 st = res.get("status", "Error")
                 detail = (res.get("detail") or "")[:180]

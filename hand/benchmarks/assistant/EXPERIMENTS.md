@@ -2639,4 +2639,22 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - DeepSeek V4.1 Flash and Qwen 3.8 27B do not think unless told how much, and "low" makes them begin: 1.8 to 2.4 s and 1.2 to 1.7 s. They must not get it. Qwen without it was the fastest of the four, 1.2 s, and right 15 of 18.
 - Few screens, one kind of page, first steps only: a hint, no result.
 - Change: `SIGHT_THINKING=low` asks for less thinking, only from the two models above. Off unless set. The tokens of every call are logged.
-- Runs: `acts3` as `--product`, one try per task and set, in turn low and as before, twice, for Mistral and MiniMax; Qwen 3.8 27B twice. Result: not measured yet.
+- Runs: `acts3` as `--product`, one try per task and set, in turn low and as before, twice, for Mistral and MiniMax; Qwen 3.8 27B twice.
+- Result, low / as before. Solved: Mistral 15/22 / 15, MiniMax 12 / 13, together 27 of 44 / 28. Average time of a task: Mistral 66 / 76 s, MiniMax 60 / 168 s. Median of the solved ones: 32 / 32 and 34 / 69 s. Median model call: 2.7 / 3.8 and 2.3 / 5.5 s, slowest tenth from 5.1 / 7.9 and 3.9 / 19.9 s. Calls per task: Mistral 10.5 / 8.8, MiniMax 11.6 / 13.3.
+- So as many solved within chance, and faster: MiniMax by far, Mistral little, since it needed more calls. **Low is now the default for these two, in Cue too; `SIGHT_THINKING=full` turns it off.** The hidden sets were not run with it.
+- Qwen 3.8 27B: 9 of 22, 49 s, median call 1.6 s. The fastest, and it solves too few. Its 15 of 18 right first steps on saved screens said nothing about whole tasks.
+
+### E119 - Moves the program finishes by itself, so the model is asked less often
+
+- Why: after E118 the number of calls (9 to 12 per task) is what is left to cut. **Counted on 2026-12-30 (`acts3`, plain agent), per task, Mistral / MiniMax:** 1.6 / 2.1 calls did nothing but scroll, 1.1 / 2.0 replies were cut off because a control had moved, 2.0 / 3.7 times a lone click followed a lone click (partly the two halves of a dropdown), and clicks without an effect waited 3.9 / 4.1 s in all. The button after a filled form took a call of its own in 0.15 to 0.23 of the tasks.
+- Not the same as E96 (steps ahead): there the model named further steps for screens it had not seen, and mostly the thing was not there. Here one step is finished, or done with what is on the screen.
+- Change (`shortcuts.py`, for `sight_agent.py` and Cue, off unless `SIGHT_SHORTCUTS=on`):
+  - `select` opens a dropdown and clicks the option of that name, only if exactly one such option is new on the screen. The caption of a dropdown stands for the dropdown.
+  - `scroll` with a text scrolls on until the text shows, the page ends, or ten times.
+  - A control that moved in the middle of a batch is found again by its name, if only one had it before and only one has it now.
+  - A click waits 1.8 s for an effect instead of 3. Of 657 clicks that worked, 15 took longer than 1.8 s in all. If the screen changed after that, the model is told so.
+  - The model is told to put the button of a form at the end of the same batch, with two examples.
+  - Every press goes through the hand and its gates as before; an option is checked for consent like a click.
+- First replies on saved screens, Mistral, 3 tasks x 6: with the button or the whole search in one reply 17 of 18 (before 2 of 18), one reply was only a sentence. MiniMax and Qwen take up little of it.
+- The harness now logs `agent_seconds`: without starting and closing Firefox, pictures and the pause.
+- Runs: `acts3`, plain agent, less thinking (E118), on and off in turn, twice each for Mistral and MiniMax; then `acts_holdout2` twice each with Mistral, totals only. Result: not measured yet.

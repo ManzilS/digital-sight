@@ -24,6 +24,7 @@ for _p in (_BENCH_DIR, _AGENT_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import shortcuts  # noqa: E402
 from scene_text import select_and_format_scene  # noqa: E402
 from sight_agent import (  # noqa: E402
     SCHEMA,
@@ -442,7 +443,9 @@ class GoalRunner:
             gate_mode = str(h_body.get("gate_mode") or "strict")
             with self._lock:
                 rec["gate_mode"] = gate_mode
-            system_prompt = build_system_prompt(gate_mode)
+            short = shortcuts.on()
+            system_prompt = build_system_prompt(gate_mode) + (shortcuts.PROMPT if short else "")
+            schema = shortcuts.with_select(SCHEMA) if short else SCHEMA
 
             session_id, created_session = self._ensure_session(window)
 
@@ -511,7 +514,7 @@ class GoalRunner:
                 if use_schema:
                     llm_body["response_format"] = {
                         "type": "json_schema",
-                        "json_schema": {"name": "action", "strict": True, "schema": SCHEMA},
+                        "json_schema": {"name": "action", "strict": True, "schema": schema},
                     }
 
                 # 2. Query LLM
@@ -566,6 +569,20 @@ class GoalRunner:
                 thought = (reply.get("thought") or "")[:240]
                 thoughts.append(thought)
                 step_results: list[dict[str, Any]] = []
+                els_now = els
+
+                def look() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+                    nonlocal session_id, els_now
+                    session_id, now = self._observe(session_id, window)
+                    els_now = select_and_format_scene(now, prev_obs=None)[0]
+                    return now, els_now
+
+                def act(r: dict[str, Any]) -> dict[str, Any]:
+                    if self._stop_event.is_set():
+                        return {"status": "Stopped", "detail": "Stopped by operator."}
+                    got = self._act(r)
+                    return self._await_approval(rec, r, got) if got.get("status") == "NeedsUser" else got
+
                 finished = False
                 t_hand0 = time.perf_counter()
 
@@ -613,6 +630,8 @@ class GoalRunner:
                     el = None
                     if isinstance(n, int) and 1 <= n <= len(els):
                         el = els[n - 1]
+                        if act_kind == "select":
+                            el = shortcuts.dropdown_for(el, els)
                         rev = {
                             "epoch": obs["revision"]["epoch"],
                             "sequence": obs["revision"]["sequence"],
@@ -628,7 +647,7 @@ class GoalRunner:
                                 "region": el.get("region"),
                                 "rev": rev,
                             }
-                    elif act_kind in ("click", "double_click", "right_click", "hover", "drag"):
+                    elif act_kind in ("click", "double_click", "right_click", "hover", "drag", "select"):
                         last = f"element {n!r} not in list"
                         step_results.append({"action": act_kind, "status": "Error", "detail": last})
                         break
@@ -666,10 +685,12 @@ class GoalRunner:
                         req["keys"] = item.get("keys") or ""
                     elif act_kind == "scroll":
                         req["scroll"] = item.get("amount") or -5
+                    elif act_kind == "select":
+                        req["do"] = "click"
+                    if short and req["do"] == "click":
+                        req["timeout_ms"] = shortcuts.CLICK_WAIT_MS
 
-                    res = self._act(req)
-                    if res.get("status") == "NeedsUser":
-                        res = self._await_approval(rec, req, res)
+                    res = shortcuts.perform(act_kind, item, el, req, look, act, els, els_now) if short else act(req)
                     st = res.get("status", "Error")
                     detail = (res.get("detail") or "")[:200]
                     target_lbl = (

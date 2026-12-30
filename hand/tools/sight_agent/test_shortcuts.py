@@ -1,0 +1,102 @@
+"""Moves the program finishes by itself (E119)."""
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import shortcuts as sc
+from sight_agent import SCHEMA, batch_signature
+
+
+def el(role, label, y, x=100):
+    return {"id": f"{label}{y}", "role": role, "label": label, "confidence": 0.9, "bounds": {"x": x, "y": y, "width": 120, "height": 30}}
+
+
+class Screen:
+    """Shows the next page after every input."""
+
+    def __init__(self, *pages, answers=()):
+        self.pages, self.sent, self.answers = list(pages), [], list(answers)
+
+    def look(self):
+        return {"revision": {"epoch": 1, "sequence": len(self.sent)}}, self.pages[min(len(self.sent), len(self.pages)) - 1]
+
+    def act(self, req):
+        self.sent.append(req)
+        return {"status": self.answers.pop(0) if self.answers else "Done"}
+
+
+CITY = el("Dropdown", "Paris", 100)
+PAGE = [CITY, el("TextLabel", "Boston", 400), el("Button", "Find Flights", 500)]
+
+
+def choose(option, *pages, refuse=None, answers=()):
+    s = Screen(*pages, answers=answers)
+    return sc.select(s.look, s.act, CITY, {"do": "click", "target": {"id": "Paris100"}}, option, PAGE, refuse), s.sent
+
+
+def test_an_option_is_chosen_from_the_list_that_opened_and_not_from_the_page_behind_it():
+    res, sent = choose("boston", PAGE + [el("ListItem", "Boston", 160)])
+    assert res["status"] == "Done" and [r["do"] for r in sent] == ["click", "click"] and sent[1]["target"]["bounds"]["y"] == 160
+
+
+def test_an_option_that_does_not_show_or_shows_twice_goes_back_to_the_model():
+    assert choose("Boston", PAGE)[0]["status"] == "NotSeen"
+    res, sent = choose("Boston", PAGE + [el("ListItem", "Boston", 160), el("ListItem", "Boston", 200)])
+    assert res["status"] == "NotSeen" and len(sent) == 1
+
+
+def test_nothing_is_pressed_when_it_is_chosen_already_or_the_list_did_not_open_or_is_refused():
+    assert choose("Paris", PAGE)[1] == []
+    res, sent = choose("Boston", PAGE, answers=["NeedsUser"])
+    assert res["status"] == "NeedsUser" and len(sent) == 1
+    res, sent = choose("Boston", PAGE + [el("ListItem", "Boston", 160)], refuse=lambda _o, _e: "no")
+    assert res == {"status": "Rejected", "detail": "no"} and len(sent) == 1
+
+
+def scroll(text, *pages, start=PAGE, answers=()):
+    s = Screen(*pages, answers=answers)
+    return sc.scroll_to(s.look, s.act, {"do": "scroll", "scroll": -5, "target": {"id": "x"}}, text, start), s.sent
+
+
+def test_scrolls_until_the_text_shows():
+    res, sent = scroll("submit", [el("Button", "A", 10)], [el("Button", "B", 10)], [el("Button", "Submit form", 10)])
+    assert "is on the screen now" in res["detail"] and len(sent) == 3
+
+
+def test_does_not_scroll_for_what_is_there_and_stops_at_the_end_of_the_page():
+    assert scroll("Find Flights", PAGE)[1] == []
+    res, sent = scroll("Submit", PAGE)
+    assert "page ended" in res["detail"] and len(sent) == 2
+
+
+def test_part_of_a_word_is_not_the_text():
+    res, _ = scroll("add", [el("Button", "Address", 10)])
+    assert "did not show" in res["detail"]
+
+
+def test_scrolls_the_page_when_the_thing_under_the_pointer_is_gone():
+    res, sent = scroll("Submit", PAGE, [el("Button", "Submit", 10)], answers=["TargetLost"])
+    assert res["status"] == "Done" and "target" not in sent[1]
+
+
+def test_a_control_that_moved_is_found_only_when_its_name_is_unique():
+    send = el("Button", "Send", 100)
+    assert sc.same_by_name(send, [send], [el("Button", "Send", 300)])["bounds"]["y"] == 300
+    assert sc.same_by_name(send, [send], [send, el("Button", "Send", 300)]) is None
+    assert sc.same_by_name(send, [send, el("Button", "Send", 300)], [send]) is None
+    assert sc.same_by_name(send, [send], [el("TextLabel", "Send", 300)]) is None
+
+
+def test_select_is_offered_only_with_the_switch_and_remembered_by_its_option():
+    names = sc.with_select(SCHEMA)["properties"]["actions"]["items"]["properties"]["action"]["enum"]
+    assert "select" in names and "select" not in SCHEMA["properties"]["actions"]["items"]["properties"]["action"]["enum"]
+    one, two = ([{"action": "select", "element": 1, "text": t}] for t in ("Boston", "Rome"))
+    assert batch_signature(one, PAGE) != batch_signature(two, PAGE)
+
+
+def test_the_caption_of_a_dropdown_stands_for_the_dropdown():
+    caption, far = el("TextLabel", "From", 65), el("TextLabel", "Welcome", 900)
+    assert sc.dropdown_for(caption, [caption, CITY, el("Dropdown", "Rome", 160)]) is CITY
+    assert sc.dropdown_for(far, [far, CITY]) is far
+    beside = el("TextLabel", "From", 100, x=-60)
+    assert sc.dropdown_for(beside, [beside, CITY]) is CITY
