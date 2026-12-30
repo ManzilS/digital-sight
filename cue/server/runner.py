@@ -32,6 +32,7 @@ from sight_agent import (  # noqa: E402
     batch_signature,
     build_system_prompt,
     notes_line,
+    own_window_x,
     parse_reply,
     screen_fingerprint,
     strip_premature_done,
@@ -690,7 +691,11 @@ class GoalRunner:
                     if short and req["do"] == "click":
                         req["timeout_ms"] = shortcuts.CLICK_WAIT_MS
 
-                    res = shortcuts.perform(act_kind, item, el, req, look, act, els, els_now) if short else act(req)
+                    refused = own_window_x(el, obs, goal) if window and act_kind in ("click", "double_click") else None
+                    if refused:
+                        res = {"status": "Rejected", "detail": refused}
+                    else:
+                        res = shortcuts.perform(act_kind, item, el, req, look, act, els, els_now) if short else act(req)
                     st = res.get("status", "Error")
                     detail = (res.get("detail") or "")[:200]
                     target_lbl = (

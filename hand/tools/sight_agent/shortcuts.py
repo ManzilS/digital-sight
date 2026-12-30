@@ -1,4 +1,4 @@
-"""Moves the program finishes by itself, so that the model is asked less often (E119, `SIGHT_SHORTCUTS=on`).
+"""Moves the program finishes by itself, so that the model is asked less often (E119; `SIGHT_SHORTCUTS=off` turns them off).
 
 - `select`: opens a dropdown and clicks the option of that name.
 - `scroll` with a text: scrolls on until that text is on the screen or the page ends.
@@ -30,7 +30,7 @@ CLICK_WAIT_MS = 1800  # of 657 clicks that worked, about 1 in 50 took longer tha
 
 
 def on() -> bool:
-    return os.environ.get("SIGHT_SHORTCUTS", "").strip().lower() in ("on", "1", "true")
+    return os.environ.get("SIGHT_SHORTCUTS", "").strip().lower() not in ("off", "0", "false")
 
 
 def with_select(schema: dict) -> dict:
@@ -120,9 +120,13 @@ def select(look, act, dropdown: dict, req: dict, option: str, before: list[dict]
     obs, els = look()
     old = {(e.get("label"), round(e["bounds"]["x"]), round(e["bounds"]["y"])) for e in before}
     # New since the list opened, so that a word of the page behind it is not taken for the option
-    fits = [e for e in els if _plain(e.get("label")) == wanted and not e.get("_synthetic") and not _inside(e, dropdown["bounds"])
-            and (e.get("label"), round(e["bounds"]["x"]), round(e["bounds"]["y"])) not in old]
+    new = [e for e in els if not e.get("_synthetic") and not _inside(e, dropdown["bounds"])
+           and (e.get("label"), round(e["bounds"]["x"]), round(e["bounds"]["y"])) not in old]
+    # The eye reads "Yes" as "Yes-" at times: such an end counts only if no option has exactly the name asked for
+    fits = [e for e in new if _plain(e.get("label")) == wanted] or [e for e in new if _plain(e.get("label")).rstrip(" -.") == wanted]
     if len(fits) != 1:
+        if not fits and dropdown.get("role") == "TextBox":
+            return {"status": "NotSeen", "detail": f"no list with {option!r} opened: this looks like a text box, use \"type\" for it"}
         why = "is not among the options that show" if not fits else "is there more than once"
         return {"status": "NotSeen", "detail": f"the list was opened, but {option!r} {why}: look at the list and click the option, or scroll the list"}
     no = refuse(fits[0], els) if refuse else None

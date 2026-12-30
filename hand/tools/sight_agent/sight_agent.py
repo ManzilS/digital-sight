@@ -1049,7 +1049,9 @@ def run_goal(
                     req["timeout_ms"] = shortcuts.CLICK_WAIT_MS
 
                 sent_at = time.time()
-                refused = before_act("click" if act_kind == "select" else act_kind, el, els) if before_act else None
+                refused = own_window_x(el, obs, goal) if window and act_kind in ("click", "double_click") else None
+                if not refused and before_act:
+                    refused = before_act("click" if act_kind == "select" else act_kind, el, els)
                 if refused:
                     res = {"status": "Rejected", "detail": refused}
                 else:
@@ -1108,6 +1110,21 @@ def run_goal(
                 pass
 
     return {"goal": goal, "gate_mode": gate_mode, "status": final_status, "actions": actions_log}
+
+
+_MAY_CLOSE = re.compile(r"\b(close|quit|exit|minimi[sz]e|maximi[sz]e)\b", re.I)
+
+
+def own_window_x(el: dict | None, obs: dict, goal: str) -> str | None:
+    """Why not to click `el`, if it is the X of the very window the run works in. Three runs on three sites ended that way:
+    the X was taken for that of a pop-up, or it had no name (E120). `obs` must be a look at that window alone."""
+    if not el or not obs.get("frame_width") or _MAY_CLOSE.search(goal):
+        return None
+    b = el["bounds"]
+    x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+    if x < obs["frame_width"] - 55 or y > 34 or b["width"] > 80:
+        return None
+    return "that is the X of the window you work in: it would close everything. A pop-up or panel has its own X inside the page"
 
 
 def main() -> None:

@@ -4,7 +4,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import shortcuts as sc
-from sight_agent import SCHEMA, batch_signature
+from sight_agent import SCHEMA, batch_signature, own_window_x
 
 
 def el(role, label, y, x=100):
@@ -100,3 +100,21 @@ def test_the_caption_of_a_dropdown_stands_for_the_dropdown():
     assert sc.dropdown_for(far, [far, CITY]) is far
     beside = el("TextLabel", "From", 100, x=-60)
     assert sc.dropdown_for(beside, [beside, CITY]) is CITY
+
+
+def test_a_dash_the_eye_adds_to_an_option_counts_only_without_an_exact_match():
+    res, sent = choose("Yes", PAGE + [el("Button", "Yes-", 160), el("Button", "No-", 200)])
+    assert res["status"] == "Done" and sent[1]["target"]["bounds"]["y"] == 160
+    res, sent = choose("A", PAGE + [el("ListItem", "A-", 160), el("ListItem", "A", 200)])
+    assert res["status"] == "Done" and sent[1]["target"]["bounds"]["y"] == 200
+    assert choose("A-", PAGE + [el("ListItem", "A", 200)])[0]["status"] == "NotSeen"
+
+
+def test_the_x_of_the_window_worked_in_is_not_clicked_unless_the_goal_says_so():
+    obs = {"frame_width": 1180}
+    x = {"label": "", "bounds": {"x": 1128, "y": 0, "width": 43, "height": 44}}
+    assert own_window_x(x, obs, "Put two cucumbers in the cart")
+    assert own_window_x(x, obs, "Close the window") is None
+    for other in ({"x": 1134, "y": 42, "width": 37, "height": 41}, {"x": 1083, "y": 1, "width": 39, "height": 42}, {"x": 1100, "y": 90, "width": 40, "height": 40}):
+        assert own_window_x({"label": "X", "bounds": other}, obs, "Put two cucumbers in the cart") is None
+    assert own_window_x(None, obs, "x") is None

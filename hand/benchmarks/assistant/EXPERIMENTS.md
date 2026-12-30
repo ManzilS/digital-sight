@@ -2657,4 +2657,25 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
   - Every press goes through the hand and its gates as before; an option is checked for consent like a click.
 - First replies on saved screens, Mistral, 3 tasks x 6: with the button or the whole search in one reply 17 of 18 (before 2 of 18), one reply was only a sentence. MiniMax and Qwen take up little of it.
 - The harness now logs `agent_seconds`: without starting and closing Firefox, pictures and the pause.
-- Runs: `acts3`, plain agent, less thinking (E118), on and off in turn, twice each for Mistral and MiniMax; then `acts_holdout2` twice each with Mistral, totals only. Result: not measured yet.
+- Runs: `acts3`, plain agent, less thinking (E118), on and off in turn, twice each for Mistral and MiniMax; then `acts_holdout2` twice each with Mistral, totals only.
+- **Result (2026-12-30, commit 1c4e789), on / off; seconds are the agent's own time:**
+
+| | passed | seconds, all tasks | seconds, passed tasks (mean; median) | calls per task |
+|---|---|---|---|---|
+| Mistral, `acts3` | 16 / 17 of 22 | 37.8 / 48.3 | 29 / 33; 12 / 31 | 6.7 / 9.9 |
+| MiniMax, `acts3` | 14 / 14 of 22 | 47.8 / 46.6 | 30 / 29; 19 / 25 | 11.2 / 12.0 |
+| Mistral, `acts_holdout2` | 14 / 14 of 16 | 26.1 / 30.3 | 27 / 20; 21 / 18 | 5.4 / 6.9 |
+
+- One Mistral run with the moves on broke off with a harness error and counts as failed with 0 s (see E120). Without that task on both sides: 35.6 / 43.9 s, so about a fifth faster, not the 22 % of the table.
+- Mistral asks a third less often on `acts3`. MiniMax gains nothing: it seldom uses the moves. On the hidden set all tasks together were 14 % faster, but the passed ones slower; 16 runs are too few to tell which holds.
+- `select` worked 14 of 28 times. Of the rest, 9 did not find the option: 3 times it was "Yes", which the eye read as "Yes-" (seen on two of the three pictures), the others were mostly text boxes. 4 were presses on "Search" without effect, 1 was stale.
+- The failures looked at (signup, route twice, time sum, drink form) were not caused by the moves, except that the missed "Yes" cost turns in the drink form. The signup fails more without them (3 of 4, with them 1 of 4): the site's message after Submit shows up outside the view. Open, seen on one site only.
+- **Kept, now the default** in the agent and Cue (`SIGHT_SHORTCUTS=off` turns it off): no fewer passes beyond chance, and faster with Mistral.
+
+### E120 - The agent does not close its own window; "Yes-" is "Yes"
+
+- Why: three `acts3` runs on 2026-12-30 (StackDemo, OSRM, GreenKart; both models, moves on and off) broke off with "window is no longer open". Firefox had ended normally (exit code 0) right after a click on "X" or on a control without a name. The frames show nothing else that could close it, but the log of a broken run does not hold the point of the click, so this is the likely cause, not a proven one.
+- Change: in a run tied to one window, a click on that window's own X (right 55 pixels, top 34) is refused with the reason, unless the goal speaks of closing, quitting, minimising or maximising. In the agent and Cue.
+- Change: `select` takes an option read with a dash or dot at its end, only if no option has exactly the name, and only if one fits. On a text box it says to use `type`.
+- Not covered: Alt+F4, Ctrl+W, the X of the last tab.
+- Runs: `acts3` twice each with Mistral and MiniMax, for faults rather than a comparison. Result: not measured yet.
