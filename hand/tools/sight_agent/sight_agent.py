@@ -18,6 +18,7 @@ system prompt for `strict`, `guarded`, or `risky` gate modes. Includes:
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -826,6 +827,18 @@ def http_req(
             return e.code, raw
 
 
+PICTURE_TOLD = ("\n\nA picture of the same screen comes with every request. See in it where things stand, which row and column they belong to, what is "
+                "selected and whether your last step did what you meant. Name what you act on by its number in the list.")
+
+
+def with_picture(text: str, jpg: bytes | None):
+    """The user message with a picture of the screen beside the list (E132), or the text alone."""
+    if not jpg:
+        return text
+    return [{"type": "text", "text": text},
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(jpg).decode("ascii")}}]
+
+
 def while_checking(call, check, every: float = 0.1):
     """The result of `call`, with `check()` run all the while: a pause or an end need not wait for the model's reply."""
     if not check:
@@ -879,6 +892,9 @@ def run_goal(
     short = shortcuts.on()
     system_prompt = build_system_prompt(gate_mode) + (shortcuts.PROMPT if short else "")
     schema = shortcuts.with_select(SCHEMA) if short else SCHEMA
+    pictures = os.environ.get("SIGHT_PICTURE") == "on"  # leaves the PC with a cloud model, like the list
+    if pictures:
+        system_prompt += PICTURE_TOLD
 
     # 2. Resolve or open an eye session.
     created_session = False
@@ -940,6 +956,12 @@ def run_goal(
             if o_status != 200 or not isinstance(obs, dict) or "revision" not in obs:
                 raise RuntimeError(f"eye observe failed: HTTP {o_status} {str(obs)[:200]}")
 
+            jpg = None
+            if pictures:
+                try:
+                    jpg = picture()
+                except OSError as exc:
+                    print(f"  [step {step}] no picture: {exc!r}", flush=True)
             look_s = round(time.time() - looked, 2)
             found = obs.get("elements") or []
             if window:
@@ -982,7 +1004,7 @@ def run_goal(
                 "model": model_id,
                 "messages": [
                     {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt + (" /no_think" if no_think else "")},
+                    {"role": "user", "content": with_picture(user_prompt + (" /no_think" if no_think else ""), jpg)},
                 ],
                 "temperature": 0,
                 "max_tokens": max_tokens,

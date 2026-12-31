@@ -366,3 +366,10 @@ class OpenListUnderTest(unittest.TestCase):
         self.assertFalse(already_chosen(end, "The start time must be 4:30 PM", task))  # set wrongly: change it
         self.assertFalse(already_chosen(_el("Button", 1, 1, 9, 9, "10:30 AM"), "I need 5:30 PM", task))
         self.assertFalse(already_chosen(_el("Button", 1, 1, 9, 9, "Choose end time"), "I need 5:30 PM", task))
+
+
+def test_the_picture_goes_beside_the_list_and_only_when_there_is_one():
+    from sight_agent import with_picture
+    assert with_picture("Screen:", None) == "Screen:"
+    text, image = with_picture("Screen:", b"\xff\xd8")
+    assert text == {"type": "text", "text": "Screen:"} and image["image_url"]["url"] == "data:image/jpeg;base64,/9g="
