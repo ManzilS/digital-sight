@@ -34,6 +34,7 @@ from sight_agent import (  # noqa: E402
     build_system_prompt,
     notes_line,
     own_window_x,
+    page_buttons_only,
     parse_reply,
     screen_fingerprint,
     strip_premature_done,
@@ -484,6 +485,8 @@ class GoalRunner:
                 if shortcuts.may_slide(history):
                     self._wait_until_still(session_id)
                 session_id, obs = self._observe(session_id, window)
+                if window:
+                    obs = page_buttons_only(obs, goal)
                 els, formatted = select_and_format_scene(obs, prev_obs=prev_obs)
                 prev_obs = obs
                 eye_ms = int((time.perf_counter() - t_eye0) * 1000)
@@ -583,6 +586,8 @@ class GoalRunner:
                     nonlocal session_id, els_now
                     self._wait_until_still(session_id)
                     session_id, now = self._observe(session_id, window)
+                    if window:
+                        now = page_buttons_only(now, goal)
                     els_now = select_and_format_scene(now, prev_obs=None)[0]
                     return now, els_now
 

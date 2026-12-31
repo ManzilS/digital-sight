@@ -173,6 +173,37 @@ def card_names(els: list[dict[str, Any]]) -> dict[int, str]:
     return out
 
 
+_VALUE = re.compile(r"^\W{0,2}\d[\d.,]*\s*(%|years?|months?|days?)?\W{0,2}$", re.I)
+
+
+def box_captions(els: list[dict[str, Any]]) -> dict[int, str]:
+    """Number -> the caption of a box that holds a number. A filled box is listed by what stands in it, and its caption came lines
+    before or after it: of several amounts on a page of a calculator none said which was the price of the house (E126)."""
+    words = [(i, e["bounds"], " ".join(e["label"].split()).strip(" -.:")) for i, e in enumerate(els, 1)
+             if not e.get("_synthetic") and e.get("role") in ("TextLabel", "Button", "TextBox") and _is_name(e.get("label") or "")]
+    out: dict[int, str] = {}
+    for i, e in enumerate(els, 1):
+        if e.get("_synthetic") or e.get("role") not in ("Button", "TextBox", "Dropdown") or not _VALUE.match((e.get("label") or "").strip()):
+            continue
+        b = e["bounds"]
+        mid = b["y"] + b["height"] / 2
+        near = []
+        for n, c, text in words:
+            gap = b["x"] - (c["x"] + c["width"])
+            if n == i or len(text) > 40 or _squeezed(e["label"]) in _squeezed(text):
+                continue
+            if abs(c["y"] + c["height"] / 2 - mid) <= 12 and -8 <= gap <= 220:
+                between = any(o is not e and abs(o["bounds"]["y"] + o["bounds"]["height"] / 2 - mid) <= 12
+                              and c["x"] + c["width"] - 4 < o["bounds"]["x"] + o["bounds"]["width"] / 2 < b["x"] for o in els if not o.get("_synthetic"))
+                if not between:
+                    near.append((max(gap, 0.0), text))
+            elif e["role"] != "Button" and -4 <= b["y"] - (c["y"] + c["height"]) <= 30 and abs(c["x"] - b["x"]) <= 36:
+                near.append((b["y"] - (c["y"] + c["height"]) + 5, text))
+        if near:
+            out[i] = min(near)[1]
+    return out
+
+
 def _format_element_line(idx: int, el: dict[str, Any], include_coords: bool = False) -> str:
     b = el["bounds"]
     role = el.get("role") or "Unknown"
@@ -730,6 +761,6 @@ def select_and_format_scene(
         lines.append(f"[{left_out} more things on this screen are not listed: scroll down a little to read them]")
 
     text = "\n".join(lines)
-    for i, whose in card_names(ordered).items():
+    for i, whose in (box_captions(ordered) | card_names(ordered)).items():
         text = re.sub(rf"(?m)^( *\[{i}\] .*)$", lambda m, whose=whose: f"{m[1]}, for {whose!r}", text, count=1)
     return ordered, text

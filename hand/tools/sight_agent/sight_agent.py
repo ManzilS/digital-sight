@@ -29,7 +29,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "agent_bench"))
-from scene_text import select_and_format_scene  # noqa: E402
+from scene_text import card_names, select_and_format_scene  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from llm_providers import ProviderConfigError, resolve, response_text, response_usage, request_fields  # noqa: E402
@@ -284,6 +284,8 @@ def screen_fingerprint(formatted_scene: str) -> str:
 def batch_signature(batch: list[dict], els: list[dict]) -> str:
     """Human-readable normalized signature for an action batch (for deduplication & failure memory)."""
     segs: list[str] = []
+    owners: dict[int, str] | None = None
+    address = shortcuts.address_of(els)
     for item in batch:
         act = str(item.get("action") or "").strip().lower()
         if not act:
@@ -309,7 +311,10 @@ def batch_signature(batch: list[dict], els: list[dict]) -> str:
                 lbl = (el.get("label") or "").strip() or f"{el.get('role', 'El')}#{el_n}"
             else:
                 lbl = str(el_n)
-            segs.append(f'{act} "{lbl[:24]}"')
+            # "Add to cart" of another product, or on another page, is another step and no repetition (E126)
+            owners = card_names(els) if owners is None else owners
+            where = f" for {owners[el_n][:40]!r}" if el_n in owners else f" at {address['label'].strip()[-40:]}" if address else ""
+            segs.append(f'{act} "{lbl[:24]}"{where}')
         elif act == "scroll":
             to = str(item.get("text") or "").strip()
             segs.append(f"scroll {item.get('amount') or -5}" + (f' to "{to[:24]}"' if to else ""))
@@ -890,6 +895,8 @@ def run_goal(
                 raise RuntimeError(f"eye observe failed: HTTP {o_status} {str(obs)[:200]}")
 
             look_s = round(time.time() - looked, 2)
+            if window:
+                obs = page_buttons_only(obs, goal)
             els, formatted = select_and_format_scene(obs, prev_obs=prev_obs)
             prev_obs = obs
             stop = before_step(step, obs, els) if before_step else None
@@ -972,6 +979,8 @@ def run_goal(
                     shortcuts.wait_until_still(peek)
                 got = http_req("GET", f"{eye_url.rstrip('/')}/sessions/{session_id}/observe", token=eye_token)[1]
                 if isinstance(got, dict) and "revision" in got:
+                    if window:
+                        got = page_buttons_only(got, goal)
                     obs_now, els_now = got, select_and_format_scene(got, prev_obs=None)[0]
                 return obs_now, els_now
 
@@ -1144,6 +1153,15 @@ def own_window_x(el: dict | None, obs: dict, goal: str) -> str | None:
     if not in_tab_row and (x < obs["frame_width"] - 150 or y > 34 or b["width"] > 60):
         return None
     return "that is a button of the window you work in (close, minimise), not of the page. A pop-up or panel has its own X inside the page"
+
+
+def page_buttons_only(obs: dict, goal: str) -> dict:
+    """The look without what must not be clicked anyway: the buttons of the window itself, and signs of the browser without a name.
+    What is not in the list cannot be taken for a button of the page (E126)."""
+    if not isinstance(obs.get("elements"), list):
+        return obs
+    els = [e for e in obs["elements"] if not e.get("bounds") or not own_window_x(e, obs, goal)]
+    return {**obs, "elements": shortcuts.without_nameless_browser_signs(els)}
 
 
 def main() -> None:

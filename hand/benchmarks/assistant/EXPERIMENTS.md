@@ -2741,4 +2741,15 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - **Message out of view (signup form, which fails in about half of its runs):** the site writes "Success!" at the top of the page while the button is at the bottom. The model presses again and again, or reports that nothing was said. Now a Submit, Send, Save and the like that shows nothing gets the advice to look at the top first.
 - **"Press OK to proceed" (contact form):** the model pressed esc, which cancels. **Out of stock (pliers):** it pressed "+" on a greyed button until it was stopped. One line each in the instructions (part of `SIGHT_SHORTCUTS`). Each was seen on one site only, so these two are common sense rather than counted faults.
 - Open: a cart that opens in a drawer is pressed again while it still loads, and closes (Sauce Demo).
-- Runs overnight: all open sets of acts and jobs twice, the hidden sets `acts_holdout2`, `acts_holdout`, `jobs_holdout` (totals only), Mistral; `acts3` with MiniMax. Result: not measured yet.
+- Runs overnight: all open sets of acts and jobs twice, the hidden sets `acts_holdout2`, `acts_holdout`, `jobs_holdout` (totals only), Mistral; `acts3` with MiniMax.
+- **Result (night to 2026-12-31, 08f224a, one try per task and round).** Mistral: acts3 9 and 10 of 11, acts2 11 and 9 of 11, acts 8 and 9 of 12, jobs 12 and 12 of 12 (25 s on average). Hidden sets, totals only: acts_holdout2 7 and 8 of 8, acts_holdout 5 of 8, jobs_holdout 7 of 8. MiniMax acts3: 8 of 11. Open sets together 80 of 92 (87 %), hidden sets 27 of 32 (84 %). The checkout address was not typed again in the failed runs that were read. Not separable by set: how much of this is E124 and how much E125.
+
+### E126 - Words in the address bar, the same button of another product, the browser's own signs, captions of filled boxes
+
+From the failed runs of the night, each seen on two or more sites or not tied to a site:
+
+- **`scroll` with a text looked in the address bar.** After a search the address and the tab hold the words looked for, so it said "on the screen already" and did not move (clothes shop, both rounds). Now the rows of the browser do not count. The same answer made models scroll to the same text up to ten times (floor area with MiniMax, clothes): it now says what to do next.
+- **"Add to cart" of another product counted as a repetition** and was blocked after a few (clothes, vegetables). A click is now remembered with the product it belongs to, or else with the address of the page.
+- **The browser's own signs.** The pliers task ended twice with "window is no longer open": the model pressed a nameless sign in the address bar while it looked for the cart, and Firefox moved the page into a window of its own. The buttons of the window were refused, but still listed, and were tried again and again. Both are now left out of the list (agent and Cue), unless the goal speaks of closing the window. Not done: following the page into its new window.
+- **Captions of filled boxes.** A box with a number was listed as "$300,000" with no word of what it is. Now: `Button "$300,000", for 'Home Price'`. Read through on saved pages of about 25 tasks: right for nearly all boxes of the one calculator among them (mortgage), a handful of odd but harmless ones there and elsewhere ("2026", for 'Dec').
+- Result: not measured yet.

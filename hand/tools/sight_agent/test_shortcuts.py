@@ -4,7 +4,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import shortcuts as sc
-from sight_agent import SCHEMA, batch_signature, own_window_x
+from sight_agent import SCHEMA, batch_signature, own_window_x, page_buttons_only
 
 
 def el(role, label, y, x=100):
@@ -150,3 +150,34 @@ def test_advice_after_a_refusal_and_after_a_submit_that_shows_nothing():
     assert "ctrl+home" in sc.advice("click", submit, {"status": "NoEffect"})
     assert "ctrl+home" in sc.advice("click", submit, {"status": "Done", "target_only": True})
     assert sc.advice("click", submit, {"status": "Done"}) == "" == sc.advice("click", {"label": "Add"}, {"status": "NoEffect"})
+
+
+ADDRESS = el("TextLabel", "shop.example.com/products?search=Men Tshirt", 48, x=260)
+
+
+def test_words_in_the_address_or_the_tab_are_not_on_the_page():
+    top = [ADDRESS, el("Button", "Men Tshirt - Shop", 12)]
+    res, sent = scroll("Men Tshirt", top + [el("TextLabel", "Men Tshirt", 400)], start=top)
+    assert "scrolled 1 times" in res["detail"] and len(sent) == 1
+    assert "already" in scroll("Men Tshirt", top, start=top + [el("TextLabel", "Men Tshirt", 400)])[0]["detail"]
+
+
+def test_the_same_button_of_another_product_or_page_is_another_step():
+    click = [{"action": "click", "element": 1}]
+    add = el("Button", "Add to cart", 500)
+    other = el("TextLabel", "shop.example.com/products?search=Winter Top", 48, x=260)
+    assert batch_signature(click, [add, ADDRESS]) == batch_signature(click, [add, ADDRESS])
+    assert batch_signature(click, [add, ADDRESS]) != batch_signature(click, [add, other])
+    cards = [el("TextLabel", "Blue Top", 300, x=0), el("TextLabel", "Red Dress", 300, x=300),
+             el("Button", "Add to cart", 340, x=0), el("Button", "Add to cart", 340, x=300)]
+    one, two = (batch_signature([{"action": "click", "element": n}], cards) for n in (3, 4))
+    assert "Blue Top" in one and "Red Dress" in two
+
+
+def test_buttons_of_the_window_and_nameless_browser_signs_are_not_listed():
+    def at(label, x, y):
+        return {"role": "Icon", "label": label, "bounds": {"x": x, "y": y, "width": 30, "height": 30}}
+    obs = {"frame_width": 1180, "elements": [ADDRESS, at("Close", 1130, 5), at("Minus", 1040, 5), at("", 860, 49), at("Refresh", 120, 49), at("", 950, 200)]}
+    left = page_buttons_only(obs, "Put two pliers in the cart")["elements"]
+    assert [e["label"] for e in left] == [ADDRESS["label"], "Refresh", ""]
+    assert len(page_buttons_only(obs, "Close the window")["elements"]) == 5

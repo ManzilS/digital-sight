@@ -3,7 +3,7 @@ import pathlib
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from scene_text import card_names, select_and_format_scene
+from scene_text import box_captions, card_names, select_and_format_scene
 
 
 def el(role, label, x, y, w, h):
@@ -59,3 +59,13 @@ def test_names_under_their_buttons_and_links_without_an_action():
         if e["label"] == "Quick add":
             e["label"] = "Jane Miller"
     assert card_names(els) == {}
+
+
+def test_a_filled_box_says_its_caption():
+    def at(role, label, x, y, w=100):
+        return {"id": f"{x},{y}", "role": role, "label": label, "bounds": {"x": x, "y": y, "width": w, "height": 24}}
+    els = [at("TextLabel", "Home Price --", 10, 100), at("Button", "$300,000", 150, 101), at("TextLabel", "Loan Term", 10, 140),
+           at("Button", "30", 150, 140), at("Button", "$9.99", 600, 100), at("TextLabel", "Payment $5", 10, 180), at("Button", "$5", 150, 180)]
+    assert box_captions(els) == {2: "Home Price", 4: "Loan Term"}
+    text = select_and_format_scene({"elements": els, "revision": {"epoch": 1, "sequence": 1}})[1]
+    assert "Button \"$300,000\", for 'Home Price'" in text

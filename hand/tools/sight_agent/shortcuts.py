@@ -187,8 +187,33 @@ def select(look, act, dropdown: dict, req: dict, option: str, before: list[dict]
     return {**res, "detail": f"chose {fits[0]['label']!r}"} if res.get("status") == "Done" else res
 
 
+_ADDRESS = re.compile(r"^(https?://)?[\w-]+(\.[\w-]+)*\.[a-z]{2,}(:\d+)?/\S*", re.I)
+
+
+def address_of(els: list[dict]) -> dict | None:
+    """What stands in the browser's address bar, if the list shows one: the topmost address, in the upper part of the window."""
+    return min((e for e in els if e["bounds"]["y"] <= 110 and _ADDRESS.match((e.get("label") or "").strip())), key=lambda e: e["bounds"]["y"], default=None)
+
+
+def _in_browser_rows(e: dict, address: dict | None) -> bool:
+    """In the row of the address or above it (the tabs), so of the browser and not of the page."""
+    if not address or e.get("_synthetic"):
+        return False
+    a, b = address["bounds"], e["bounds"]
+    return b["y"] + b["height"] / 2 <= a["y"] + a["height"] + 4
+
+
+def without_nameless_browser_signs(els: list[dict]) -> list[dict]:
+    """The list without the browser's own signs that could not be named: one was taken for the cart, and Firefox moved the page
+    into a window of its own (E126)."""
+    address = address_of(els)
+    return [e for e in els if (e.get("label") or "").strip() or not _in_browser_rows(e, address)]
+
+
 def _shows(text: str, els: list[dict]) -> str | None:
-    wanted = _plain(text)
+    # After a search the address and the tab hold the words looked for, though the page does not show them yet (E126)
+    address = address_of(els)
+    wanted, els = _plain(text), [e for e in els if not _in_browser_rows(e, address)]
     return next((e["label"] for e in els if f" {wanted} " in f" {_plain(e.get('label'))} "), None) if wanted else None
 
 
@@ -196,7 +221,8 @@ def scroll_to(look, act, req: dict, text: str, els: list[dict]) -> dict:
     """Scrolls by the amount of `req` until `text` shows. The page has ended when two looks after a scroll are the same."""
     found = _shows(text, els)
     if found:
-        return {"status": "Done", "detail": f"{found[:60]!r} is on the screen already"}
+        return {"status": "Done", "detail": f"{found[:60]!r} is on the screen already, nothing was scrolled: "
+                                                "use it now, or scroll with \"amount\" alone to go further"}
 
     def picture(now: list[dict]) -> list[tuple]:
         return [(e.get("label"), round(e["bounds"]["y"] / 8)) for e in now if e.get("label")]
