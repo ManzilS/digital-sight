@@ -34,6 +34,7 @@ from scene_text import card_names, select_and_format_scene  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from llm_providers import ProviderConfigError, resolve, response_text, response_usage, request_fields  # noqa: E402
 from progress import same_place_share  # noqa: E402
+import debug_screen  # noqa: E402
 import second_look  # noqa: E402
 import shortcuts  # noqa: E402
 
@@ -894,6 +895,13 @@ def run_goal(
 
     second = second_look.SecondLook(ask_again)
 
+    def picture() -> bytes:
+        req = urllib.request.Request(f"{eye_url.rstrip('/')}/sessions/{session_id}/frame.jpg", headers={"Authorization": f"Bearer {eye_token or ''}"})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=10) as got:
+            return got.read()
+
+    show = debug_screen.start(goal, model_key, max_steps, picture)
+
     def peek(rev: dict | None) -> tuple[int, object]:
         return http_req("GET", eye_url.rstrip("/") + shortcuts.still_path(session_id, rev), token=eye_token)
 
@@ -913,6 +921,7 @@ def run_goal(
                 obs = page_buttons_only(obs, goal)
             els, formatted = select_and_format_scene(obs, prev_obs=prev_obs)
             prev_obs = obs
+            show.looked(step, els, look_s)
             stop = before_step(step, obs, els) if before_step else None
             if stop:
                 final_status = "stopped"
@@ -924,6 +933,7 @@ def run_goal(
             if abort_msg:
                 final_status = "stuck"
                 actions_log.append({"step": step, "action": "abort", "detail": abort_msg})
+                show.note(f"Stopped: {abort_msg}")
                 print(f"  [step {step}] ABORT: {abort_msg}", flush=True)
                 break
             if short and last.startswith("NoEffect") and prev_fp and curr_fp != prev_fp:
@@ -960,6 +970,7 @@ def run_goal(
                     "json_schema": {"name": "action", "strict": True, "schema": schema},
                 }
 
+            show.asked(user_prompt)
             t0 = time.time()
             l_status, l_resp = llm.chat(body, timeout=600)
             if l_status != 200 and use_schema:
@@ -969,6 +980,7 @@ def run_goal(
             llm_s = round(time.time() - t0, 2)
             if l_status != 200 or not isinstance(l_resp, dict):
                 last = f"LLM error HTTP {l_status}"
+                show.note(last)
                 actions_log.append({"step": step, "error": last, "llm_s": llm_s})
                 continue
 
@@ -977,6 +989,8 @@ def run_goal(
             reply = parse_reply(raw_content)
             if reply is None:
                 last = bad_reply(raw_content)
+                show.answered(raw_content, "", [], llm_s)
+                show.note("The reply had no usable action in it")
                 print(f"  [step {step}] NO ACTION in the reply: {raw_content[:80]!r}", flush=True)
                 actions_log.append({"step": step, "error": "invalid_json", "raw": raw_content[:300], "llm_s": llm_s})
                 continue
@@ -984,6 +998,7 @@ def run_goal(
             batch = strip_premature_done(reply.get("actions") or [], els)
             thought = (reply.get("thought") or "")[:180]
             thoughts.append(thought)
+            show.answered(raw_content, thought, batch, llm_s)
             finished = False
             step_results: list[dict] = []
             obs_now, els_now = obs, els  # the last look, newer than `els` once a shortcut has looked again
@@ -1013,6 +1028,7 @@ def run_goal(
                 tracker.record_blocked(sig, ex_reason)
                 last = f"Blocked repeated failed approach ({sig}): {ex_reason}"
                 history.append(f"BLOCKED {sig}")
+                show.note(last)
                 actions_log.append({"step": step, "action": "blocked", "target": sig, "detail": last})
                 print(f"  [step {step}] BLOCKED: {last}", flush=True)
                 abort_msg = tracker.should_abort()
@@ -1031,11 +1047,13 @@ def run_goal(
                     llm_s = round(llm_s + time.time() - t0, 2)
                     if fault:
                         last = second_look.told(fault)
+                        show.did(b_idx, "Rejected", f"second look: {fault}", 0)
                         actions_log.append({"step": step, "action": "second_look", "thought": thought, "detail": fault, "llm_s": llm_s})
                         print(f"  [step {step}] SECOND LOOK: {fault}", flush=True)
                         break
                 if act_kind in ("done", "give_up"):
                     final_status = act_kind
+                    show.did(b_idx, "Done", "", 0)
                     actions_log.append({"step": step, "action": act_kind, "thought": thought, "llm_s": llm_s if b_idx == 0 else 0.0})
                     print(f"  [step {step}] {act_kind.upper()}: {thought}", flush=True)
                     finished = True
@@ -1064,6 +1082,7 @@ def run_goal(
                         }
                 elif act_kind in ("click", "double_click", "right_click", "hover", "drag", "select"):
                     last = f"element {n!r} not in list"
+                    show.did(b_idx, "Rejected", last, 0)
                     break
 
                 if act_kind == "drag":
@@ -1101,6 +1120,7 @@ def run_goal(
                     req["timeout_ms"] = shortcuts.CLICK_WAIT_MS
 
                 sent_at = time.time()
+                show.doing(b_idx)
                 refused = own_window_x(el, obs, goal) if window and act_kind in ("click", "double_click") else None
                 if not refused and before_act:
                     refused = before_act("click" if act_kind == "select" else act_kind, el, els)
@@ -1123,6 +1143,7 @@ def run_goal(
                 tracker.record(act_kind, target_lbl, st, (el or {}).get("role", ""))
                 step_results.append({"action": act_kind, "target": target_lbl, "status": st, "detail": detail})
                 last = f"{st}: {detail}"
+                show.did(b_idx, st, detail, time.time() - sent_at)
                 if res.get("bypassed_gate"):
                     last += f" [auto-approved: {res['bypassed_gate']}]"
                 history.append(shortcuts.told(act_kind, target_lbl, item, st, detail) if short else f"{act_kind} {target_lbl!r} -> {st}")
@@ -1157,6 +1178,7 @@ def run_goal(
             if finished:
                 break
     finally:
+        show.finished("error" if sys.exc_info()[0] else final_status)
         if created_session and session_id:
             try:
                 http_req("DELETE", f"{eye_url.rstrip('/')}/sessions/{session_id}", token=eye_token)

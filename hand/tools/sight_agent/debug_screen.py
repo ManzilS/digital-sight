@@ -1,0 +1,183 @@
+"""A page for a second screen that shows a run as it happens: what the eye saw, what the model was told and answered, what the hand did.
+
+    python hand/tools/sight_agent/debug_screen.py            serve the page on http://127.0.0.1:48790/ (stays up between runs)
+    SIGHT_DEBUG=on                                           set for a run: it writes every step down for the page
+
+The run only writes files; it never waits for the page, and nothing that goes wrong here can end a run. Every step is kept, so a run
+can be gone through again afterwards. The files hold what was on the screen: they stay on this PC, and the page is served to it alone.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import pathlib
+import queue
+import re
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = 48790
+HOME = pathlib.Path(os.environ.get("SIGHT_DEBUG_DIR") or pathlib.Path(tempfile.gettempdir()) / "sight_debug")
+
+
+class Off:
+    """Stands in when no debug screen is wanted: every call does nothing."""
+
+    def __getattr__(self, _name):
+        return lambda *_a, **_k: None
+
+
+class Debug:
+    def __init__(self, goal: str, model: str, max_steps: int, frame, home: pathlib.Path | None = None):
+        name = f"{dt.datetime.now():%Y-%m-%d_%H%M%S}_{os.getpid()}"
+        self.dir = (home or HOME) / name
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.frame = frame
+        self.run = {"run": name, "goal": goal, "model": model, "max_steps": max_steps, "began": time.time(), "status": "running", "steps": []}
+        self.step: dict = {}
+        self.todo: queue.Queue = queue.Queue()
+        self.writer = threading.Thread(target=self._write_all, daemon=True)
+        self.writer.start()
+        self._save()
+
+    # -- called by the run
+    def looked(self, step: int, els: list[dict], look_s: float) -> None:
+        self.step = {"n": step, "phase": "thinking", "since": time.time(), "look_s": look_s, "llm_s": None, "thought": "", "told": "", "reply": "",
+                     "actions": [], "note": "",
+                     "els": [{"n": i, "label": e.get("label") or "", "role": e.get("role") or "", "made_up": bool(e.get("_synthetic")),
+                              **{k: round((e.get("bounds") or {}).get(k) or 0) for k in ("x", "y", "width", "height")}} for i, e in enumerate(els, 1)]}
+        self._save(picture=True)
+
+    def asked(self, told: str) -> None:
+        self.step["told"] = told
+        self._save()
+
+    def answered(self, reply: str, thought: str, batch: list[dict], llm_s: float) -> None:
+        self.step.update(phase="acting", since=time.time(), reply=reply, thought=thought, llm_s=llm_s,
+                         actions=[{**{k: v for k, v in a.items() if v is not None}, "status": "waiting"} for a in batch])
+        self._save()
+
+    def doing(self, i: int) -> None:
+        self._action(i, status="now")
+
+    def did(self, i: int, status: str, detail: str, took: float) -> None:
+        self._action(i, status=status, detail=detail, took=round(took, 2))
+
+    def note(self, text: str) -> None:
+        self.step["note"] = text
+        self._save()
+
+    def finished(self, status: str) -> None:
+        self.run.update(status=status, ended=time.time())
+        self.step["phase"] = "over"
+        self._save()
+        self.todo.put(None)
+        self.writer.join(timeout=5)
+
+    # -- inside
+    def _action(self, i: int, **what) -> None:
+        if i < len(self.step.get("actions", [])):
+            self.step["actions"][i].update(what)
+            self._save()
+
+    def _save(self, picture: bool = False) -> None:
+        s = self.step
+        if s:
+            short = {"n": s["n"], "thought": s["thought"], "phase": s["phase"], "since": s["since"], "look_s": s["look_s"], "llm_s": s["llm_s"], "note": s["note"],
+                     "statuses": [a["status"] for a in s["actions"]]}
+            self.run["steps"] = [x for x in self.run["steps"] if x["n"] != s["n"]] + [short]
+            self.todo.put((f"step_{s['n']:03d}.json", json.dumps(s), picture))
+        self.todo.put(("run.json", json.dumps(self.run), False))
+
+    def _write_all(self) -> None:
+        while (job := self.todo.get()) is not None:
+            name, text, picture = job
+            try:
+                if picture:
+                    self._put(name.replace(".json", ".jpg"), self.frame())
+                self._put(name, text.encode("utf-8"))
+            except Exception:  # noqa: BLE001  the page is a help for people, never a reason for a run to end
+                pass
+
+    def _put(self, name: str, data: bytes) -> None:
+        part = self.dir / (name + ".part")
+        part.write_bytes(data)
+        for _ in range(20):
+            try:
+                os.replace(part, self.dir / name)
+                return
+            except PermissionError:  # the page is reading it just now
+                time.sleep(0.02)
+
+
+class Safe:
+    """Passes calls on and swallows whatever goes wrong with them."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def __getattr__(self, name):
+        def call(*a, **k):
+            try:
+                return getattr(self._inner, name)(*a, **k)
+            except Exception:  # noqa: BLE001
+                return None
+        return call
+
+
+def start(goal: str, model: str, max_steps: int, frame):
+    if os.environ.get("SIGHT_DEBUG") != "on":
+        return Off()
+    try:
+        return Safe(Debug(goal, model, max_steps, frame))
+    except OSError:
+        return Off()
+
+
+# ---------------------------------------------------------------- the page
+
+_FILE = re.compile(r"/run/([\w-]+)/(run\.json|step_\d{3}\.(?:json|jpg))")
+
+
+class Page(BaseHTTPRequestHandler):
+    home = HOME
+
+    def do_GET(self):  # noqa: N802
+        # Another site must not read the screen through a name that points at this PC
+        if (self.headers.get("Host") or "").split(":")[0] not in ("127.0.0.1", "localhost"):
+            return self._send(403, b"", "text/plain")
+        path = self.path.split("?")[0]
+        if path == "/":
+            return self._send(200, pathlib.Path(__file__).with_name("debug_screen.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/runs":
+            runs = sorted((d.name for d in self.home.iterdir() if (d / "run.json").exists()), reverse=True)[:50] if self.home.exists() else []
+            return self._send(200, json.dumps(runs).encode(), "application/json")
+        m = _FILE.fullmatch(path)
+        file = self.home / m[1] / m[2] if m else None
+        if not file or not file.is_file():
+            return self._send(404, b"", "text/plain")
+        return self._send(200, file.read_bytes(), "image/jpeg" if m[2].endswith("jpg") else "application/json")
+
+    def _send(self, code: int, body: bytes, kind: str) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_a):
+        pass
+
+
+def main() -> None:
+    HOME.mkdir(parents=True, exist_ok=True)
+    print(f"Debug screen: http://127.0.0.1:{PORT}/")
+    ThreadingHTTPServer(("127.0.0.1", PORT), Page).serve_forever()
+
+
+if __name__ == "__main__":
+    main()
