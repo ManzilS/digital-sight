@@ -2839,4 +2839,16 @@ From the failed runs of the night, each seen on two or more sites or not tied to
 - **An address with "checkout/cart"** is the cart itself in OpenCart and Magento; the rule of E125 stopped it (iPod, twice). It passes now, if no other such word is in it.
 - **Second look:** an empty reply is asked for once more, with room for 3,000 tokens; the same objection is not made twice.
 - Evidence before the run: whole Python suite (410) before the last small change, agent and Cue (333) after it; all Rust tests; clippy clean.
+- **Result (12-31, Mistral, 68 tasks of the action sets):** acts3 10 and 9 of 11, acts2 10 and 9 of 11, acts 8 and 10 of 12: **56 of 68** (E125 55, E126 56, E128 57, E129 55). Reading jobs 12 of 12.
+  Hidden sets, totals only: 8 of 8, 6 of 8, 7 of 8 (21 of 24; 22 in E129). MiniMax, acts3 once: 11 of 11 (8 in E129, 9 in E128). **No gain with Mistral: five rounds lie between 55 and 57, which is chance.**
+- The vegetables task, never possible before, passed once of twice with Mistral and once of once with MiniMax. One wrong finish in the open sets (contact form: "Thank you" stood on the page before).
+- **The window was closed twice all the same** (iPod, clothes), after a click on "Close": see E131.
+
+### E131 - "Close" counts only where it was seen (agent and Cue)
+
+- **Found in E130:** the model chose the "Close" of a shop's message. The hand looks a name up again on the whole screen when it is gone from its place; if the message has faded, the one "Close" left is that of the
+  tab, and Firefox ends. The last frame before the end of the iPod run shows the message with its X still there. Hiding the browser's signs from the model (E130) cannot help: the hand sees them. That the message had faded is
+  concluded from the code and the order of the steps; the log of a broken run does not hold the point of the click.
+- **Change:** for "Close", "X", "Menu", minimise, maximise and restore the request says `in_place`, which the hand has had since the first test runner and only that runner used. Gone from its place: "TargetLost", nothing is clicked, the model looks again.
+- Evidence before the run: 413 Python tests; the hand's own test `in_place_never_takes_the_same_name_elsewhere`.
 - Result: not measured yet.

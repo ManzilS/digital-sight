@@ -110,6 +110,19 @@ def asks_for_checkout(goal: str) -> bool:
         _TO_CHECKOUT.search(p) and _NOT_ASKED.search(p) for p in parts)
 
 
+_WINDOW_HAS_IT_TOO = re.compile(r"\W*(x|\u00d7|close|menu|minimi[sz]e|maximi[sz]e|restore)\W*", re.I)
+
+
+def only_in_its_place(req: dict) -> dict:
+    """A "Close" or "Menu" counts only where the model saw it. The hand looks a name up again on the whole screen when it is gone from its
+    place: a shop's message had faded, the one "Close" left was that of the tab, and the window was gone (two sites, E130). With this it
+    says that the target is lost, and the model looks again."""
+    target = req.get("target") or {}
+    if not target.get("bounds") or not _WINDOW_HAS_IT_TOO.fullmatch(target.get("label") or ""):
+        return req
+    return {**req, "target": {**target, "in_place": True}}
+
+
 def may_slide(history: list[str]) -> bool:
     """Whether the last step can have set the page moving. Typing into a box does not, nor does what had no effect."""
     return bool(history) and not history[-1].startswith("type ") and "-> Done" in history[-1]

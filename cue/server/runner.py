@@ -609,6 +609,7 @@ class GoalRunner:
                 def act(r: dict[str, Any]) -> dict[str, Any]:
                     if self._stop_event.is_set():
                         return {"status": "Stopped", "detail": "Stopped by operator."}
+                    r = shortcuts.only_in_its_place(r)
                     if shortcuts.asks_for_checkout(goal):
                         r = {**r, "task_asks_checkout": True}
                     got = self._act(r)

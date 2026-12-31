@@ -1000,6 +1000,7 @@ def run_goal(
                 return obs_now, els_now
 
             def act(r: dict) -> dict:
+                r = shortcuts.only_in_its_place(r)
                 if shortcuts.asks_for_checkout(goal):
                     r = {**r, "task_asks_checkout": True}
                 got = http_req("POST", f"{hand_url.rstrip('/')}/act", r, token=hand_token)[1]

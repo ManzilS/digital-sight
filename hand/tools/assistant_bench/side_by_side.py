@@ -146,6 +146,8 @@ def answers(args) -> None:
             path.write_text(json.dumps(data, indent=1), encoding="utf-8")
     for r in data["runs"]:
         print(f"{'PASS' if r['pass'] else 'FAIL'} {r['seconds']:6.1f} s  {r['task']}: {r['check']}")
+        if r["pass"] and r["task"] in real_sites._LAST_LOOK:
+            print("       look at the end of the video too: the answer is the same with the wrong thing in the cart (E129)")
 
 
 def main() -> None:

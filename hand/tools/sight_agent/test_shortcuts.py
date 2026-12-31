@@ -260,3 +260,13 @@ def test_the_checkout_page_is_asked_for_in_so_many_words_or_not_at_all():
                  "Put 2 into the cart and open the cart. Report the total.", "Stop before you go to the checkout", "Go to the site and check out the prices",
                  "Open the cart and proceed to checkout. Actually, do not go to the checkout.", "Buy the mug"):
         assert not sc.asks_for_checkout(goal), goal
+
+
+def test_a_close_counts_only_where_it_was_seen():
+    place = {"x": 1120, "y": 110, "width": 20, "height": 20}
+    for label in ("Close", "x", "X", "\u00d7", "Menu", "[Close]"):
+        assert sc.only_in_its_place({"do": "click", "target": {"id": "e9", "label": label, "bounds": place}})["target"]["in_place"], label
+    for target in ({"id": "e9", "label": "Close account", "bounds": place}, {"id": "e9", "label": "Add to cart", "bounds": place},
+                   {"id": "e9", "label": None, "bounds": place}, {"bounds": place, "rev": {}}):
+        assert "in_place" not in sc.only_in_its_place({"do": "click", "target": target})["target"]
+    assert sc.only_in_its_place({"do": "key", "keys": "esc"}) == {"do": "key", "keys": "esc"}
