@@ -1111,6 +1111,7 @@ def run_goal(
                     "target": target_lbl,
                     "keys": req.get("keys"),
                     "text": req.get("text"),
+                    **({"scroll": req["scroll"], "to_text": item.get("text")} if act_kind == "scroll" else {}),
                     "status": st,
                     "detail": detail,
                     "bypassed_gate": res.get("bypassed_gate"),

@@ -216,3 +216,17 @@ def test_what_a_slow_page_says_later_is_named():
     before = [el("Button", "Add to cart", 600)]
     assert "'Product added to shopping cart.'" in sc.came_later(before, before + [el("TextLabel", "Product added to shopping cart.", 90)])
     assert sc.came_later(before, before + [el("Icon", "2", 160)]) == ""
+
+
+def test_a_search_passes_nothing_unseen_and_comes_back_when_it_finds_nothing():
+    a, b = [el("Button", "A", 10)], [el("Button", "B", 10)]
+    s = Screen(a, b)
+    res = sc.scroll_to(s.look, s.act, {"do": "scroll", "scroll": -20}, "Name", PAGE)
+    assert [r["scroll"] for r in s.sent] == [-4, -4, -4, -4, 8]  # two that moved the page, two at its end, and back
+    assert "back where it was" in res["detail"] and "further up" in res["detail"]
+
+
+def test_a_scroll_of_more_than_a_screen_says_so():
+    def scrolled(n):
+        return sc.perform("scroll", {}, None, {"do": "scroll", "scroll": n}, None, lambda _r: {"status": "Done", "detail": "input sent"}, [], [])
+    assert "not seen" in scrolled(-10)["detail"] and scrolled(-5)["detail"] == "input sent"

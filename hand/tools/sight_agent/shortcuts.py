@@ -28,7 +28,9 @@ PROMPT = (
     '{"action": "select", "element": 6, "text": "Canada"}, {"action": "click", "element": 9}]}\n'
     'Example, the button is further down: {"thought": "Look for the button.", "actions": [{"action": "scroll", "text": "Submit", "amount": -5}]}'
 )
-MAX_SCROLLS = 10
+MAX_SCROLLS = 20
+SEARCH_NOTCHES = 4  # one notch moves a page by 102 px. 10 at once flew past a form, 5 past what an advert left free of the page (E128)
+SCREEN_NOTCHES = 7
 CLICK_WAIT_MS = 1800  # of 657 clicks that worked, about 1 in 50 took longer than 1.8 s in all (E119)
 
 
@@ -53,6 +55,8 @@ def perform(kind: str, item: dict, el: dict | None, req: dict, look, act, els: l
     if kind == "scroll" and item.get("text"):
         return scroll_to(look, act, req, item["text"], els_now)
     res = act(req)
+    if kind == "scroll" and res.get("status") == "Done" and abs(req.get("scroll") or 0) > SCREEN_NOTCHES:
+        res = {**res, "detail": f"{res.get('detail') or ''}; this was more than one screen, what lies between was not seen (5 is one screen)"}
     lost = ("Stale", "TargetLost")
     if el and res.get("status") in lost and again:
         res = again(res)
@@ -277,7 +281,10 @@ def _shows(text: str, els: list[dict]) -> str | None:
 
 
 def scroll_to(look, act, req: dict, text: str, els: list[dict]) -> dict:
-    """Scrolls by the amount of `req` until `text` shows. The page has ended when two looks after a scroll are the same."""
+    """Scrolls in the direction of `req` until `text` shows, in steps small enough that nothing is passed unseen. The page has ended
+    when two looks after a scroll are the same. Not found: back to where it began, since a model left at the foot of a page was lost."""
+    amount = req.get("scroll") or -5
+    req = {**req, "scroll": max(-SEARCH_NOTCHES, min(SEARCH_NOTCHES, amount))}
     found = _shows(text, els)
     if found:
         return {"status": "Done", "detail": f"{found[:60]!r} is on the screen already, nothing was scrolled: "
@@ -299,6 +306,11 @@ def scroll_to(look, act, req: dict, text: str, els: list[dict]) -> dict:
             return {"status": "Done", "detail": f"scrolled {n} times, {found[:60]!r} is on the screen now"}
         still = still + 1 if picture(now) == seen else 0
         if still >= 2:
-            return {"status": "Done", "detail": f"the page ended and {text!r} did not show"}
+            break
         seen = picture(now)
-    return {"status": "Done", "detail": f"scrolled {MAX_SCROLLS} times and {text!r} did not show"}
+    why = "the page ended" if still >= 2 else f"scrolled {n} times"
+    back = act({**{k: v for k, v in req.items() if k != "target"}, "scroll": -req["scroll"] * (n - still)}) if n > still else {"status": "Done"}
+    if back.get("status") not in ("Done", "NoEffect"):
+        return back
+    other = "up" if amount < 0 else "down"
+    return {"status": "Done", "detail": f"{why} and {text!r} did not show; the page is back where it was. It may be further {other}, or have another name"}

@@ -2779,4 +2779,15 @@ From the failed runs of the night, each seen on two or more sites or not tied to
 - Seen and not changed: minus and plus of the phones shop, a cut-off "Width" box in floor_area, "Remove" in the jacket's cart (needs a person), the vegetables shop
   ("Proceed to checkout" needs a person; one of the three tries got lost before that).
 - Evidence before the run: 393 tests of the Python suite, 5 of them new. No Rust changed.
+- **First result (f354ba4, six tasks that had failed, three tries each):** formy 3/3, books_compare 3/3, floor_area 3/3, pliers 2/3, phones 2/3, sample page
+  1/3: 14 of 18. These were picked because they had failed, so some of the gain is chance. The full round follows with E128.
+  One failed try of the sample page was stopped by the harness at a human check.
+
+### E128 - The search by scrolling passed what it looked for (agent and Cue)
+
+- **Found in the sample page, now that thoughts are in the log:** `scroll` to "Name" from the top said "the page ended and 'Name' did not show"; the form is right
+  below the heading. Measured from pairs of pictures: one notch moves the page by 102 px. The model may ask for 10 notches (1020 px, the page shows about 760), and an
+  advert at the foot leaves about 450 px, less than the usual 5 notches (510). The model was then at the foot of the page, lost, and zoomed out and went to and fro.
+- Change: the search goes 4 notches at a time whatever the model asks (up to 20 times); when nothing is found it goes back to where it began and says so. A plain
+  scroll of more than 7 notches says that part of the page was not seen. The amount of every scroll is in the log.
 - Result: not measured yet.
