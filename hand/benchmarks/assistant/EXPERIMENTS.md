@@ -2851,4 +2851,6 @@ From the failed runs of the night, each seen on two or more sites or not tied to
   concluded from the code and the order of the steps; the log of a broken run does not hold the point of the click.
 - **Change:** for "Close", "X", "Menu", minimise, maximise and restore the request says `in_place`, which the hand has had since the first test runner and only that runner used. Gone from its place: "TargetLost", nothing is clicked, the model looks again.
 - Evidence before the run: 413 Python tests; the hand's own test `in_place_never_takes_the_same_name_elsewhere`.
-- Result: not measured yet.
+- **Result (12-31, Mistral, 35 tasks):** acts 11 and 10 of 12 (8 and 10 in E130), acts3 9 of 11. No window was closed; twice "Close" was gone from its place, nothing was clicked and the run went on. One short check: it shows that the fault is gone, not that the score is higher.
+- Two wrong finishes (pliers, phone). Failures by steps: clothes, the phones shop, floor area.
+- **Second look in E130 and E131, first real catches:** the sample page ("Graduate" sent for "Post Graduate") and the stones (pounds taken for stones); both tasks still ran out of steps. The iPod's odd row total set off a false alarm again.
