@@ -2869,3 +2869,29 @@ From the failed runs of the night, each seen on two or more sites or not tied to
 - **What the model was told:** no line said which cell is chosen or in which column a word stands. "G3", the chosen cell, was listed as an icon. Empty cells were about 150 nameless text boxes.
 - Mistral tried for 15 steps to repair a formula whose letters did not fit its place. MiniMax found out in step 25 that the table stood in J to M. It also pressed win+r twice; the hand refused to type there.
 - The eye does read most column letters and row numbers (8 of 11 and most rows on one picture), evenly spaced, so every cell can be worked out from them.
+
+### Direction of the eye (Nick, 2026-12-31)
+
+- The goal is robotics. **The core reads any screen from pixels alone and must do the whole job by itself.** Other sources (the operating system's list of controls, a cable into a trusted PC) are modules: off unless
+  switched on, each fact marked with its source, never needed. Scores are given with all modules off first. Work goes into the architecture: a change stays if it helps on several kinds of programs, not one.
+
+### E132 - A picture of the screen beside the list (agent, `SIGHT_PICTURE=on`)
+
+- In 131 experiments no model was ever given a picture. **Quiz on five saved screens** (three of the spreadsheet, two shops; 15 questions on cells, 5 on words, 4 on places to click; one try each, temperature 0):
+
+  | given | Mistral 5 Flash: cells, words, places, median | MiniMax M3.1 Flash | Qwen3.8 27B | Qwen3-VL 8B |
+  |---|---|---|---|---|
+  | list (as today) | 0, 5, 4, 15.5 s | 0, 3, 2, 13.7 s | 2, 4, 2, 1.4 s | 0, 4, 3, 2.5 s |
+  | text map | 0, 5, 2, 16.4 s | 0, 2, 1, 11.2 s | 1, 3, 3, 1.1 s | 0, 4, 1, 1.8 s |
+  | picture 1180x860 | 15, 5, 0, 4.1 s | 15, 5, 4, 2.1 s | 12, 5, 4, 2.2 s | 5, 5, 3, 2.6 s |
+  | half size | 15, 5, 0, 4.7 s | 0, 5, 3, 12.3 s | 7, 5, 4, 1.5 s | 6, 5, 3, 2.0 s |
+  | a third | 0, 3, 3, 17.9 s | 0, 3, 3, 11.3 s | 1, 4, 3, 1.5 s | 0, 4, not scored again, 1.8 s |
+  | picture and list | **15, 5, 4, 2.3 s** | **15, 5, 4, 2.3 s** | **13, 5, 4, 1.9 s** | 4, 5, 1, 2.2 s |
+
+- The zeros of Mistral and MiniMax are mostly no answers: they thought until the 3,000 tokens were used up. The places of Qwen3-VL are given in thousandths; read as percent they were scored 0 at first and are corrected here by hand.
+- The questions were made after a failure on these very screens: this shows what a picture can do there, not how much it helps elsewhere.
+- **Tokens of one picture:** Mistral about 1,370 (half size 380), MiniMax 1,340 (360), Qwen 1,010 (240), Gemma 4 e4b 250 (100). A step has about 2,500 tokens in today.
+- **The budget with the picture, Mistral, once: still failed** (40 steps, 505 s). It now names the cells rightly ("the headings are in A1:D1, clear E1:G1") but is stopped by two faults of ours: the hand says "nothing changed" after
+  words that did appear, which drops the rest of the step, and an empty place cannot be clicked, since it is not in the list. MiniMax's run was ended by me early, to free the graphics card.
+- The text map showed a fault of the eye: rows of cells found twice, one row apart, with the same words.
+- Result on the action sets and with local models: not measured yet.
