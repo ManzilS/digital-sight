@@ -65,3 +65,68 @@ def test_the_page_gives_out_runs_and_nothing_else(tmp_path, monkeypatch):
                 get(path, **headers)
     finally:
         srv.shutdown()
+
+
+def test_only_the_page_itself_can_pause_or_end_a_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(ds.Page, "control", tmp_path / "mark")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), ds.Page)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def post(path, **headers):
+        return urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{srv.server_port}{path}", data=b"", headers=headers), timeout=5)
+    try:
+        with pytest.raises(urllib.error.HTTPError):
+            post("/end")
+        assert not (tmp_path / "mark").exists()
+        post("/pause", **{"X-Debug-Screen": "1"})
+        assert (tmp_path / "mark").read_text() == "paused"
+        post("/end", **{"X-Debug-Screen": "1"})
+        assert (tmp_path / "mark").read_text().startswith("end ")
+    finally:
+        srv.shutdown()
+
+
+def test_a_check_is_made_while_the_model_thinks():
+    import time
+
+    from sight_agent import while_checking
+
+    class Stop(BaseException):
+        pass
+
+    def check():
+        if time.time() - began > 0.3:
+            raise Stop
+    began = time.time()
+    with pytest.raises(Stop):
+        while_checking(lambda: time.sleep(3), check)
+    assert time.time() - began < 1.5
+    assert while_checking(lambda: 5, lambda: None) == 5 and while_checking(lambda: 6, None) == 6
+
+
+def test_another_device_needs_the_pin(tmp_path, monkeypatch):
+    door = ds.Door()
+    monkeypatch.setattr(ds.Page, "door", door)
+    monkeypatch.setattr(ds.Page, "home", tmp_path)
+    monkeypatch.setattr(ds.Page, "_here", lambda self: False)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), ds.Page)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_port}"
+
+    def ask(path, data=None, **headers):
+        try:
+            r = urllib.request.urlopen(urllib.request.Request(base + path, data=data, headers={"X-Debug-Screen": "1", **headers}), timeout=5)
+            return r.status, r.read(), r.headers.get("Set-Cookie")
+        except urllib.error.HTTPError as exc:
+            return exc.code, b"", None
+    try:
+        assert ask("/runs")[0] == 401 and ask("/end", b"")[0] == 401 and door.pin.encode() not in ask("/")[1]
+        assert ask("/unlock", b"wrong")[0] == 401
+        cookie = ask("/unlock", door.pin.encode())[2].split(";")[0]
+        assert ask("/runs", Cookie=cookie)[0] == 200 and ask("/runs", Cookie="debug_screen=x")[0] == 401
+        assert ask("/door", Cookie=cookie)[0] == 404  # the PIN itself is shown on the PC only
+        for _ in range(4):
+            ask("/unlock", b"wrong")
+        assert ask("/unlock", door.pin.encode())[0] == 429
+    finally:
+        srv.shutdown()

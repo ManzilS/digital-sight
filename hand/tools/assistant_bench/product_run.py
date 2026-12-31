@@ -46,6 +46,14 @@ def run_task_product(wb, rig, model, task: dict, log, frames_dir: pathlib.Path, 
     def before_act(action: str, el: dict | None, _els: list[dict]) -> str | None:
         return limits.check_consent(el) if action in ("click", "double_click") else None
 
+    def check() -> None:
+        """Before every action and while the model thinks: pause and end at once. A click on the debug screen takes the focus along."""
+        waited = pause_key.hold(hwnd)
+        seen["paused"] += waited
+        seen["harness"] += waited
+        if waited or dr.window_title(dr.front_window()) == "Debug screen":
+            wb.require_front(hwnd)
+
     actions: list[dict] = []
     status = "error"
     try:
@@ -55,7 +63,7 @@ def run_task_product(wb, rig, model, task: dict, log, frames_dir: pathlib.Path, 
         began = time.time()
         out = run_goal(task["prompt"], model.key, wb.EYE, wb.HAND, wb.LLM, rig.session, rig.eye_tok, rig.hand_tok,
                        max_steps=task["steps"], max_tokens=model.max_tokens, window=dr.LIVE_WINDOW,
-                       before_step=before_step, before_act=before_act)
+                       before_step=before_step, before_act=before_act, check=check)
         seen["agent"] = time.time() - began - seen["harness"]
         filmed = {"video": video.path.name, "video_began": video.started(), "sent_at": began, "ended_at": time.time()} if video else {}
         actions, status = for_check(out["actions"]), out["status"]

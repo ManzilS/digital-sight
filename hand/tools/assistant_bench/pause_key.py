@@ -1,9 +1,9 @@
-"""Ctrl+Alt+P pauses the desktop tests and gives the PC back; Ctrl+Alt+P again continues them.
+"""Ctrl+Alt+P pauses the desktop tests and gives the PC back; Ctrl+Alt+P again continues them. Ctrl+Alt+E ends them.
 
     pythonw hand/tools/assistant_bench/pause_key.py
 
-The key only leaves a mark in a file. The tests read it between steps (`hold`), minimise their
-own Firefox and wait, so no click or word is cut off halfway. Tests that start during a pause
+The key only leaves a mark in a file. The tests read it before every click or word and while the model thinks
+(`hold`), minimise their own Firefox and wait, so no click or word is cut off halfway. Tests that start during a pause
 wait too. If this program is closed during a pause, the tests stay paused: start it again.
 """
 from __future__ import annotations
@@ -16,10 +16,17 @@ import threading
 import time
 from ctypes import wintypes
 
-FLAG = pathlib.Path(tempfile.gettempdir()) / "sight_tests_pause.txt"  # "paused" or "running"
+FLAG = pathlib.Path(tempfile.gettempdir()) / "sight_tests_pause.txt"  # "paused", "running" or "end <time>"; debug_screen.py writes it too
 WAITING = pathlib.Path(tempfile.gettempdir()) / "sight_tests_waiting.txt"  # "yes" while a test waits
 TEST_RUNS = "sight_desktop_test"  # a mutex every desktop test holds while its process lives
 _mutex = None
+END_COUNTS = 120.0  # a script with several runs in a row starts the next one well within this time
+
+
+class Ended(BaseException):
+    """The person ended the tests. Not an Exception, so that nothing on the way takes it for a fault of one task and goes on with the next."""
+
+    status = "ended by you"
 
 
 def _read(path: pathlib.Path) -> str:
@@ -33,11 +40,30 @@ def paused() -> bool:
     return _read(FLAG) == "paused"
 
 
+def ended() -> bool:
+    return _read(FLAG).startswith("end")
+
+
+def refuse_after_end() -> None:
+    """At the start of a run: the end of one run of a script is the end of the script. Later runs start as usual."""
+    if not ended():
+        return
+    try:
+        fresh = time.time() - float(_read(FLAG).split()[1]) < END_COUNTS
+    except (IndexError, ValueError):
+        fresh = False
+    FLAG.write_text(f"end {time.time()}" if fresh else "running", encoding="utf-8")
+    if fresh:
+        raise Ended("ended with Ctrl+Alt+E")
+
+
 def hold(hwnd: int = 0, poll: float = 0.3) -> float:
     """Called by a test between steps: wait while the tests are paused; returns the seconds waited."""
     global _mutex
     if _mutex is None:
         _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, TEST_RUNS)
+    if ended():
+        raise Ended("ended with Ctrl+Alt+E")
     if not paused():
         return 0.0
     start = time.time()
@@ -49,6 +75,8 @@ def hold(hwnd: int = 0, poll: float = 0.3) -> float:
             time.sleep(poll)
     finally:
         WAITING.write_text("no", encoding="utf-8")
+    if ended():
+        raise Ended("ended with Ctrl+Alt+E")
     time.sleep(1.0)  # Ctrl and Alt are let go
     user32, pt = ctypes.windll.user32, wintypes.POINT()
     user32.GetCursorPos(ctypes.byref(pt))
@@ -71,10 +99,11 @@ def _listen(presses: queue.Queue) -> None:
     if not user32.RegisterHotKey(None, 1, 0x4000 | 0x0002 | 0x0001, 0x50):  # no repeat, Ctrl, Alt, P
         presses.put("taken")
         return
+    user32.RegisterHotKey(None, 2, 0x4000 | 0x0002 | 0x0001, 0x45)  # Ctrl, Alt, E
     msg = wintypes.MSG()
     while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
         if msg.message == 0x0312:
-            presses.put("toggle")
+            presses.put("end" if msg.wParam == 2 else "toggle")
 
 
 def main() -> None:
@@ -119,14 +148,20 @@ def main() -> None:
 
     def tick() -> None:
         while not presses.empty():
-            if presses.get() == "taken":
+            press = presses.get()
+            if press == "end":
+                FLAG.write_text(f"end {time.time()}", encoding="utf-8")
+                continue
+            if press == "taken":
                 show("#9b2c2c", "Ctrl+Alt+P is used by another program,\nso the pause key does not work.", False)
                 return
             FLAG.write_text("running" if paused() else "paused", encoding="utf-8")
-        if not paused():
+        if ended() and test_runs():
+            show("#9b2c2c", "Ending the tests.", False)
+        elif not paused():
             show("", "", False)
         elif _read(WAITING) == "yes" or not test_runs():
-            show("#276749", "Tests paused. The PC is yours.\nCtrl+Alt+P or this button continues.", True)
+            show("#276749", "Tests paused. The PC is yours.\nCtrl+Alt+P or this button continues, Ctrl+Alt+E ends them.", True)
         else:
             show("#b7791f", "Pausing: the test finishes its step first.\nPlease wait for the green message.", False)
         root.after(150, tick)

@@ -115,6 +115,11 @@ def window_title(hwnd: int) -> str:
     return buf.value
 
 
+def front_window() -> int:
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    return user32.GetForegroundWindow() or 0
+
+
 def window_pid(hwnd: int) -> int:
     pid = wintypes.DWORD(0)
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))

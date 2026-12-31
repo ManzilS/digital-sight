@@ -1,19 +1,25 @@
 """A page for a second screen that shows a run as it happens: what the eye saw, what the model was told and answered, what the hand did.
 
     python hand/tools/sight_agent/debug_screen.py            serve the page on http://127.0.0.1:48790/ (stays up between runs)
+    python ... debug_screen.py --tailscale                   also for your own phone or laptop over Tailscale, with a PIN (new at every start)
     SIGHT_DEBUG=on                                           set for a run: it writes every step down for the page
 
 The run only writes files; it never waits for the page, and nothing that goes wrong here can end a run. Every step is kept, so a run
-can be gone through again afterwards. The files hold what was on the screen: they stay on this PC, and the page is served to it alone.
+can be gone through again afterwards. The files hold what was on the screen: they stay on this PC. The page is served to this PC, and with
+--tailscale to devices of the same Tailscale network that know the PIN; never to the whole Wi-Fi.
 """
 from __future__ import annotations
 
+import argparse
 import datetime as dt
+import hmac
 import json
 import os
 import pathlib
 import queue
 import re
+import secrets
+import subprocess
 import tempfile
 import threading
 import time
@@ -139,33 +145,103 @@ def start(goal: str, model: str, max_steps: int, frame):
 
 # ---------------------------------------------------------------- the page
 
+CONTROL = pathlib.Path(tempfile.gettempdir()) / "sight_tests_pause.txt"  # read by assistant_bench/pause_key.py, whose keys do the same
 _FILE = re.compile(r"/run/([\w-]+)/(run\.json|step_\d{3}\.(?:json|jpg))")
+
+
+_PIN_PAGE = """<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Debug screen</title>
+<body style="font:18px sans-serif;background:#0e1116;color:#e6e9ee;display:grid;place-content:center;height:90vh;gap:12px">
+<label for="p">PIN, as shown on the debug screen of the PC</label><form style="display:flex;gap:8px"><input id="p" inputmode="numeric" autocomplete="off" autofocus style="font-size:24px;width:9em"><button style="font-size:20px">Open</button></form><div id="m"></div>
+<script>document.forms[0].onsubmit=async e=>{e.preventDefault();const r=await fetch('/unlock',{method:'POST',headers:{'X-Debug-Screen':'1'},body:p.value.trim()});if(r.ok)location.reload();else m.textContent=r.status===429?'Too many tries. Wait a minute.':'That is not the PIN.'}</script>"""
+
+
+class Door:
+    """Who may see the page from another device: whoever has typed the PIN. Five wrong tries close it for a minute."""
+
+    def __init__(self):
+        self.pin = f"{secrets.randbelow(10 ** 8):08d}"
+        self.address = ""
+        self.names: set[str] = set()
+        self.known: set[str] = set()
+        self.wrong: list[float] = []
+        self.lock = threading.Lock()
+
+    def try_pin(self, pin: str) -> tuple[int, str]:
+        with self.lock:
+            now = time.time()
+            self.wrong = [t for t in self.wrong if now - t < 60]
+            if len(self.wrong) >= 5:
+                return 429, ""
+            if not hmac.compare_digest(pin.encode(), self.pin.encode()):
+                self.wrong.append(now)
+                return 401, ""
+            key = secrets.token_urlsafe(32)
+            self.known.add(key)
+            return 200, key
 
 
 class Page(BaseHTTPRequestHandler):
     home = HOME
+    control = CONTROL
+    door = Door()
+    timeout = 20
+
+    def _host_ok(self) -> bool:
+        # Another site must not read the screen through a name that points at this PC
+        return (self.headers.get("Host") or "").rsplit(":", 1)[0] in {"127.0.0.1", "localhost"} | self.door.names
+
+    def _here(self) -> bool:
+        return self.client_address[0] == "127.0.0.1"
+
+    def _let_in(self) -> bool:
+        m = re.search(r"(?:^|;\s*)debug_screen=([\w-]+)", self.headers.get("Cookie") or "")
+        return self._here() or bool(m) and m[1] in self.door.known
 
     def do_GET(self):  # noqa: N802
-        # Another site must not read the screen through a name that points at this PC
-        if (self.headers.get("Host") or "").split(":")[0] not in ("127.0.0.1", "localhost"):
+        if not self._host_ok():
             return self._send(403, b"", "text/plain")
         path = self.path.split("?")[0]
+        if not self._let_in():
+            return self._send(200, _PIN_PAGE.encode(), "text/html; charset=utf-8") if path == "/" else self._send(401, b"", "text/plain")
+        if path == "/door" and self._here():  # the PIN is shown on this PC only
+            return self._send(200, json.dumps({"address": self.door.address, "pin": self.door.pin} if self.door.address else {}).encode(), "application/json")
         if path == "/":
             return self._send(200, pathlib.Path(__file__).with_name("debug_screen.html").read_bytes(), "text/html; charset=utf-8")
         if path == "/runs":
             runs = sorted((d.name for d in self.home.iterdir() if (d / "run.json").exists()), reverse=True)[:50] if self.home.exists() else []
             return self._send(200, json.dumps(runs).encode(), "application/json")
+        if path == "/control":
+            mark = self.control.read_text(encoding="utf-8").split() if self.control.exists() else []
+            return self._send(200, json.dumps(mark[0] if mark else "running").encode(), "application/json")
         m = _FILE.fullmatch(path)
         file = self.home / m[1] / m[2] if m else None
         if not file or not file.is_file():
             return self._send(404, b"", "text/plain")
         return self._send(200, file.read_bytes(), "image/jpeg" if m[2].endswith("jpg") else "application/json")
 
-    def _send(self, code: int, body: bytes, kind: str) -> None:
+    def do_POST(self):  # noqa: N802
+        # The header cannot be set by another site's page, so only this page can pause or end a run
+        if not self._host_ok() or self.headers.get("X-Debug-Screen") != "1":
+            return self._send(403, b"", "text/plain")
+        if self.path == "/unlock":
+            size = self.headers.get("Content-Length") or "0"
+            code, key = self.door.try_pin(self.rfile.read(min(int(size), 64)).decode("utf-8", "replace") if size.isdigit() else "")
+            return self._send(code, b"", "text/plain", f"debug_screen={key}; HttpOnly; SameSite=Strict; Path=/" if key else "")
+        if not self._let_in():
+            return self._send(401, b"", "text/plain")
+        mark = {"/pause": "paused", "/continue": "running", "/end": f"end {time.time()}"}.get(self.path)
+        if not mark:
+            return self._send(404, b"", "text/plain")
+        self.control.write_text(mark, encoding="utf-8")
+        return self._send(200, b"{}", "application/json")
+
+    def _send(self, code: int, body: bytes, kind: str, cookie: str = "") -> None:
         self.send_response(code)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(body)
 
@@ -173,8 +249,24 @@ class Page(BaseHTTPRequestHandler):
         pass
 
 
+def tailscale() -> tuple[str, str]:
+    """This PC's address and name in the Tailscale network."""
+    me = json.loads(subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, encoding="utf-8", timeout=15, check=True).stdout)["Self"]
+    return next(a for a in me["TailscaleIPs"] if "." in a), (me.get("DNSName") or "").rstrip(".")
+
+
 def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--tailscale", action="store_true", help="also for your own devices over Tailscale, with a PIN")
+    args = ap.parse_args()
     HOME.mkdir(parents=True, exist_ok=True)
+    if args.tailscale:
+        address, name = tailscale()
+        Page.door.names = {address, name, name.split(".")[0]} - {""}
+        Page.door.address = f"http://{address}:{PORT}/"
+        far = ThreadingHTTPServer((address, PORT), Page)
+        threading.Thread(target=far.serve_forever, daemon=True).start()
+        print(f"Other devices: {Page.door.address} (the PIN stands on the debug screen of this PC)")
     print(f"Debug screen: http://127.0.0.1:{PORT}/")
     ThreadingHTTPServer(("127.0.0.1", PORT), Page).serve_forever()
 

@@ -886,7 +886,7 @@ def check_space(*places) -> None:
                              "the tries so far count, the rest were not run")
 
 
-def main() -> None:
+def main() -> int | None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--models", nargs="+", required=True)
     ap.add_argument("--set", choices=sorted(SETS), default="tune")
@@ -903,8 +903,14 @@ def main() -> None:
     if args.product and (args.plan or args.planner or args.ahead):
         ap.error("--product runs the agent as it is: no --plan, --planner or --ahead")
     import desktop_run
+    import pause_key
     import product_run
 
+    try:
+        pause_key.refuse_after_end()
+    except pause_key.Ended as exc:
+        print(f"not started: {exc}")
+        return 3
     wb = bench.wb
     rows = [r for r in SETS[args.set] if args.filter in r[0]]
     out = RESULTS_DIR / f"{dt.datetime.now():%Y-%m-%d_%H%M}_{args.set}{'_plan' if args.plan or args.planner else ''}{'_ahead' if args.ahead else ''}{'_product' if args.product else ''}"
@@ -959,6 +965,9 @@ def main() -> None:
             if left := sum(x["model"] == key for x in not_run):
                 print(f"{key} [{args.set}]: {left} tries not run, site not reachable", flush=True)
             print(f"{key} [{args.set}]: {p}/{n}, 95% CI {lo * 100:.0f}-{hi * 100:.0f}%", flush=True)
+    except pause_key.Ended as exc:
+        print(f"    -> {exc}; the task that was running does not count", flush=True)
+        return 3
     finally:
         rig.stop()
         (out / "results.json").write_text(json.dumps(

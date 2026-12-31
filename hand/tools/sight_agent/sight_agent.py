@@ -22,6 +22,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -825,6 +826,27 @@ def http_req(
             return e.code, raw
 
 
+def while_checking(call, check, every: float = 0.1):
+    """The result of `call`, with `check()` run all the while: a pause or an end need not wait for the model's reply."""
+    if not check:
+        return call()
+    got: dict = {}
+
+    def work() -> None:
+        try:
+            got["result"] = call()
+        except BaseException as exc:  # noqa: BLE001  raised again below, in the run itself
+            got["error"] = exc
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+    while worker.is_alive():
+        check()
+        worker.join(every)
+    if "error" in got:
+        raise got["error"]
+    return got["result"]
+
+
 def run_goal(
     goal: str,
     model_key: str,
@@ -839,9 +861,11 @@ def run_goal(
     window: str | None = None,
     before_step=None,
     before_act=None,
+    check=None,
 ) -> dict:
     """`before_step(step, obs, els)` may return a reason to end the run. `before_act(action, element, els)` may return a reason
-    not to do a step, which the model is told."""
+    not to do a step, which the model is told. `check()` is called before every action and while the model thinks; it may wait (a pause)
+    or raise (the end)."""
     llm, model_id = resolve(model_key, llm_url)
     llm.check_ready()
 
@@ -972,11 +996,11 @@ def run_goal(
 
             show.asked(user_prompt)
             t0 = time.time()
-            l_status, l_resp = llm.chat(body, timeout=600)
+            l_status, l_resp = while_checking(lambda: llm.chat(body, timeout=600), check)
             if l_status != 200 and use_schema:
                 use_schema = False
                 body.pop("response_format", None)
-                l_status, l_resp = llm.chat(body, timeout=600)
+                l_status, l_resp = while_checking(lambda: llm.chat(body, timeout=600), check)
             llm_s = round(time.time() - t0, 2)
             if l_status != 200 or not isinstance(l_resp, dict):
                 last = f"LLM error HTTP {l_status}"
@@ -1040,10 +1064,12 @@ def run_goal(
                 batch = []
 
             for b_idx, item in enumerate(batch):
+                if check:
+                    check()
                 act_kind = item.get("action")
                 if act_kind == "done" and short and step < max_steps:
                     t0 = time.time()
-                    fault = second.fault(goal, history, thought, formatted)
+                    fault = while_checking(lambda: second.fault(goal, history, thought, formatted), check)
                     llm_s = round(llm_s + time.time() - t0, 2)
                     if fault:
                         last = second_look.told(fault)
@@ -1178,7 +1204,7 @@ def run_goal(
             if finished:
                 break
     finally:
-        show.finished("error" if sys.exc_info()[0] else final_status)
+        show.finished(getattr(sys.exc_info()[0], "status", "error") if sys.exc_info()[0] else final_status)
         if created_session and session_id:
             try:
                 http_req("DELETE", f"{eye_url.rstrip('/')}/sessions/{session_id}", token=eye_token)

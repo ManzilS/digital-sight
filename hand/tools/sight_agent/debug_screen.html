@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>Debug screen</title><style>
-*{box-sizing:border-box}body{margin:0;height:100vh;display:grid;grid-template:auto 1fr 132px/minmax(0,1.25fr) minmax(0,1fr);background:#0e1116;color:#e6e9ee;font:15px/1.45 "Segoe UI",sans-serif;overflow:hidden}
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Debug screen</title><style>
+*{box-sizing:border-box}body{margin:0;height:100vh;display:grid;grid-template:auto 1fr 132px/min(60vw,calc((100vh - 290px)*1.38 + 24px)) minmax(0,1fr);background:#0e1116;color:#e6e9ee;font:15px/1.45 "Segoe UI",sans-serif;overflow:hidden}
 header{grid-column:1/3;display:flex;gap:18px;align-items:center;padding:10px 16px;border-bottom:1px solid #262c36}
 #goal{flex:1;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;color:#b9c1cc}
-#where{font-weight:600;font-size:18px;white-space:nowrap}select,button,label{font:inherit;color:inherit}select,button{background:#1b212a;border:1px solid #323a46;border-radius:6px;padding:4px 10px}button{cursor:pointer}button.on{background:#2b5fb8;border-color:#2b5fb8}
+#where{font-weight:600;font-size:18px;white-space:nowrap}select,button,label{font:inherit;color:inherit}select,button{background:#1b212a;border:1px solid #323a46;border-radius:6px;padding:4px 10px}button{cursor:pointer}#pause,#end{font-size:18px;font-weight:600;padding:8px 20px}#end{background:#8f2f2f;border-color:#8f2f2f}#pause.held{background:#2f7d4f;border-color:#2f7d4f}button:disabled{opacity:.35;cursor:default}button.on{background:#2b5fb8;border-color:#2b5fb8}
 #left{position:relative;padding:12px;overflow:hidden;display:flex;flex-direction:column;gap:8px;min-height:0}#view{position:relative;flex:1;min-height:0}canvas{position:absolute;max-width:100%;max-height:100%;border-radius:6px}
 #tools{display:flex;gap:8px;align-items:center}#under{color:#9aa4b2;margin-left:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #right{display:grid;grid-template-rows:auto auto minmax(0,1fr);gap:10px;padding:12px 12px 12px 0;min-height:0}
@@ -11,13 +11,15 @@ section{background:#151a21;border:1px solid #262c36;border-left:5px solid #3a445
 section.busy{border-left-color:#4f9cff}section.ok{border-left-color:#3fb971}section.warn{border-left-color:#e2a93b}section.bad{border-left-color:#ef5b5b}
 h2{font-size:15px;margin:0 0 4px;display:flex;justify-content:space-between}h2 span{font-weight:400;color:#9aa4b2}
 #thought{font-size:19px;line-height:1.35}#note{color:#ffb8b8}
-.act{display:grid;grid-template-columns:22px 1fr auto;gap:8px;padding:5px 0;border-top:1px solid #222833}.act small{grid-column:2/4;color:#9aa4b2}.act.now{color:#8ec1ff}.act.bad>b{color:#ff8c8c}.act.ok>b{color:#6fd99a}.act.waiting{color:#717c8b}
+.act{display:grid;grid-template-columns:22px 1fr auto;gap:8px;padding:5px 0;border-top:1px solid #222833}.act small{grid-column:2/4;color:#9aa4b2}.act.now{color:#8ec1ff}.act.bad>b{color:#ff8c8c}.act.ok>b{color:#6fd99a}.act.waiting{color:#8a95a5}.act.waiting:only-child{display:block}
 pre{white-space:pre-wrap;word-break:break-word;font:13px/1.4 Consolas,monospace;color:#c5cdd8;margin:6px 0}
 footer{grid-column:1/3;border-top:1px solid #262c36;padding:10px 16px;display:flex;gap:6px;overflow-x:auto;align-items:stretch}
 .st{flex:0 0 168px;text-align:left;border-radius:6px;padding:6px 8px;font-size:12px;overflow:hidden;border-top:4px solid #3a4452;line-height:1.3}.st b{font-size:13px}.st.ok{border-top-color:#3fb971}.st.warn{border-top-color:#e2a93b}.st.bad{border-top-color:#ef5b5b}.st.busy{border-top-color:#4f9cff}.st.sel{background:#2a3342}
 .st i{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;font-style:normal;color:#aeb7c4}
+#door{font-size:13px;color:#9aa4b2;white-space:nowrap}#door b{color:#e6e9ee;font-size:15px}
+@media(max-width:1000px){body{display:block;height:auto;overflow:auto}header{position:sticky;top:0;background:#0e1116;z-index:2;flex-wrap:wrap;gap:8px}#goal{flex-basis:100%;order:9}#view{flex:none;height:74vw}#tools{flex-wrap:wrap}#right{display:flex;flex-direction:column;padding:0 12px}}
 </style></head><body>
-<header><div id="where">Waiting for a run</div><div id="goal"></div><button id="live" class="on">Live</button><select id="runs" aria-label="Run"></select></header>
+<header><div id="where">Waiting for a run</div><div id="goal"></div><div id="door"></div><button id="pause">Pause</button><button id="end">End task</button><button id="live" class="on">Live</button><select id="runs" aria-label="Run"></select></header>
 <div id="left"><div id="tools"><button data-m="all" class="on">Everything it sees</button><button data-m="none">Without a name</button><button data-m="used">Only what it used</button><button data-m="off">Plain picture</button><div id="under"></div></div><div id="view"><canvas id="c"></canvas></div></div>
 <div id="right">
 <section id="eye"><h2>1. Eye: what it sees <span id="eyeT"></span></h2><div id="eyeB"></div></section>
@@ -32,6 +34,7 @@ const mood=s=>s.note?'bad':s.statuses.some(bad)?'bad':s.statuses.includes('NoEff
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
 const say=a=>{const e=step.els[(a.element||0)-1],w=e?`"${e.label||'no name'}" (${a.element})`:'';const v={type:`Type "${a.text??''}"`+(w?` into ${w}`:''),key:`Press ${a.keys}`,click:`Click ${w}`,scroll:`Scroll ${a.amount??''}`,done:'Says it is done',give_up:'Gives up'}[a.action];return v||`${a.action} ${w} ${a.text||''}`};
 async function tick(){try{
+ held=await get('/control')==='paused';$('pause').textContent=held?'Continue':'Pause';$('pause').classList.toggle('held',held);
  const names=await get('/runs');if(names.length&&[...$('runs').options].map(o=>o.value).join()!==names.join()){$('runs').replaceChildren(...names.map(n=>{const o=el('option','',n.slice(0,17).replace('_',' '));o.value=n;return o}));if(name)$('runs').value=name}
  if(live&&names[0]&&names[0]!==name){name=names[0];$('runs').value=name}
  if(!name)return;run=await get(`/run/${name}/run.json`);const S=run.steps;if(live&&S.length)at=S[S.length-1].n;
@@ -39,7 +42,7 @@ async function tick(){try{
 }catch(e){}}
 function show(){
  const over=run.status!=='running',sec=Math.round((run.ended||Date.now()/1000)-run.began);
- $('where').textContent=`Step ${at} of ${run.max_steps}, ${sec} s`+(over?`, ended: ${run.status.replace('_',' ')}`:'');$('goal').textContent=`${run.goal}  [${run.model.split('/').pop()}]`;$('live').classList.toggle('on',live);
+ $('where').textContent=`Step ${at} of ${run.max_steps}, ${sec} s`+(over?`, ended: ${run.status.replace('_',' ')}`:'');$('goal').textContent=`${run.goal}  [${run.model.split('/').pop()}]`;$('live').classList.toggle('on',live);$('end').disabled=over;if(held&&!over)$('where').textContent+=', paused';
  const E=step.els,un=E.filter(e=>!e.label).length;$('eyeT').textContent=`${step.look_s} s`;$('eyeB').textContent=`${E.length} things on the screen, ${un} of them without a name`;$('eye').className=un>E.length/2?'warn':'ok';
  const wait=(Date.now()/1000-step.since).toFixed(0);$('aiT').textContent=step.llm_s!=null?`${step.llm_s} s`:over?'':`thinking, ${wait} s`;$('thought').textContent=step.thought||'';$('note').textContent=step.note||'';$('ai').className=step.note?'bad':step.llm_s!=null?'ok':'busy';
  const A=step.actions,ss=A.map(a=>a.status);$('hand').className=!A.length?'':ss.some(bad)?'bad':ss.includes('NoEffect')?'warn':ss.every(x=>x==='Done')?'ok':'busy';
@@ -47,6 +50,7 @@ function show(){
  const text=JSON.stringify(A)+step.told.length+step.reply.length+at+name;
  if(text!==lastText){lastText=text;const done=over||at!==run.steps[run.steps.length-1].n;
   $('acts').replaceChildren(...A.map((a,i)=>{const s=a.status,c=s==='Done'?'ok':s==='now'?'now':s==='waiting'?'waiting':'bad',d=el('div','act '+c);d.append(el('span','',i+1),el('span','',say(a)),el('b','',s==='waiting'?(done?'not done':'next'):s==='now'?'doing it':s==='Done'?'done':s==='NoEffect'?'nothing changed':s==='TargetLost'?'could not find it':s));if(a.detail)d.append(el('small','',a.detail));return d}));
+  if(!A.length)$('acts').append(el('div','act waiting',over?'Nothing was done in this step':'Waiting for the AI. Step '+(at-1)+' below shows what was done last'));
   $('told').textContent=step.told;$('reply').textContent=step.reply}
  const key=JSON.stringify([run.steps.map(s=>[s.n,s.thought,s.statuses,s.note,s.phase]),at,name]);
  if(key!==lastSteps){lastSteps=key;$('steps').replaceChildren(...run.steps.map(s=>{const b=el('button',`st ${mood(s)}${s.n===at?' sel':''}`);b.append(el('b','',`${s.n}`),el('i','',s.thought||s.note||'...'));b.onclick=()=>{live=false;at=s.n;tick()};return b}));const q=document.querySelector('.st.sel');if(q)q.scrollIntoView({inline:'nearest'})}
@@ -56,7 +60,10 @@ function draw(){if(!img||!step)return;const c=$('c'),g=c.getContext('2d');if(c.w
  for(const e of step.els){const u=used.has(e.n);if(!u&&(mode==='used'||mode==='none'&&e.label))continue;g.lineWidth=u?4:1.5;g.strokeStyle=u?'#ff9d2e':e.label?'#3fb971':'#ef5b5b';g.strokeRect(e.x,e.y,e.width,e.height);if(u||e.width>24){const t=''+e.n,w=g.measureText(t).width+6;g.fillStyle=u?'#ff9d2e':'rgba(14,17,22,.8)';g.fillRect(e.x,e.y-1,w,14);g.fillStyle=u?'#000':'#fff';g.fillText(t,e.x+3,e.y+10)}}}
 $('c').onmousemove=m=>{if(!step||!img)return;const r=$('c').getBoundingClientRect(),x=(m.clientX-r.left)*img.width/r.width,y=(m.clientY-r.top)*img.height/r.height,h=step.els.filter(e=>x>=e.x&&x<=e.x+e.width&&y>=e.y&&y<=e.y+e.height).sort((a,b)=>a.width*a.height-b.width*b.height)[0];$('under').textContent=h?`${h.n}: ${h.role} "${h.label||'no name'}"`:''};
 document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{mode=b.dataset.m;document.querySelectorAll('[data-m]').forEach(x=>x.classList.toggle('on',x===b));draw()});
+const press=w=>fetch('/'+w,{method:'POST',headers:{'X-Debug-Screen':'1'}}).then(tick);
+let held=false;$('pause').onclick=()=>press(held?'continue':'pause');$('end').onclick=()=>press('end');
 $('live').onclick=()=>{live=true;tick()};$('runs').onchange=()=>{live=false;name=$('runs').value;at=1;tick()};
 onkeydown=e=>{if(!run||!['ArrowLeft','ArrowRight'].includes(e.key)||e.target.tagName==='SELECT')return;const N=run.steps.map(s=>s.n),i=N.indexOf(at)+(e.key==='ArrowLeft'?-1:1);if(N[i]){live=false;at=N[i];tick()}};
+get('/door').then(d=>{if(d.pin)$('door').replaceChildren('Phone: '+d.address+' PIN ',el('b','',d.pin))}).catch(()=>{});
 (async function go(){await tick();setTimeout(go,350)})();
 </script></body></html>
