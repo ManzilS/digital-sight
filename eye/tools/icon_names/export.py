@@ -1,4 +1,4 @@
-import torch,json,numpy as np,onnxruntime as rt,sys
+import torch,numpy as np,onnxruntime as rt,sys
 from train import Net,C
 n=Net();n.load_state_dict(torch.load("net.pt",map_location="cpu"));n.eval()
 class P(torch.nn.Module):

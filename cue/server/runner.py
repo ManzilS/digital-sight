@@ -481,7 +481,7 @@ class GoalRunner:
 
                 # 1. Observe Eye
                 t_eye0 = time.perf_counter()
-                if step > 1:
+                if shortcuts.may_slide(history):
                     self._wait_until_still(session_id)
                 session_id, obs = self._observe(session_id, window)
                 els, formatted = select_and_format_scene(obs, prev_obs=prev_obs)

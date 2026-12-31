@@ -664,3 +664,51 @@ fn text_typed_where_something_moved_counts_when_it_can_be_read() {
         ActStatus::NoEffect
     );
 }
+
+/// The card around a "+" lights up under the pointer and is ignored; the amount in it counts.
+fn plus_on_a_card_that_lights_up(amount_after: &str) -> ActResult {
+    let card = |amount: &str| {
+        let mut v = checkbox_screen();
+        v.push(el(
+            "p1",
+            "Add",
+            ElementRole::Icon,
+            300.0,
+            300.0,
+            Some("mail"),
+        ));
+        v.push(el(
+            "n1",
+            amount,
+            ElementRole::TextBox,
+            250.0,
+            300.0,
+            Some("mail"),
+        ));
+        scene(v)
+    };
+    let eye = FakeEye::new(vec![card("1"), card("1"), card("1"), card(amount_after)]);
+    two_windows(&eye);
+    {
+        let mut st = eye.0.lock().unwrap();
+        st.auto_until = 2;
+        for d in st.dirty.iter_mut().skip(1) {
+            *d = Some(vec![bb(200.0, 100.0, 300.0, 400.0)]);
+        }
+    }
+    let (mut h, _, _) = hand(&eye, true);
+    let mut req = click("p1", "Add");
+    req.timeout_ms = Some(300);
+    h.act(req)
+}
+
+#[test]
+fn an_amount_that_changed_beside_the_button_counts_on_a_card_that_lights_up() {
+    let r = plus_on_a_card_that_lights_up("2");
+    assert_eq!(r.status, ActStatus::Done, "{}", r.detail);
+    assert_eq!(r.detail, "beside it 1 became 2");
+    assert_eq!(
+        plus_on_a_card_that_lights_up("1").status,
+        ActStatus::NoEffect
+    );
+}

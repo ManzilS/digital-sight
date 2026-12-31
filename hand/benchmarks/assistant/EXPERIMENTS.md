@@ -2721,4 +2721,15 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - **Clicks on what has just moved.** On the open sets of this evening about 80 steps ended with "isn't on screen" or an outdated target, many of them the first step after a scroll (Firefox slides) or after a click that opened a page ("Find Flights" in nearly every run). Now the agent and Cue wait after a step while more than 4 % of the picture still changes, 1.5 s at most, with the eye's quick look (20 to 50 ms, no reading). Part of `SIGHT_SHORTCUTS`.
 - Only 27 of 258 steps were asked for while Firefox still showed its stop sign, so waiting for that sign alone would not do.
 - The check of E120 now also refuses an X, or a sign without a name, in the row of the tabs.
-- Runs for E122 and E123 together: `acts3` twice, `acts2` once, `acts_holdout2` twice (totals only), Mistral. Result: not measured yet.
+- Runs for E122 and E123 together: `acts3` twice, `acts2` once, `acts_holdout2` twice (totals only), Mistral.
+- **Result (2026-12-30, commit ea9fd8b):** `acts3` 9 and 9 of 11 (17, 16 and 16 of 22 in the three rounds before), `acts2` 9 of 11 (before 8), `acts_holdout2` 13 of 16 (before 14). Better on the open sets, not on the hidden one; each difference alone is within chance. The phones shop passed for the first time in the logs at hand.
+- Steps on something no longer there: 3.0 and 1.6 % on `acts3` (10.7 and 6.7 % in E121), 5.7 % on `acts2` (7.5), 3.4 and 7.1 % on the hidden set (6.6 to 11.0 % in E119). A look took 0.5 to 0.6 s instead of 0.2, so the time per task stayed the same (45 s on `acts3`). Kept; since then it waits only after a step that can move the page, and looks sooner.
+- `acts2_cart_jacket` broke off: the window was gone after a click on "Minus", the new name of the window's own minimise button (see E124).
+
+### E124 - An amount that changed on a card that lights up; the window's other buttons
+
+- **"+" without effect.** In the vegetables shop 1 became 2, and the hand said nothing had changed. The card gets a shadow while the pointer is on it, so the whole card counted as moving by itself. Same cause as the address bar in E123. Now a number of up to three digits within 90 pixels of the target that is another one afterwards counts, and the model is told "beside it 1 became 2".
+- The check of E120 covers minimise and maximise too.
+- **Not solvable as the hand is set:** the vegetables task asks to go on to the page with the order. The button for it says "Proceed to checkout", and "checkout" needs a person's yes at the hand. So the task cannot pass without one, however good the rest is. The hand was not changed; it is for the owner to decide.
+- Open: in the phones shop cards cut off by the edge of the screen have no product named at their button.
+- Runs: `acts3`, `acts2`, `jobs` and `acts` with Mistral. Result: not measured yet.

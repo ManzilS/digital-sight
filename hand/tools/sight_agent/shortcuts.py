@@ -72,7 +72,12 @@ def still_path(session: str, rev: dict | None) -> str:
     return f"/sessions/{session}/observe?tier=0{since}"
 
 
-def wait_until_still(peek, limit: float = STILL_LIMIT_S, pause: float = 0.12) -> int:
+def may_slide(history: list[str]) -> bool:
+    """Whether the last step can have set the page moving. Typing into a box does not, nor does what had no effect."""
+    return bool(history) and not history[-1].startswith("type ") and history[-1].endswith("-> Done")
+
+
+def wait_until_still(peek, limit: float = STILL_LIMIT_S, pause: float = 0.08) -> int:
     """After a step: wait while most of the picture still moves (a page that slides or opens). What was read off a sliding page
     was not there any more when it was clicked (E123). `peek(revision)` gives (status, observation); returns the number of looks."""
     end, rev, looks = time.monotonic() + limit, None, 0

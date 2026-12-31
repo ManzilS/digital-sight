@@ -412,6 +412,10 @@ impl Hand {
             .as_deref()
             .filter(|_| element.is_none() && expect == Expect::Change)
             .and_then(|t| Typed::new(t, &before));
+        let counted = element
+            .as_ref()
+            .filter(|_| expect == Expect::Change)
+            .map(|e| Counted::new(&e.bounds, &before));
 
         let mut baseline = before;
         let mut busy: Vec<BoundingBox> = Vec::new();
@@ -543,6 +547,7 @@ impl Hand {
             &expect,
             &watch,
             typed.as_ref(),
+            counted.as_ref(),
             Instant::now() + timeout,
         );
         r.point = point;
@@ -903,6 +908,7 @@ impl Hand {
         expect: &Expect,
         watch: &Watch,
         typed: Option<&Typed>,
+        counted: Option<&Counted>,
         deadline: Instant,
     ) -> ActResult {
         if let Err(stopped) = self.check_kill_switch() {
@@ -952,14 +958,22 @@ impl Hand {
                         }
                         // The address bar opens with a movement of its own after ctrl+l, so what
                         // was typed there counted as "moves by itself" and the step as failed.
-                        if let (Some(t), true) = (typed, changed_areas.is_empty()) {
+                        // A product card that lights up under the pointer is ignored whole,
+                        // and with it the amount in it that went from 1 to 2.
+                        if (typed.is_some() || counted.is_some()) && changed_areas.is_empty() {
                             if let Ok(ObserveOutcome::Changed(full)) = self.eye.observe(None) {
                                 last = rev_of(&full);
-                                if full.health.is_clear() && t.shows_in(&full) {
-                                    let mut r = ActResult::new(
-                                        ActStatus::Done,
-                                        "the typed text is on the screen",
-                                    );
+                                let why = if !full.health.is_clear() {
+                                    None
+                                } else if typed.is_some_and(|t| t.shows_in(&full)) {
+                                    Some("the typed text is on the screen".to_string())
+                                } else {
+                                    counted
+                                        .and_then(|c| c.moved_to(&full))
+                                        .map(|(was, is)| format!("beside it {was} became {is}"))
+                                };
+                                if let Some(why) = why {
+                                    let mut r = ActResult::new(ActStatus::Done, why);
                                     r.after = Some(last);
                                     return r;
                                 }
@@ -1243,6 +1257,43 @@ impl Typed {
     }
 }
 
+/// The numbers standing close to a target before the step: the amount between a minus and a plus.
+pub(crate) struct Counted {
+    near: BoundingBox,
+    numbers: Vec<(String, BoundingBox)>,
+}
+
+impl Counted {
+    fn new(target: &BoundingBox, before: &ObservationEnvelope) -> Self {
+        let near = grow(target, COUNTER_REACH);
+        Self {
+            numbers: Self::numbers(&near, before),
+            near,
+        }
+    }
+
+    fn numbers(near: &BoundingBox, env: &ObservationEnvelope) -> Vec<(String, BoundingBox)> {
+        env.elements
+            .iter()
+            .filter(|e| center_in(&e.bounds, near))
+            .filter_map(|e| {
+                let l = e.label.as_deref()?.trim();
+                let number = (1..=3).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_digit());
+                number.then(|| (l.to_string(), e.bounds))
+            })
+            .collect()
+    }
+
+    /// A number that is another one now in the same spot: (before, now).
+    fn moved_to(&self, env: &ObservationEnvelope) -> Option<(String, String)> {
+        let now = Self::numbers(&self.near, env);
+        self.numbers.iter().find_map(|(was, at)| {
+            let (is, _) = now.iter().find(|(_, b)| same_spot(at, b))?;
+            (is != was).then(|| (was.clone(), is.clone()))
+        })
+    }
+}
+
 fn letters(text: &str) -> String {
     text.chars()
         .filter(|c| c.is_alphanumeric())
@@ -1260,6 +1311,8 @@ const BUSY_MARGIN: f32 = 8.0;
 const TILE: f32 = 32.0;
 /// How close a change has to be to an already-changing spot to be in doubt.
 const NEAR_BUSY: f32 = 64.0;
+/// How far from a plus or minus its amount stands.
+const COUNTER_REACH: f32 = 90.0;
 /// How far an element may have shifted and still count as the one the agent saw.
 const SAME_PLACE: f32 = 24.0;
 

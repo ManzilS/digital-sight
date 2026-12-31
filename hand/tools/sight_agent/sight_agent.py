@@ -881,7 +881,7 @@ def run_goal(
     try:
         for step in range(1, max_steps + 1):
             looked = time.time()
-            if short and step > 1:
+            if short and shortcuts.may_slide(history):
                 shortcuts.wait_until_still(peek)
             o_status, obs = http_req(
                 "GET", f"{eye_url.rstrip('/')}/sessions/{session_id}/observe", token=eye_token
@@ -1140,9 +1140,10 @@ def own_window_x(el: dict | None, obs: dict, goal: str) -> str | None:
     x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
     # The X of a browser's only tab closes the window too, and so did a sign without a name up there
     in_tab_row = y <= 40 and b["width"] <= 60 and re.sub(r"\W", "", el.get("label") or "").lower() in ("x", "close", "")
-    if not in_tab_row and (x < obs["frame_width"] - 55 or y > 34 or b["width"] > 80):
+    # Minimise and maximise stand left of the X; "Minus" was clicked for the amount of an article, and the window was gone (E124)
+    if not in_tab_row and (x < obs["frame_width"] - 150 or y > 34 or b["width"] > 60):
         return None
-    return "that is an X of the window you work in, not of the page: it would close everything. A pop-up or panel has its own X inside the page"
+    return "that is a button of the window you work in (close, minimise), not of the page. A pop-up or panel has its own X inside the page"
 
 
 def main() -> None:

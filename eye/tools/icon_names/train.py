@@ -1,4 +1,4 @@
-import numpy as np,torch,torch.nn as nn,torch.nn.functional as F,json,math,time,sys
+import numpy as np,torch,torch.nn as nn,torch.nn.functional as F,json,time,sys
 torch.manual_seed(0);dev="cuda";D=np.load("data.npz");C=json.load(open("names.json"));K=len(C);S=32
 M=torch.tensor(D["m"]).to(dev);Y=torch.tensor(D["y"]).to(dev);O=C.index("other")
 pools=[torch.where(Y==i)[0] for i in range(K)];LE=torch.tensor([len(p) for p in pools],device=dev);PO=torch.stack([torch.cat([p,p.new_zeros(int(LE.max())-len(p))]) for p in pools]);U=lambda n,a,b:torch.rand(n,1,1,1,device=dev)*(b-a)+a

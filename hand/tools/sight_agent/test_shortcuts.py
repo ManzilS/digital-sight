@@ -118,6 +118,7 @@ def test_the_x_of_the_window_worked_in_is_not_clicked_unless_the_goal_says_so():
     tab = {"x": 247, "y": 12, "width": 20, "height": 20}
     assert own_window_x({"label": "X", "bounds": tab}, obs, "Put two cucumbers in the cart")
     assert own_window_x({"label": "Add", "bounds": tab}, obs, "Put two cucumbers in the cart") is None
+    assert own_window_x({"label": "Minus", "bounds": {"x": 1038, "y": 2, "width": 39, "height": 38}}, obs, "Put two cucumbers in the cart")
     for other in ({"x": 1134, "y": 42, "width": 37, "height": 41}, {"x": 1100, "y": 90, "width": 40, "height": 40}):
         assert own_window_x({"label": "X", "bounds": other}, obs, "Put two cucumbers in the cart") is None
     assert own_window_x(None, obs, "x") is None
@@ -136,3 +137,8 @@ def test_waits_while_the_page_slides_and_not_for_an_advert():
     assert looks((500, "no")) == 1
     assert looks(frame(1, 900), limit=0.05) > 2  # a page that never stands still ends it
     assert sc.still_path("s", {"epoch": 2, "sequence": 7}) == "/sessions/s/observe?tier=0&if_sequence=7&if_epoch=2"
+
+
+def test_only_a_step_that_can_move_the_page_is_waited_for():
+    assert sc.may_slide(["click 'Find Flights' -> Done"]) and sc.may_slide(["type 'Name' -> Done", "scroll '' -> Done"])
+    assert not sc.may_slide([]) and not sc.may_slide(["type 'Name' -> Done"]) and not sc.may_slide(["click 'Buy' -> NoEffect"])
