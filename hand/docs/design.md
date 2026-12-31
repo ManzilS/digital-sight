@@ -70,6 +70,8 @@ controllable through `POST /act`:
   `allow`, `post`, `publish`, `print`, `ctrl+enter`, `alt+s`, `\n`), while keeping financial and
   destructive actions (`buy`, `pay`, `purchase`, `checkout`, `place order`, `transfer`, `delete`,
   `remove`, `trash`, `discard`, `uninstall`, `reset`, `don't save`) gated.
+  With `HAND_ALLOW_CHECKOUT_PAGE=1` at startup, a click on exactly "Proceed to checkout" passes when the step says
+  that the task asks for it (`task_asks_checkout`). That field alone opens nothing.
 - `risky`: auto-approves all `NeedsUser` gates without human input. Password fields remain `Refuse`
   unless `HAND_ALLOW_PASSWORDS=1` (`--allow-passwords`) is *also* explicitly set at startup.
 

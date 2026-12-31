@@ -470,7 +470,8 @@ class GoalRunner:
             def ask_again(messages: list[dict[str, Any]]) -> str:
                 if no_think:
                     messages[-1]["content"] += " /no_think"
-                status, resp = self._chat({"model": model_key, "messages": messages, "temperature": 0, "max_tokens": max_tokens, "stream": False})
+                status, resp = self._chat({"model": model_key, "messages": messages, "temperature": 0,
+                                           "max_tokens": second_look.REPLY_TOKENS, "stream": False})
                 return (resp["choices"][0]["message"].get("content") or "") if status == 200 else ""
 
             second = second_look.SecondLook(ask_again)
@@ -608,6 +609,8 @@ class GoalRunner:
                 def act(r: dict[str, Any]) -> dict[str, Any]:
                     if self._stop_event.is_set():
                         return {"status": "Stopped", "detail": "Stopped by operator."}
+                    if shortcuts.asks_for_checkout(goal):
+                        r = {**r, "task_asks_checkout": True}
                     got = self._act(r)
                     return self._await_approval(rec, r, got) if got.get("status") == "NeedsUser" else got
 

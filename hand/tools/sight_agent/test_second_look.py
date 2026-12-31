@@ -31,18 +31,28 @@ def test_a_reply_that_cannot_be_read_does_not_hold_up_the_run():
 
 
 def test_it_objects_twice_at_most_and_not_when_nothing_was_done_since():
-    asked = []
+    asked, faults = [], iter(["The cart has 6 instead of 3.", "The form was not sent.", "Another colour."])
 
     def ask(messages):
         asked.append(messages)
-        return reply("Wrong.", ("3", "6", False))
+        return reply(next(faults), ("3", "6", False))
 
     look = sl.SecondLook(ask)
-    assert look.fault("goal", ["a"], "answer", "screen") == "Wrong."
+    assert look.fault("goal", ["a"], "answer", "screen")
     assert look.fault("goal", ["a"], "answer", "screen") == ""  # it stands by its answer
-    assert look.fault("goal", ["a", "b"], "answer", "screen") == "Wrong."
+    assert look.fault("goal", ["a", "b"], "answer", "screen") == "The form was not sent."
     assert look.fault("goal", ["a", "b", "c"], "answer", "screen") == ""
     assert len(asked) == 2
+
+
+def test_the_same_objection_is_not_made_twice():
+    look = sl.SecondLook(lambda _: reply("The row shows $362, which does not fit.", ("366", "362", False)))
+    assert look.fault("goal", ["a"], "answer", "screen") and look.fault("goal", ["a", "b"], "answer", "screen") == ""
+
+
+def test_an_empty_reply_is_asked_for_once_more():
+    replies = ["", reply("Wrong.", ("3", "6", False))]
+    assert sl.SecondLook(lambda _: replies.pop(0)).fault("goal", [], "answer", "screen") == "Wrong."
 
 
 def test_a_failed_request_is_no_fault():

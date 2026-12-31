@@ -151,6 +151,7 @@ try {
         $env:HAND_TOKEN = New-RandomToken
         $env:HAND_BACKEND = $Backend
         $env:HAND_GATE_MODE = $GateMode
+        $env:HAND_ALLOW_CHECKOUT_PAGE = "1"  # "Proceed to checkout", only when the goal asks for it; buying and paying still ask
         $env:HAND_AUDIT_LOG = Join-Path $DataDir "hand_audit.jsonl"
 
         Write-Host "[eye] Starting sight-server on 127.0.0.1:48721..." -ForegroundColor Cyan

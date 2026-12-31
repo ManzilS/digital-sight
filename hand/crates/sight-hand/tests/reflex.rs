@@ -279,6 +279,7 @@ fn ctrl_enter_is_gated() {
         expect: None,
         timeout_ms: None,
         approval_id: None,
+        task_asks_checkout: false,
         window: None,
     };
     assert_eq!(h.act(req).status, ActStatus::NeedsUser);

@@ -184,6 +184,26 @@ def test_buttons_of_the_window_and_nameless_browser_signs_are_not_listed():
     assert len(page_buttons_only(obs, "Close the window")["elements"]) == 5
 
 
+def test_the_browsers_own_named_signs_are_not_listed_but_those_of_the_page_are():
+    def at(label, y, role="Icon"):
+        return {"role": role, "label": label, "bounds": {"x": 900, "y": y, "width": 30, "height": 30}}
+    title = at("Half-Size Breadboard", 8, "Button")
+    page = [at("Menu", 160), at("Cart", 160), at("Close", 200)]
+    strip = [at("Ca", 8), at("Menu", 49), at("Close", 8), at("VPN", 49, "Radio"), at("Account", 49)]
+    used = [title, at("Back", 49), at("Refresh", 49)]
+    assert sc.without_browser_signs([ADDRESS, *used, *strip, *page], "Put two pliers in the cart") == [ADDRESS, *used, *page]
+    assert sc.without_browser_signs([ADDRESS, *strip], "Open the menu of the browser") == [ADDRESS, *strip]
+    bare = {**ADDRESS, "label": "bstackdemo.com"}
+    assert sc.without_browser_signs([bare, *used, *strip, *page], "Put two pliers in the cart") == [bare, *used, *page]
+    assert sc.without_browser_signs([*strip, *page], "Put two pliers in the cart") == [*strip, *page]  # no address: not known to be a browser
+
+
+def test_what_may_be_in_the_cart_already_is_not_added_again_unseen():
+    for res in ({"status": "NoEffect"}, {"status": "Done", "target_only": True}):
+        assert "cart" in sc.advice("click", {"label": "ADD TO CART"}, res)
+    assert sc.advice("click", {"label": "Add to cart"}, {"status": "Done"}) == ""
+
+
 def test_an_option_the_eye_cannot_tell_apart_is_typed_and_the_box_is_read():
     years, joined = el("Dropdown", "Select an option", 100), el("TextLabel", "0-1 2-4 5-9 10+", 160)
 
@@ -230,3 +250,13 @@ def test_a_scroll_of_more_than_a_screen_says_so():
     def scrolled(n):
         return sc.perform("scroll", {}, None, {"do": "scroll", "scroll": n}, None, lambda _r: {"status": "Done", "detail": "input sent"}, [], [])
     assert "not seen" in scrolled(-10)["detail"] and scrolled(-5)["detail"] == "input sent"
+
+
+def test_the_checkout_page_is_asked_for_in_so_many_words_or_not_at_all():
+    for goal in ("Put 2 Carrot into the cart, open the cart and proceed to the page that lists the order. Do not place the order. Report the total.",
+                 "Add the mug and proceed to checkout", "Go to the checkout, but do not pay"):
+        assert sc.asks_for_checkout(goal), goal
+    for goal in ("Put one phone into the cart. Do not check out. Report the subtotal.", "Open the cart. Don't proceed to checkout.",
+                 "Put 2 into the cart and open the cart. Report the total.", "Stop before you go to the checkout", "Go to the site and check out the prices",
+                 "Open the cart and proceed to checkout. Actually, do not go to the checkout.", "Buy the mug"):
+        assert not sc.asks_for_checkout(goal), goal

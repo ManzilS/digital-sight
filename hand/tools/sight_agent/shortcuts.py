@@ -78,6 +78,7 @@ def still_path(session: str, rev: dict | None) -> str:
     return f"/sessions/{session}/observe?tier=0{since}"
 
 
+_ADDS = re.compile(r"\badd(ed)? to (the |your |my )?(cart|basket|bag|trolley)\b", re.I)
 _SENDS = re.compile(r"\b(submit|send|save|register|sign ?up|subscribe|apply|update)\b", re.I)
 
 
@@ -87,10 +88,26 @@ def advice(kind: str, el: dict | None, res: dict, short: bool = True) -> str:
     if status == "NeedsUser":
         return (". Only a person can allow this. Do not try to get there another way (address, key, another button). "
                 'Do what else the goal asks for, then "give_up" and report what you found and what is left for the person')
+    if short and kind == "click" and _ADDS.search((el or {}).get("label") or "") and (status == "NoEffect" or status == "Done" and res.get("target_only")):
+        return (". It may have been added all the same: many shops are slow to show it. Do not press it again before you have looked "
+                "at the number on the cart or into the cart")
     if short and kind == "click" and _SENDS.search((el or {}).get("label") or "") and (status == "NoEffect" or status == "Done" and res.get("target_only")):
         return (". It may have worked: a site often puts its message at the top of the page, out of view. "
                 'Before you press it again, use "key" "ctrl+home" and look for a new message there')
     return ""
+
+
+_TO_CHECKOUT = re.compile(r"\b(proceed|continue|go|move|get)\b.{0,20}\bto\b.{0,40}(\bcheck-?out\b|\blists? the order\b|\border (page|summary|overview|review)\b)"
+                          r"|\b(press|click|open|start)\b.{0,20}\bcheck-?out\b", re.I)
+_NOT_ASKED = re.compile(r"\b(not|never|no|without|before|except|until|instead|avoid|stop|nothing)\b|n['\u2019]t\b", re.I)
+
+
+def asks_for_checkout(goal: str) -> bool:
+    """Whether the person's task says to go on to the checkout page (Nick, 12-31: "Proceed to checkout" may be pressed then). In doubt no:
+    the hand asks a person as before. Buying and paying are gated whatever this says."""
+    parts = re.split(r"[.;:!?,\n]|\bbut\b|\bthen\b", goal)
+    return any(_TO_CHECKOUT.search(p) and not _NOT_ASKED.search(p) for p in parts) and not any(
+        _TO_CHECKOUT.search(p) and _NOT_ASKED.search(p) for p in parts)
 
 
 def may_slide(history: list[str]) -> bool:
@@ -251,11 +268,14 @@ def came_later(before: list[dict], now: list[dict], most: int = 4) -> str:
 
 
 _ADDRESS = re.compile(r"^(https?://)?[\w-]+(\.[\w-]+)*\.[a-z]{2,}(:\d+)?/\S*", re.I)
+_BARE_ADDRESS = re.compile(r"^(www\.)?[\w-]{2,}(\.[\w-]+)*\.[a-z]{2,}$", re.I)
 
 
 def address_of(els: list[dict]) -> dict | None:
     """What stands in the browser's address bar, if the list shows one: the topmost address, in the upper part of the window."""
-    return min((e for e in els if e["bounds"]["y"] <= 110 and _ADDRESS.match((e.get("label") or "").strip())), key=lambda e: e["bounds"]["y"], default=None)
+    def topmost(form: re.Pattern, down_to: int) -> dict | None:
+        return min((e for e in els if e["bounds"]["y"] <= down_to and form.match((e.get("label") or "").strip())), key=lambda e: e["bounds"]["y"], default=None)
+    return topmost(_ADDRESS, 110) or topmost(_BARE_ADDRESS, 75)  # the first page of a site shows its name alone (bstackdemo.com)
 
 
 def _in_browser_rows(e: dict, address: dict | None) -> bool:
@@ -266,11 +286,22 @@ def _in_browser_rows(e: dict, address: dict | None) -> bool:
     return b["y"] + b["height"] / 2 <= a["y"] + a["height"] + 4
 
 
-def without_nameless_browser_signs(els: list[dict]) -> list[dict]:
-    """The list without the browser's own signs that could not be named: one was taken for the cart, and Firefox moved the page
-    into a window of its own (E126)."""
+_BROWSER_USED = re.compile(r"\W*(back|forward|refresh|reload|new tab)\W*", re.I)
+_ABOUT_BROWSER = re.compile(r"\b(browser|firefox|chrome|edge|tabs?|bookmarks?|extensions?|add-?ons?|downloads?|history|windows?|close|minimi[sz]e|maximi[sz]e)\b", re.I)
+
+
+def without_browser_signs(els: list[dict], goal: str = "") -> list[dict]:
+    """The list without the browser's own signs, but for back, forward, reload, the address and the titles of the tabs. Nameless ones
+    first (E126), then all: Firefox's list of tabs was read "Ca" and taken for the cart, "Close" in it closed the only tab and with it
+    the window; its "Menu" and "Close" were pressed for those of the page (E130). Kept when the goal is about the browser."""
     address = address_of(els)
-    return [e for e in els if (e.get("label") or "").strip() or not _in_browser_rows(e, address)]
+
+    def of_no_use(e: dict) -> bool:
+        label = (e.get("label") or "").strip()
+        if e is address or not _in_browser_rows(e, address) or _BROWSER_USED.fullmatch(label):
+            return False
+        return not label or not _ABOUT_BROWSER.search(goal) and (e.get("role") == "Icon" or len(re.sub(r"\W", "", label)) <= 5)
+    return [e for e in els if not of_no_use(e)]
 
 
 def _shows(text: str, els: list[dict]) -> str | None:

@@ -888,7 +888,7 @@ def run_goal(
     def ask_again(messages: list[dict]) -> str:
         if no_think:
             messages[-1]["content"] += " /no_think"
-        status, resp = llm.chat({"model": model_id, "messages": messages, "temperature": 0, "max_tokens": max_tokens, "stream": False,
+        status, resp = llm.chat({"model": model_id, "messages": messages, "temperature": 0, "max_tokens": second_look.REPLY_TOKENS, "stream": False,
                                  **request_fields(llm.provider.name, model_id)}, timeout=600)
         return response_text(resp) if status == 200 and isinstance(resp, dict) else ""
 
@@ -1000,6 +1000,8 @@ def run_goal(
                 return obs_now, els_now
 
             def act(r: dict) -> dict:
+                if shortcuts.asks_for_checkout(goal):
+                    r = {**r, "task_asks_checkout": True}
                 got = http_req("POST", f"{hand_url.rstrip('/')}/act", r, token=hand_token)[1]
                 return got if isinstance(got, dict) else {"status": "Error", "detail": str(got)}
 
@@ -1187,7 +1189,7 @@ def page_buttons_only(obs: dict, goal: str) -> dict:
     if not isinstance(obs.get("elements"), list):
         return obs
     els = [e for e in obs["elements"] if not e.get("bounds") or not own_window_x(e, obs, goal)]
-    return {**obs, "elements": shortcuts.without_nameless_browser_signs(els)}
+    return {**obs, "elements": shortcuts.without_browser_signs(els, goal)}
 
 
 def main() -> None:

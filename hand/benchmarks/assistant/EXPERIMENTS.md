@@ -2809,4 +2809,34 @@ From the failed runs of the night, each seen on two or more sites or not tied to
   the wrong task ticked, "2 left" all the same, once. Both checks now read the last look too. **Corrected:** E125 acts3 9 and 9 (not 10), MiniMax 7 (not 8); E126 acts 11 and 10 (not
   11), MiniMax 8 (not 9); E127 phones 0/3 (not 2/3), so 12 of 18; the acts3 round of ea9fd8b 8 (not 9). In at least two passes of calculators the model did the sum itself: right answer, not the
   way asked; left as they are. The hidden sets were not looked through, so they may hold such passes too.
-- Result on the desktop: not measured yet.
+- **Result on the desktop (fc65a06, 12-31 04:31 to 06:56, one try per task and round).** Mistral: acts3 10 and 10 of 11, acts2 8 and 9 of 11, acts 8 and 10 of 12 (55 of 68), jobs 12 of 12; MiniMax acts3 8 of 11.
+  Hidden sets, totals only: acts_holdout2 8 of 8, acts_holdout 6 of 8, jobs_holdout 8 of 8 (22 of 24; 21 in E128). **No gain over all.** Wrong finishes in the open sets of Mistral: 3 (5 in E128), but not thanks to the
+  second look: it objected in one task only, twice and wrongly (a row total without a tax; it passed all the same, some steps later). Of the 3 it let pass, one reply was empty, one answer was
+  invented and nowhere on the screen, and one form's "Thank you" was taken for the site's reply. Most other failures: see E130.
+
+### Read, not tested: open projects like Skydive (2026-12-31)
+
+- Read only: READMEs, one protocol page, one paper. No code of theirs was run or copied, no recovered code or prompts of OpenAI's app were read. Numbers are the projects' own unless said otherwise.
+- **Most are shells** around somebody's model with the usual picture, thought, click; the directory of openskydive.ai (172 projects) says so too.
+- **approximatelabs/OpenSkydive:** own 9B model for the hand only, a decision about every 300 ms, movements in slices of 33 ms, with a larger planner beside it. 24 of 60 on their OSWorld selection with the planner,
+  20 of 60 without. About 18 GB of video memory: not on the RTX 3060. Their summary of a comparison with one and the same model (GPT-6.1 Terra): on screens that wait, step by step is as good as Skydive; on moving targets 0 hits against 7.
+- **Skydive-Neo** (arXiv 2612.36607): 35B, 48 % of OSWorld-Verified by voice, 58 % for the same model by text; no time per task, no check after an action described.
+- **colonelpanic8/freefall** (client of the real Skydive): thinking effort is the main control of its delay. **vibheksoni/skydive-sdk:** each action names the picture it was decided on.
+- **walidboulanouar/freefall:** reads the box again after every action; simple commands go without a model (their figures: 23 ms); small questions go to a small fast model.
+- **localdive:** a short list of possible actions scored by a local model in one pass, a question to the person when it is not sure.
+- **To try, in this order:** (1) read a box back after typing and say when it holds something else (act2_bmi: 65 stayed where 91 was typed; wanted on a second site first); (2) plain steps without a model or with a small local one;
+  (3) their public results of 36 open model settings for our own choice of models; ComponentBench (300 web controls) as a further test.
+
+### E130 - The browser's own signs, slow carts, the way to the checkout page (agent, Cue and hand)
+
+- **Found in E128 and E129:** Firefox's button for the list of tabs is read "Ca" and was taken for the cart (breadboard twice, iPod, pliers); "Close" in the list that opened closed the only tab, and
+  Firefox with it: "window is no longer open". Its "Menu" and "Close" were also pressed for those of the page (to-do list, routes, phones). E126 had hidden the nameless ones only.
+- **Change:** in the rows of the address and the tabs only back, forward, reload, new tab, the address and the titles are listed, unless the goal is about the browser or a window. An address without a
+  path ("bstackdemo.com") counts as one if it stands that high. On 45 saved screens: 3,604 elements became 3,000; read through, nothing of a page was among those left out; on 2 screens no address was found.
+- **Slow carts:** after "Add to cart" with no visible effect the model pressed it again (jacket, clothes, pliers before). It is told now to look at the cart first.
+- **Checkout page (Nick's yes, 12-31):** a click on exactly "Proceed to checkout" passes if the operator allowed it at the start (`HAND_ALLOW_CHECKOUT_PAGE=1`), the task asks for it and the mode is guarded.
+  "Checkout", "Buy", "Pay", "Place order", Enter on the button and a typed checkout address ask as before.
+- **An address with "checkout/cart"** is the cart itself in OpenCart and Magento; the rule of E125 stopped it (iPod, twice). It passes now, if no other such word is in it.
+- **Second look:** an empty reply is asked for once more, with room for 3,000 tokens; the same objection is not made twice.
+- Evidence before the run: whole Python suite (410) before the last small change, agent and Cue (333) after it; all Rust tests; clippy clean.
+- Result: not measured yet.

@@ -18,6 +18,7 @@ fn activation_keys_use_the_click_gate_in_every_mode() {
             let policy = GatePolicy {
                 mode,
                 allow_passwords: false,
+                allow_checkout_page: false,
             };
             let click_gate = gates::check_with_policy(&step(ActionKind::Click), Some(&el), policy);
             for combo in ["enter", "Return", "space"] {
@@ -360,4 +361,63 @@ fn stop_is_read_during_a_long_poll_interval() {
     let start = std::time::Instant::now();
     assert_eq!(h.act(req).status, ActStatus::Rejected);
     assert!(start.elapsed() < Duration::from_millis(200));
+}
+
+#[test]
+fn only_the_checkout_page_opens_and_only_when_allowed_and_asked() {
+    let passes = |mode, allowed, asked, action, label: &str| {
+        let policy = GatePolicy {
+            mode,
+            allow_passwords: false,
+            allow_checkout_page: allowed,
+        };
+        let mut req = step(action);
+        req.task_asks_checkout = asked;
+        let el = button("b", label, 10.0, 10.0);
+        !matches!(
+            gates::check_with_policy(&req, Some(&el), policy),
+            GateCheck::NeedsUser { .. }
+        )
+    };
+    let (guarded, click) = (GateMode::Guarded, ActionKind::Click);
+    for label in [
+        "Proceed to checkout",
+        "PROCEED TO CHECKOUT",
+        "Proceed to checkout >",
+    ] {
+        assert!(passes(guarded, true, true, click, label), "{label}");
+        assert!(!passes(guarded, false, true, click, label), "{label}");
+        assert!(!passes(guarded, true, false, click, label), "{label}");
+        assert!(!passes(GateMode::Strict, true, true, click, label));
+        assert!(!passes(guarded, true, true, ActionKind::DoubleClick, label));
+    }
+    for label in [
+        "Checkout",
+        "Buy",
+        "Buy now",
+        "Pay",
+        "Place order",
+        "Proceed to checkout and pay",
+        "Remove",
+    ] {
+        assert!(!passes(guarded, true, true, click, label), "{label}");
+    }
+    // a typed address and Enter on the button are no way round
+    let policy = GatePolicy {
+        mode: guarded,
+        allow_passwords: false,
+        allow_checkout_page: true,
+    };
+    let mut address = step(ActionKind::Type);
+    address.text = Some("https://shop.example/checkout".into());
+    address.task_asks_checkout = true;
+    let mut enter = key("enter");
+    enter.task_asks_checkout = true;
+    let el = button("b", "Proceed to checkout", 10.0, 10.0);
+    for (req, el) in [(&address, None), (&enter, Some(&el))] {
+        assert!(matches!(
+            gates::check_with_policy(req, el, policy),
+            GateCheck::NeedsUser { .. }
+        ));
+    }
 }

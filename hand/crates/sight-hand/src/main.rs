@@ -82,6 +82,7 @@ async fn main() {
         None => GateMode::Strict,
     };
     let mut allow_passwords = env("HAND_ALLOW_PASSWORDS").as_deref() == Some("1");
+    let allow_checkout_page = env("HAND_ALLOW_CHECKOUT_PAGE").as_deref() == Some("1");
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
             "--risky" => gate_mode = GateMode::Risky,
@@ -96,6 +97,7 @@ async fn main() {
     cfg.gate_policy = GatePolicy {
         mode: gate_mode,
         allow_passwords,
+        allow_checkout_page,
     };
     cfg.audit_log = env("HAND_AUDIT_LOG").map(PathBuf::from);
     if let Some(raw) = env("HAND_MAX_GATED_PER_MIN") {
@@ -165,6 +167,11 @@ async fn main() {
     );
     if allow_passwords {
         println!("  Passwords: ALLOWED in risky mode (HAND_ALLOW_PASSWORDS=1)");
+    }
+    if allow_checkout_page && gate_mode == GateMode::Guarded {
+        println!(
+            "  Checkout page: \"Proceed to checkout\" may be pressed when the task asks for it"
+        );
     }
     if let Some(path) = &cfg_audit {
         println!("  Audit log: {}", path.display());

@@ -129,6 +129,10 @@ pub struct ActRequest {
     /// The id from an earlier `NeedsUser` answer, after a person approved it at the hand.
     #[serde(default)]
     pub approval_id: Option<String>,
+    /// The caller read in the person's task that it asks to go on to the checkout. Does nothing
+    /// unless the operator allowed it when the hand was started (`HAND_ALLOW_CHECKOUT_PAGE=1`).
+    #[serde(default)]
+    pub task_asks_checkout: bool,
     /// Only send input while the window in front has this in its title (case ignored). Checked
     /// before every input of the step. Adds to the hand's own `HAND_WINDOW`, if set.
     #[serde(default)]

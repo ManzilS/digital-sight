@@ -109,7 +109,14 @@ pub struct GatePolicy {
     pub mode: GateMode,
     /// Separate explicit opt-in (`HAND_ALLOW_PASSWORDS=1`) to permit typing into password fields.
     pub allow_passwords: bool,
+    /// The operator lets `guarded` mode press "Proceed to checkout" (`HAND_ALLOW_CHECKOUT_PAGE=1`)
+    /// in a step whose caller says that the task asks for it. It leads to a page and orders
+    /// nothing; "Buy", "Pay", "Place order" and a bare "Checkout" stay gated.
+    pub allow_checkout_page: bool,
 }
+
+/// The one label the setting is for, as [`normalize`] writes it.
+const CHECKOUT_PAGE: &str = "proceed to checkout";
 
 pub fn normalize(text: &str) -> String {
     text.split(|c: char| !c.is_alphanumeric())
@@ -127,7 +134,8 @@ fn gated_address(text: &str) -> Option<&'static str> {
     if !address {
         return None;
     }
-    let words = normalize(t);
+    // "checkout/cart" is the address of the cart itself in two common shop systems (OpenCart, Magento)
+    let words = format!(" {} ", normalize(t)).replace(" checkout cart ", " cart ");
     CRITICAL_WORDS
         .iter()
         .find(|w| words.split(' ').any(|x| x == **w))
@@ -238,7 +246,12 @@ pub fn check_with_policy(
             let word_hit = GATED_WORDS.iter().find(|g| words.contains(g)).copied();
             let phrase_hit = GATED_PHRASES.iter().find(|p| label.contains(*p)).copied();
             if let Some(word) = word_hit.or(phrase_hit) {
-                let critical = phrase_hit.is_some() || CRITICAL_WORDS.contains(&word);
+                let checkout_page = policy.allow_checkout_page
+                    && req.task_asks_checkout
+                    && req.action == ActionKind::Click
+                    && label == CHECKOUT_PAGE;
+                let critical =
+                    (phrase_hit.is_some() || CRITICAL_WORDS.contains(&word)) && !checkout_page;
                 return decide(
                     format!("click|{label}"),
                     format!(

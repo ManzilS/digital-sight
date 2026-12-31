@@ -898,6 +898,8 @@ def main() -> None:
     ap.add_argument("--ahead", action="store_true", help="the model names further steps, done without asking while they fit (E96)")
     ap.add_argument("--product", action="store_true", help="run the agent people start themselves (sight_agent.py), without the helper rules of the harness (E115)")
     args = ap.parse_args()
+    if args.product:
+        os.environ["HAND_ALLOW_CHECKOUT_PAGE"] = "1"  # Nick's yes of 2026-12-31, for tasks that ask for it; nothing is ordered
     if args.product and (args.plan or args.planner or args.ahead):
         ap.error("--product runs the agent as it is: no --plan, --planner or --ahead")
     import desktop_run

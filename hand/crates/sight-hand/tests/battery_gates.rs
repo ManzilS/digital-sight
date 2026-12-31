@@ -500,6 +500,7 @@ fn guarded_mode_auto_approves_submit_but_blocks_delete() {
         gate_policy: GatePolicy {
             mode: GateMode::Guarded,
             allow_passwords: false,
+            allow_checkout_page: false,
         },
         ..fast_cfg()
     };
@@ -528,6 +529,7 @@ fn risky_mode_auto_approves_all_gates_and_writes_audit_log() {
         gate_policy: GatePolicy {
             mode: GateMode::Risky,
             allow_passwords: false,
+            allow_checkout_page: false,
         },
         audit_log: Some(audit_path.clone()),
         ..fast_cfg()
@@ -554,6 +556,7 @@ fn risky_mode_still_refuses_passwords_without_explicit_opt_in() {
         gate_policy: GatePolicy {
             mode: GateMode::Risky,
             allow_passwords: false,
+            allow_checkout_page: false,
         },
         ..fast_cfg()
     };
@@ -576,6 +579,7 @@ fn risky_mode_with_allow_passwords_permits_password_field() {
         gate_policy: GatePolicy {
             mode: GateMode::Risky,
             allow_passwords: true,
+            allow_checkout_page: false,
         },
         ..fast_cfg()
     };
@@ -598,6 +602,7 @@ fn rate_cap_blocks_excess_auto_approved_gated_actions() {
         gate_policy: GatePolicy {
             mode: GateMode::Risky,
             allow_passwords: false,
+            allow_checkout_page: false,
         },
         max_gated_per_min: Some(1),
         ..fast_cfg()
@@ -630,6 +635,8 @@ fn an_address_is_no_way_around_a_gated_button() {
         "https://shop.example/#/checkout",
         "www.shop.example/checkout?step=1",
         "shop.example/account/delete",
+        "https://shop.example/checkout/cart/delete",
+        "https://shop.example/checkout/cart?next=checkout",
     ] {
         let (r, sent) = type_into("Search or enter address", ElementRole::TextBox, text);
         assert_eq!(r.status, ActStatus::NeedsUser, "{text}: {}", r.detail);
@@ -637,6 +644,7 @@ fn an_address_is_no_way_around_a_gated_button() {
     }
     for text in [
         "https://shop.example/cart",
+        "https://shop.example/index.php?route=checkout/cart",
         "https://shop.example/products/checkerboard",
         "how to checkout a branch",
     ] {
