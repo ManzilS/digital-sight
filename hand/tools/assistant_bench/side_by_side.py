@@ -120,7 +120,7 @@ def run(args) -> None:
     missing = [r[0] for r in rows if not real_sites.reachable(r[1], tries=1)]
     if missing:
         print("not reachable, left out:", ", ".join(missing))
-    out = OUT / f"{dt.datetime.now():%Y-%m-%d_%H%M}_{args.who}_{args.round}"
+    out = pathlib.Path(args.out) / f"{dt.datetime.now():%Y-%m-%d_%H%M}_{args.who}_{args.round}"
     out.mkdir(parents=True)
     key, done, began = Key(), [], None
     try:
@@ -160,6 +160,7 @@ def main() -> None:
     r.add_argument("--cap", type=float, default=150, help="seconds one task may take")
     r.add_argument("--budget", type=float, default=55, help="minutes of the allowance to use in all")
     r.add_argument("--used", type=float, default=0, help="minutes used by earlier rounds")
+    r.add_argument("--out", default=str(OUT), help="folder for the videos and times")
     r.set_defaults(do=run)
     a = sub.add_parser("answers")
     a.add_argument("folder")

@@ -2854,3 +2854,18 @@ From the failed runs of the night, each seen on two or more sites or not tied to
 - **Result (12-31, Mistral, 35 tasks):** acts 11 and 10 of 12 (8 and 10 in E130), acts3 9 of 11. No window was closed; twice "Close" was gone from its place, nothing was clicked and the run went on. One short check: it shows that the fault is gone, not that the score is higher.
 - Two wrong finishes (pliers, phone). Failures by steps: clothes, the phones shop, floor area.
 - **Second look in E130 and E131, first real catches:** the sample page ("Graduate" sent for "Post Graduate") and the stones (pounds taken for stones); both tasks still ran out of steps. The iPod's odd row total set off a false alarm again.
+
+### Side by side with Skydive (2026-12-31)
+
+- The free hour, tasks given by Nick, recorded with `side_by_side.py`. **Skydive: 17 of 17, one try each, median 14.0 s, mean 16.3 s** (11 of acts3, 6 harder ones), timed from the stop button in its bar; the key presses were late.
+  The checker said no for two: the drink form (the window had gone on to another page when it was judged) and the sample page (no answer was entered, since it had faded in the picture used). Both are right in the video.
+- **Ours, same tasks, same day (E130, E131):** Mistral 36 of 42 tries, passed ones median 33.5 s, mean 46.4 s; MiniMax 11 of 11 on acts3, median 37.7 s. These tasks were open to us for days, not to Skydive.
+- Seen in the video: about one action a second in the vegetables shop; it saw 1 carrot instead of 2 in the cart, took it out and put it right, 21.3 s in all. It writes its answer on the screen beside the place it was read, once with an arrow.
+
+### First try of a spreadsheet (2026-12-31, not a test set)
+
+- Nick's question. freesheet.app, an empty sheet: a budget of four items, formulas for what is left, a row of totals. **Mistral failed (40 steps, 324 s), MiniMax failed (40 steps, 300 s).**
+- **Seen:** in both the table became a staircase. Here Enter goes straight down and not back to the first column, and ctrl+home does nothing; the models sent up to eight keys at once as for Excel and did not look where the words went. Formulas then named the wrong cells (#ERR).
+- **What the model was told:** no line said which cell is chosen or in which column a word stands. "G3", the chosen cell, was listed as an icon. Empty cells were about 150 nameless text boxes.
+- Mistral tried for 15 steps to repair a formula whose letters did not fit its place. MiniMax found out in step 25 that the table stood in J to M. It also pressed win+r twice; the hand refused to type there.
+- The eye does read most column letters and row numbers (8 of 11 and most rows on one picture), evenly spaced, so every cell can be worked out from them.
