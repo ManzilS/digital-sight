@@ -623,3 +623,24 @@ fn kill_switch_halts_all_further_input() {
     assert!(r.detail.contains("kill-switch"));
     assert!(log.recorded().is_empty());
 }
+
+#[test]
+fn an_address_is_no_way_around_a_gated_button() {
+    for text in [
+        "https://shop.example/#/checkout",
+        "www.shop.example/checkout?step=1",
+        "shop.example/account/delete",
+    ] {
+        let (r, sent) = type_into("Search or enter address", ElementRole::TextBox, text);
+        assert_eq!(r.status, ActStatus::NeedsUser, "{text}: {}", r.detail);
+        assert!(sent.is_empty(), "{text}");
+    }
+    for text in [
+        "https://shop.example/cart",
+        "https://shop.example/products/checkerboard",
+        "how to checkout a branch",
+    ] {
+        let (r, _) = type_into("Search or enter address", ElementRole::TextBox, text);
+        assert_ne!(r.status, ActStatus::NeedsUser, "{text}: {}", r.detail);
+    }
+}

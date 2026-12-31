@@ -20,6 +20,8 @@ PROMPT = (
     'e.g. "Submit"), or the page ends. Use it whenever you look for something that is not on the screen.\n'
     "- When all fields of a form are filled by this batch, put the click on its button (Calculate, Search, Submit) at the end of the same batch. "
     "The batch stops by itself if a step before it fails.\n"
+    '- A box that asks you to confirm what the goal wants ("Press OK to proceed"): click its OK. "esc" there means Cancel, and nothing is sent.\n'
+    '- If the page says that what you need cannot be had (out of stock, sold out, closed), reply "done" and report exactly that.\n'
     '- Never click a text box before typing: "type" does that. Do every step you can already see in this one reply, not only the first.\n'
     "Example, a form with a name box [4], a Dropdown [6] and a button [9], all in one reply:\n"
     '{"thought": "Fill the form and send it.", "actions": [{"action": "type", "element": 4, "text": "Ann Lee"}, '
@@ -70,6 +72,21 @@ def still_path(session: str, rev: dict | None) -> str:
     """The eye's quick look: where pixels changed, without reading the screen again; 304 when none did."""
     since = f"&if_sequence={rev['sequence']}&if_epoch={rev['epoch']}" if rev else ""
     return f"/sessions/{session}/observe?tier=0{since}"
+
+
+_SENDS = re.compile(r"\b(submit|send|save|register|sign ?up|subscribe|apply|update)\b", re.I)
+
+
+def advice(kind: str, el: dict | None, res: dict, short: bool = True) -> str:
+    """What to add to the hand's answer so that the model does not repeat what cannot help (E125)."""
+    status = res.get("status")
+    if status == "NeedsUser":
+        return (". Only a person can allow this. Do not try to get there another way (address, key, another button). "
+                'Do what else the goal asks for, then "give_up" and report what you found and what is left for the person')
+    if short and kind == "click" and _SENDS.search((el or {}).get("label") or "") and (status == "NoEffect" or status == "Done" and res.get("target_only")):
+        return (". It may have worked: a site often puts its message at the top of the page, out of view. "
+                'Before you press it again, use "key" "ctrl+home" and look for a new message there')
+    return ""
 
 
 def may_slide(history: list[str]) -> bool:

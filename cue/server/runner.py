@@ -705,7 +705,7 @@ class GoalRunner:
                     else:
                         res = shortcuts.perform(act_kind, item, el, req, look, act, els, els_now) if short else act(req)
                     st = res.get("status", "Error")
-                    detail = (res.get("detail") or "")[:200]
+                    detail = (res.get("detail") or "")[:200] + shortcuts.advice(act_kind, el, res, short)
                     target_lbl = (
                         (el.get("label") if el else None)
                         or req.get("keys")

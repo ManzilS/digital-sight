@@ -2732,4 +2732,13 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - The check of E120 covers minimise and maximise too.
 - **Not solvable as the hand is set:** the vegetables task asks to go on to the page with the order. The button for it says "Proceed to checkout", and "checkout" needs a person's yes at the hand. So the task cannot pass without one, however good the rest is. The hand was not changed; it is for the owner to decide.
 - Open: in the phones shop cards cut off by the edge of the screen have no product named at their button.
-- Runs: `acts3`, `acts2`, `jobs` and `acts` with Mistral. Result: not measured yet.
+- Runs: `acts3` twice, `acts2`, `jobs` and `acts` once, Mistral.
+- **Result (2026-12-30, commit 51fad4e):** `acts3` 9 and 9 of 11, `acts2` 9 of 11, `jobs` 12 of 12 in 22 s per task (38 s in E121), `acts` 9 of 12. No run lost its window. The vegetables task now has the right goods and total after 5 and 6 calls and ends at the button that needs a person, both times. Kept.
+
+### E125 - No way around a refusal; messages out of view
+
+- **Found:** after "Proceed to checkout" was refused, Mistral once typed the address of the checkout page and pressed Enter. One of 12 runs of 2026-12-30 with a refusal. That must not work, whatever the site. Now the hand asks for a person when a typed web address holds one of the critical words (checkout, pay, buy, delete ...), and the model is told after every refusal not to try another way, to finish the rest and to report. Not covered: an address given in pieces, or one that does not name what it does.
+- **Message out of view (signup form, which fails in about half of its runs):** the site writes "Success!" at the top of the page while the button is at the bottom. The model presses again and again, or reports that nothing was said. Now a Submit, Send, Save and the like that shows nothing gets the advice to look at the top first.
+- **"Press OK to proceed" (contact form):** the model pressed esc, which cancels. **Out of stock (pliers):** it pressed "+" on a greyed button until it was stopped. One line each in the instructions (part of `SIGHT_SHORTCUTS`). Each was seen on one site only, so these two are common sense rather than counted faults.
+- Open: a cart that opens in a drawer is pressed again while it still loads, and closes (Sauce Demo).
+- Runs overnight: all open sets of acts and jobs twice, the hidden sets `acts_holdout2`, `acts_holdout`, `jobs_holdout` (totals only), Mistral; `acts3` with MiniMax. Result: not measured yet.

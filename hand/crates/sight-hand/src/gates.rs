@@ -119,6 +119,21 @@ pub fn normalize(text: &str) -> String {
         .join(" ")
 }
 
+/// The critical word in a typed web address, if it is one and has one.
+fn gated_address(text: &str) -> Option<&'static str> {
+    let t = text.trim();
+    let address = !t.contains(char::is_whitespace)
+        && (t.contains("://") || t.starts_with("www.") || t.contains('.') && t.contains('/'));
+    if !address {
+        return None;
+    }
+    let words = normalize(t);
+    CRITICAL_WORDS
+        .iter()
+        .find(|w| words.split(' ').any(|x| x == **w))
+        .copied()
+}
+
 pub fn is_password_field(el: &UiElement) -> bool {
     let label = el.label.as_deref().map(normalize).unwrap_or_default();
     // Any role: clicking a "Password" label usually focuses its field.
@@ -197,6 +212,15 @@ pub fn check_with_policy(
                     "the hand never types into password fields; a person has to".into(),
                 );
             }
+        }
+        // The way around a gated button: "Proceed to checkout" was refused, so a model typed the
+        // address of the checkout page (E125).
+        if let Some(word) = req.text.as_deref().and_then(gated_address) {
+            return decide(
+                format!("type-address|{word}"),
+                format!("the address leads to a step that needs a person's yes ({word})"),
+                true,
+            );
         }
         // Enter anywhere in the text can submit a form (or send a chat message mid-way).
         if req.text.as_deref().is_some_and(|t| t.contains('\n')) {

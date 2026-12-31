@@ -1082,7 +1082,7 @@ def run_goal(
                             res = again(res)
                 res = res if isinstance(res, dict) else {"status": "Error", "detail": str(res)}
                 st = res.get("status", "Error")
-                detail = (res.get("detail") or "")[:180]
+                detail = (res.get("detail") or "")[:180] + shortcuts.advice(act_kind, el, res, short)
                 target_lbl = (el.get("label") if el else None) or req.get("keys") or req.get("text") or ""
                 tracker.record(act_kind, target_lbl, st, (el or {}).get("role", ""))
                 step_results.append({"action": act_kind, "target": target_lbl, "status": st, "detail": detail})

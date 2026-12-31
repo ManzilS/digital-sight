@@ -142,3 +142,11 @@ def test_waits_while_the_page_slides_and_not_for_an_advert():
 def test_only_a_step_that_can_move_the_page_is_waited_for():
     assert sc.may_slide(["click 'Find Flights' -> Done"]) and sc.may_slide(["type 'Name' -> Done", "scroll '' -> Done"])
     assert not sc.may_slide([]) and not sc.may_slide(["type 'Name' -> Done"]) and not sc.may_slide(["click 'Buy' -> NoEffect"])
+
+
+def test_advice_after_a_refusal_and_after_a_submit_that_shows_nothing():
+    submit = {"label": "Submit"}
+    assert "another way" in sc.advice("click", {"label": "Checkout"}, {"status": "NeedsUser"}, short=False)
+    assert "ctrl+home" in sc.advice("click", submit, {"status": "NoEffect"})
+    assert "ctrl+home" in sc.advice("click", submit, {"status": "Done", "target_only": True})
+    assert sc.advice("click", submit, {"status": "Done"}) == "" == sc.advice("click", {"label": "Add"}, {"status": "NoEffect"})
