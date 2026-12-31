@@ -941,11 +941,12 @@ def run_goal(
                 raise RuntimeError(f"eye observe failed: HTTP {o_status} {str(obs)[:200]}")
 
             look_s = round(time.time() - looked, 2)
+            found = obs.get("elements") or []
             if window:
                 obs = page_buttons_only(obs, goal)
             els, formatted = select_and_format_scene(obs, prev_obs=prev_obs)
             prev_obs = obs
-            show.looked(step, els, look_s)
+            show.looked(step, els, look_s, formatted, found)
             stop = before_step(step, obs, els) if before_step else None
             if stop:
                 final_status = "stopped"

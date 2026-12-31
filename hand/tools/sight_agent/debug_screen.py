@@ -50,11 +50,13 @@ class Debug:
         self._save()
 
     # -- called by the run
-    def looked(self, step: int, els: list[dict], look_s: float) -> None:
+    def looked(self, step: int, els: list[dict], look_s: float, scene: str = "", found: list[dict] = ()) -> None:
+        """`els` and `scene`: what the model gets, as a list and word for word. `found`: all the eye found, before anything was left out."""
+        given = {e.get("id") for e in els}
         self.step = {"n": step, "phase": "thinking", "since": time.time(), "look_s": look_s, "llm_s": None, "thought": "", "told": "", "reply": "",
                      "actions": [], "note": "",
-                     "els": [{"n": i, "label": e.get("label") or "", "role": e.get("role") or "", "made_up": bool(e.get("_synthetic")),
-                              **{k: round((e.get("bounds") or {}).get(k) or 0) for k in ("x", "y", "width", "height")}} for i, e in enumerate(els, 1)]}
+                     "scene": scene, "els": [{"n": i, **self._thing(e)} for i, e in enumerate(els, 1)],
+                     "left_out": [self._thing(e) for e in found if e.get("id") not in given]}
         self._save(picture=True)
 
     def asked(self, told: str) -> None:
@@ -84,6 +86,12 @@ class Debug:
         self.writer.join(timeout=5)
 
     # -- inside
+    @staticmethod
+    def _thing(e: dict) -> dict:
+        b = e.get("bounds") or {}
+        return {"label": e.get("label") or "", "role": e.get("role") or "", "made_up": bool(e.get("_synthetic")), "sure": round(e.get("confidence") or 0, 2),
+                **{k: round(b.get(k) or 0) for k in ("x", "y", "width", "height")}}
+
     def _action(self, i: int, **what) -> None:
         if i < len(self.step.get("actions", [])):
             self.step["actions"][i].update(what)

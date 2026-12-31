@@ -11,12 +11,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import debug_screen as ds  # noqa: E402
 
-ELS = [{"label": "Add to cart", "role": "Button", "bounds": {"x": 10.4, "y": 20, "width": 80, "height": 24}}, {"label": None, "role": "TextBox", "bounds": None}]
+ELS = [{"id": "a", "label": "Add to cart", "role": "Button", "bounds": {"x": 10.4, "y": 20, "width": 80, "height": 24}}, {"label": None, "role": "TextBox", "bounds": None}]
 
 
 def one_run(home):
     d = ds.Debug("Buy a chair", "m", 40, lambda: b"JPG", home=home)
-    d.looked(1, ELS, 0.4)
+    d.looked(1, ELS, 0.4, "[1] Button \"Add to cart\"", [{**ELS[0], "id": "a"}, {"id": "b", "label": "Close", "confidence": 0.71}])
     d.asked("Goal: Buy a chair")
     d.answered("{}", "Add it", [{"action": "click", "element": 1, "text": None}, {"action": "key", "keys": "esc"}], 2.0)
     d.doing(0)
@@ -30,7 +30,8 @@ def test_every_step_is_kept_with_what_each_part_did(tmp_path):
     run = json.loads((d.dir / "run.json").read_text(encoding="utf-8"))
     step = json.loads((d.dir / "step_001.json").read_text(encoding="utf-8"))
     assert run["status"] == "stuck" and run["steps"][0]["statuses"] == ["TargetLost", "waiting"]
-    assert step["els"][0] == {"n": 1, "label": "Add to cart", "role": "Button", "made_up": False, "x": 10, "y": 20, "width": 80, "height": 24}
+    assert step["els"][0] == {"n": 1, "label": "Add to cart", "role": "Button", "made_up": False, "sure": 0, "x": 10, "y": 20, "width": 80, "height": 24}
+    assert step["scene"].startswith("[1]") and [(x["label"], x["sure"]) for x in step["left_out"]] == [("Close", 0.71)]
     assert step["thought"] == "Add it" and step["told"].startswith("Goal") and step["actions"][0]["detail"] == "gone"
     assert (d.dir / "step_001.jpg").read_bytes() == b"JPG"
 
