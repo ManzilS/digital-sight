@@ -19,6 +19,7 @@ def setup_runner(tmp_path, monkeypatch, actions):
     hand.act.return_value = (200, {"status": "Done"})
     eye = Mock()
     eye.observe.side_effect = lambda sid: (200, copy.deepcopy(obs))
+    eye.peek.return_value = (304, {})
     llm = Mock()
     replies = iter(actions)
     llm.chat_completions.side_effect = lambda *a, **k: (200, {"choices": [{"message": {"content": json.dumps(next(replies))}}]})

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 
 PROMPT = (
     "\n\nFewer turns (each turn costs seconds):\n"
@@ -59,6 +60,34 @@ def perform(kind: str, item: dict, el: dict | None, req: dict, look, act, els: l
         if moved:
             res = act({**req, "target": target_of(moved, obs)})
     return res
+
+
+STILL_LIMIT_S = 1.5
+STILL_SHARE = 0.04  # an advert or a caret may go on moving
+
+
+def still_path(session: str, rev: dict | None) -> str:
+    """The eye's quick look: where pixels changed, without reading the screen again; 304 when none did."""
+    since = f"&if_sequence={rev['sequence']}&if_epoch={rev['epoch']}" if rev else ""
+    return f"/sessions/{session}/observe?tier=0{since}"
+
+
+def wait_until_still(peek, limit: float = STILL_LIMIT_S, pause: float = 0.12) -> int:
+    """After a step: wait while most of the picture still moves (a page that slides or opens). What was read off a sliding page
+    was not there any more when it was clicked (E123). `peek(revision)` gives (status, observation); returns the number of looks."""
+    end, rev, looks = time.monotonic() + limit, None, 0
+    while time.monotonic() < end:
+        status, obs = peek(rev)
+        looks += 1
+        if status != 200 or not isinstance(obs, dict) or "revision" not in obs:
+            return looks  # 304: nothing moved. Anything else is for the full look to report
+        size = (obs.get("frame_width") or 0) * (obs.get("frame_height") or 0)
+        moved = sum(b["width"] * b["height"] for b in obs.get("dirty_regions") or [])
+        if rev and moved <= STILL_SHARE * size:
+            return looks
+        rev = obs["revision"]
+        time.sleep(pause)
+    return looks
 
 
 def _plain(text: str | None) -> str:

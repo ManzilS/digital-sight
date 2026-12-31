@@ -406,6 +406,13 @@ impl Hand {
             self.wait_interruptibly(self.cfg.hover_settle)?;
         }
 
+        // Typing into what has the focus: the words themselves tell whether they arrived (E123).
+        let typed = req
+            .text
+            .as_deref()
+            .filter(|_| element.is_none() && expect == Expect::Change)
+            .and_then(|t| Typed::new(t, &before));
+
         let mut baseline = before;
         let mut busy: Vec<BoundingBox> = Vec::new();
         let samples = if expect == Expect::Change {
@@ -531,7 +538,13 @@ impl Hand {
         self.focus = self.focus_after(req, element.as_ref());
 
         // 6. Did it work?
-        let mut r = self.verify(&baseline, &expect, &watch, Instant::now() + timeout);
+        let mut r = self.verify(
+            &baseline,
+            &expect,
+            &watch,
+            typed.as_ref(),
+            Instant::now() + timeout,
+        );
         r.point = point;
         r.to_point = to_point;
         r.element = element.clone();
@@ -889,6 +902,7 @@ impl Hand {
         baseline: &ObservationEnvelope,
         expect: &Expect,
         watch: &Watch,
+        typed: Option<&Typed>,
         deadline: Instant,
     ) -> ActResult {
         if let Err(stopped) = self.check_kill_switch() {
@@ -934,6 +948,21 @@ impl Hand {
                         for b in &env.dirty_regions {
                             if watch.counts_area(b) && !changed_areas.contains(b) {
                                 changed_areas.push(*b);
+                            }
+                        }
+                        // The address bar opens with a movement of its own after ctrl+l, so what
+                        // was typed there counted as "moves by itself" and the step as failed.
+                        if let (Some(t), true) = (typed, changed_areas.is_empty()) {
+                            if let Ok(ObserveOutcome::Changed(full)) = self.eye.observe(None) {
+                                last = rev_of(&full);
+                                if full.health.is_clear() && t.shows_in(&full) {
+                                    let mut r = ActResult::new(
+                                        ActStatus::Done,
+                                        "the typed text is on the screen",
+                                    );
+                                    r.after = Some(last);
+                                    return r;
+                                }
                             }
                         }
                         // Only pixels count as "something changed". Element lists alone
@@ -1183,6 +1212,42 @@ impl Watch {
                     && c.y + c.height <= t.y + t.height
             })
     }
+}
+
+/// The start of a typed text and how often it was on the screen before.
+pub(crate) struct Typed {
+    start: String,
+    before: usize,
+}
+
+impl Typed {
+    /// `None` for a text too short to be told from the rest of the screen.
+    fn new(text: &str, before: &ObservationEnvelope) -> Option<Self> {
+        let start: String = letters(text).chars().take(24).collect();
+        (start.len() >= 5).then(|| Self {
+            before: Self::count(&start, before),
+            start,
+        })
+    }
+
+    fn count(start: &str, env: &ObservationEnvelope) -> usize {
+        env.elements
+            .iter()
+            .filter_map(|e| e.label.as_deref())
+            .filter(|l| letters(l).contains(start))
+            .count()
+    }
+
+    fn shows_in(&self, env: &ObservationEnvelope) -> bool {
+        Self::count(&self.start, env) > self.before
+    }
+}
+
+fn letters(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// Margin around a window, for menus and tooltips that hang off its edge.

@@ -1,6 +1,7 @@
 pub mod cost;
 mod detector;
 mod fallback;
+mod icon_names;
 mod incremental;
 mod links;
 mod ocr;

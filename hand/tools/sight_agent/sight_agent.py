@@ -875,9 +875,14 @@ def run_goal(
     use_schema = llm.provider.name != "nanogpt"
     no_think = "qwen3" in model_id.lower()
 
+    def peek(rev: dict | None) -> tuple[int, object]:
+        return http_req("GET", eye_url.rstrip("/") + shortcuts.still_path(session_id, rev), token=eye_token)
+
     try:
         for step in range(1, max_steps + 1):
             looked = time.time()
+            if short and step > 1:
+                shortcuts.wait_until_still(peek)
             o_status, obs = http_req(
                 "GET", f"{eye_url.rstrip('/')}/sessions/{session_id}/observe", token=eye_token
             )
@@ -963,6 +968,8 @@ def run_goal(
 
             def look() -> tuple[dict, list[dict]]:
                 nonlocal obs_now, els_now
+                if short:
+                    shortcuts.wait_until_still(peek)
                 got = http_req("GET", f"{eye_url.rstrip('/')}/sessions/{session_id}/observe", token=eye_token)[1]
                 if isinstance(got, dict) and "revision" in got:
                     obs_now, els_now = got, select_and_format_scene(got, prev_obs=None)[0]
@@ -1131,9 +1138,11 @@ def own_window_x(el: dict | None, obs: dict, goal: str) -> str | None:
         return None
     b = el["bounds"]
     x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
-    if x < obs["frame_width"] - 55 or y > 34 or b["width"] > 80:
+    # The X of a browser's only tab closes the window too, and so did a sign without a name up there
+    in_tab_row = y <= 40 and b["width"] <= 60 and re.sub(r"\W", "", el.get("label") or "").lower() in ("x", "close", "")
+    if not in_tab_row and (x < obs["frame_width"] - 55 or y > 34 or b["width"] > 80):
         return None
-    return "that is the X of the window you work in: it would close everything. A pop-up or panel has its own X inside the page"
+    return "that is an X of the window you work in, not of the page: it would close everything. A pop-up or panel has its own X inside the page"
 
 
 def main() -> None:

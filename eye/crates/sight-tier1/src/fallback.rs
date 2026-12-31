@@ -1,10 +1,11 @@
 use sight_core::{
     apply_spatial_icon_priors, classify_icon_crop, detect_dropdown_chevron, find_menu_signs,
-    fuzzy_match_score, BoundingBox, ClassicalProposer, CommonIcon, ElementPart, ElementRole,
-    ElementState, PartKind, Proposal, QueryRequest, RawFrameView, TierLevel, UiElement,
+    fuzzy_match_score, BoundingBox, ClassicalProposer, ElementPart, ElementRole, ElementState,
+    PartKind, Proposal, QueryRequest, RawFrameView, TierLevel, UiElement,
 };
 
 use crate::detector::RawDetection;
+use crate::icon_names::{name_icon, IconName};
 use crate::ocr::{
     compact_alnum, deduplicate_text_spans, sort_reading_order, split_merged_horizontal_spans,
     GlyphOcr, OnnxOcrEngine, TextSpan,
@@ -781,24 +782,35 @@ pub(crate) fn analyze_structural_and_fuse(
             // a box shaped like a word is a word the OCR missed, not a "More" or "Minimize" icon
             && bounds.width <= bounds.height * 2.0
         {
-            if let Some(icon_match) =
-                classify_icon_crop(frame, bounds).filter(|m| m.confidence >= 0.76)
-            {
+            let by_rules = || {
+                classify_icon_crop(frame, bounds)
+                    .filter(|m| m.confidence >= 0.76)
+                    .map(|m| (m.label, m.confidence))
+            };
+            let named = match name_icon(frame, bounds) {
+                IconName::Known(name, conf) => Some((name, conf)),
+                IconName::NoneOfThese => None,
+                // The rules take a bag for "Maximize" and a magnifier in a ring for "Settings"; the
+                // buttons of a window get their names from their place, later on.
+                IconName::Unsure => {
+                    by_rules().filter(|(name, _)| !matches!(*name, "Maximize" | "Settings"))
+                }
+            };
+            if let Some((icon_label, icon_conf)) = named {
                 // A small square icon sitting immediately left of a text span is a form checkbox,
                 // never a window Maximize/Minimize control.
-                let is_form_adjacent_win_ctrl =
-                    matches!(icon_match.icon, CommonIcon::Maximize | CommonIcon::Minimize)
-                        && bounds.width <= 28.0
-                        && bounds.height <= 28.0
-                        && roi_spans.iter().any(|sp| {
-                            let gap = sp.bounds.x - bounds.right();
-                            (-2.0..=18.0).contains(&gap)
-                                && (sp.bounds.center().1 - bounds.center().1).abs()
-                                    <= bounds.height.max(sp.bounds.height) * 0.7
-                        });
+                let is_form_adjacent_win_ctrl = matches!(icon_label, "Maximize" | "Minimize")
+                    && bounds.width <= 28.0
+                    && bounds.height <= 28.0
+                    && roi_spans.iter().any(|sp| {
+                        let gap = sp.bounds.x - bounds.right();
+                        (-2.0..=18.0).contains(&gap)
+                            && (sp.bounds.center().1 - bounds.center().1).abs()
+                                <= bounds.height.max(sp.bounds.height) * 0.7
+                    });
                 if !is_form_adjacent_win_ctrl {
-                    label = Some(icon_match.label.to_string());
-                    label_conf = icon_match.confidence;
+                    label = Some(icon_label.to_string());
+                    label_conf = icon_conf;
                     if glyph_read_as_text {
                         // The "text" was the glyph itself, not a caption.
                         text_part = None;

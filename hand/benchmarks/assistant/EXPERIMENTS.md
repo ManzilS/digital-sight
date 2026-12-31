@@ -2694,4 +2694,31 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - Half of these turns followed another one. The program's answer, "invalid or truncated JSON reply - keep thought under 15 words", did not say what was missing.
 - Tried on 24 saved moments of 8 tasks, twice each, valid replies of those that came back: as it was 33 of 48; instructions without the moves 40 of 45; a clearer message 40 of 46; a reminder at the end 39 of 42; both 41 of 41; `response_format: json_object` 45 of 45; all three 47 of 47. No element or text was missing in the 24 replies looked at, and they held 43 actions instead of 25.
 - Change: Mistral on NanoGPT is asked for a JSON object (agent, Cue, `web_bench`). The clearer message for every model. The results now count turns without an action (`no_action_replies`) and the log prints them.
-- Runs: `acts3` twice, `acts2` and `jobs` once, Mistral, recorded. Result: not measured yet.
+- Runs: `acts3` twice, `acts2` and `jobs` once, Mistral, recorded.
+- **Result (2026-12-30, commit 93be7fb):** no turn without an action any more in 45 tries. `acts3` 9 and 7 of 11, `acts2` 8 of 11, `jobs` 12 of 12. On `acts3` that is no more than before (17 and 16 of 22 in E119 and E120): the turns that are now used went into the same dead ends. The book comparison, lost to 16 empty turns before, passed. Kept.
+- `acts2_sample_page` broke off because the browser was closed by a click on "X" in spite of E120: most likely the X of the only tab, which the check did not cover (see E123).
+
+### E122 - Names for icons: a small network instead of drawn shapes (eye)
+
+- Why: cart, bag, minus and trash had no name in the list, or a wrong one ("Maximize", "Home"). The vegetables shop failed in every run because of it: the models clicked the words "Items / Price" beside the bag.
+- Training pictures: 12 open icon sets (Bootstrap, Boxicons, Feather, Font Awesome Free, Heroicons, Ionicons, Lucide, Material Symbols, MDI, Phosphor, Octicons, Tabler), 46,898 drawings. The file name gives one of 39 names; all others, brand logos, letters, words and empty boxes are "none of these". Drawn at 14 to 48 pixels in random greys, with discs, boxes, number badges, lines at the edge and noise. Trained on this PC in 12 minutes; no Colab hours used.
+- Measured on real pages with the boxes the eye finds, judged by the page's own words. The second group of pages was not looked at one by one, totals only:
+
+| | right name | wrong name | no name | logo or other icon named |
+|---|---|---|---|---|
+| 85 pages for tuning, before / after | 53 / 103 | 21 / 27 | 101 / 45 | 29 / 34 |
+| 97 pages not used before, before / after | 36 / 101 | 18 / 8 | 128 / 71 | 24 / 23 |
+
+- Of the 27 "wrong" ones on the tuning pages at least 20 are right to the eye: hearts the page calls "delete", three dots it calls "menu".
+- First try: the X logo became "Close", and carts with a line above them were not certain enough. Logos as "none of these" and lines at the edge in training helped.
+- The older rules still answer when the network is unsure, except "Maximize" and "Settings", which they gave to bags and magnifiers. The buttons of a window are named by their place as before.
+- Cost: 1.5 MB in the program, 118 -> 124 ms per look (median of 40 pages).
+- On a saved picture of the vegetables shop the bag is now "Cart", and every plus and minus has its name. In the phones shop the hearts have names; its bag is still nameless.
+
+### E123 - Looking at a page that still moves; typed text that did not count
+
+- **Typed addresses "without effect".** After ctrl+l the address bar opens with a movement of its own. The hand took that spot for one that moves by itself and ignored what was typed there: "nothing on screen changed", after 4 to 5 seconds, and the Enter in the same reply was not sent. Seen on 5 sites (OSRM, The Pi Hut, metric-conversions, BrowserStack, globalsqa). Now, when nothing else counts and the step typed without a target, the hand looks for the typed text on the screen.
+- **Clicks on what has just moved.** On the open sets of this evening about 80 steps ended with "isn't on screen" or an outdated target, many of them the first step after a scroll (Firefox slides) or after a click that opened a page ("Find Flights" in nearly every run). Now the agent and Cue wait after a step while more than 4 % of the picture still changes, 1.5 s at most, with the eye's quick look (20 to 50 ms, no reading). Part of `SIGHT_SHORTCUTS`.
+- Only 27 of 258 steps were asked for while Firefox still showed its stop sign, so waiting for that sign alone would not do.
+- The check of E120 now also refuses an X, or a sign without a name, in the row of the tabs.
+- Runs for E122 and E123 together: `acts3` twice, `acts2` once, `acts_holdout2` twice (totals only), Mistral. Result: not measured yet.

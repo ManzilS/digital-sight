@@ -18,6 +18,8 @@ def run(monkeypatch, replies, **hooks):
     def http(method, url, body=None, token=None, timeout=120):
         if url.endswith("/health"):
             return 200, {"gate_mode": "guarded"}
+        if "observe?tier=0" in url:
+            return 304, ""
         if url.endswith("/observe"):
             return 200, obs
         sent.append(body)

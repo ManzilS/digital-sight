@@ -12,7 +12,7 @@ use ort::value::TensorRef;
 use crate::cost::{self, ModelKind};
 use crate::Tier1Error;
 
-fn ort_env() -> Result<&'static Environment, Tier1Error> {
+pub(crate) fn ort_env() -> Result<&'static Environment, Tier1Error> {
     static ENV: OnceLock<Result<Environment, String>> = OnceLock::new();
     ENV.get_or_init(|| ort::init().build().map_err(|e| e.to_string()))
         .as_ref()

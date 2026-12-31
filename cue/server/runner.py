@@ -362,6 +362,10 @@ class GoalRunner:
             raise RuntimeError(f"Eye observe failed: HTTP {code} {str(body)[:200]}")
         return session_id, body
 
+    def _wait_until_still(self, session_id: str) -> None:
+        if not self.mock_mode and shortcuts.on():
+            shortcuts.wait_until_still(lambda rev: self.eye.peek(shortcuts.still_path(session_id, rev)))
+
     def _chat(self, body: dict[str, Any]) -> tuple[int, Any]:
         if self.mock_mode and self.mock_backend:
             return 200, self.mock_backend.llm_chat_completions(body)
@@ -477,6 +481,8 @@ class GoalRunner:
 
                 # 1. Observe Eye
                 t_eye0 = time.perf_counter()
+                if step > 1:
+                    self._wait_until_still(session_id)
                 session_id, obs = self._observe(session_id, window)
                 els, formatted = select_and_format_scene(obs, prev_obs=prev_obs)
                 prev_obs = obs
@@ -575,6 +581,7 @@ class GoalRunner:
 
                 def look() -> tuple[dict[str, Any], list[dict[str, Any]]]:
                     nonlocal session_id, els_now
+                    self._wait_until_still(session_id)
                     session_id, now = self._observe(session_id, window)
                     els_now = select_and_format_scene(now, prev_obs=None)[0]
                     return now, els_now

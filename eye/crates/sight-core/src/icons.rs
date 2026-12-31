@@ -1216,7 +1216,7 @@ fn is_chrome_label_mutable(el: &UiElement) -> bool {
         let trimmed = lbl.trim();
         matches!(
             trimmed,
-            "-" | "_" | "x" | "X" | "o" | "O" | "[]" | "×" | "—"
+            "-" | "_" | "x" | "X" | "o" | "O" | "[]" | "×" | "—" | "Minus"
         )
     } else {
         true

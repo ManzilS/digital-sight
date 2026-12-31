@@ -115,6 +115,24 @@ def test_the_x_of_the_window_worked_in_is_not_clicked_unless_the_goal_says_so():
     x = {"label": "", "bounds": {"x": 1128, "y": 0, "width": 43, "height": 44}}
     assert own_window_x(x, obs, "Put two cucumbers in the cart")
     assert own_window_x(x, obs, "Close the window") is None
-    for other in ({"x": 1134, "y": 42, "width": 37, "height": 41}, {"x": 1083, "y": 1, "width": 39, "height": 42}, {"x": 1100, "y": 90, "width": 40, "height": 40}):
+    tab = {"x": 247, "y": 12, "width": 20, "height": 20}
+    assert own_window_x({"label": "X", "bounds": tab}, obs, "Put two cucumbers in the cart")
+    assert own_window_x({"label": "Add", "bounds": tab}, obs, "Put two cucumbers in the cart") is None
+    for other in ({"x": 1134, "y": 42, "width": 37, "height": 41}, {"x": 1100, "y": 90, "width": 40, "height": 40}):
         assert own_window_x({"label": "X", "bounds": other}, obs, "Put two cucumbers in the cart") is None
     assert own_window_x(None, obs, "x") is None
+
+
+def test_waits_while_the_page_slides_and_not_for_an_advert():
+    def frame(n, area):
+        return 200, {"revision": {"epoch": 1, "sequence": n}, "frame_width": 1000, "frame_height": 800,
+                     "dirty_regions": [{"x": 0, "y": 0, "width": area, "height": 100}] if area else []}
+
+    def looks(*frames, limit=1.0):
+        left = list(frames)
+        return sc.wait_until_still(lambda _rev: left.pop(0) if len(left) > 1 else left[0], limit=limit, pause=0.001)
+    assert looks(frame(1, 900), frame(2, 900), frame(3, 900), frame(4, 200)) == 4  # what still moves is as small as an advert
+    assert looks(frame(1, 900), (304, "")) == 2
+    assert looks((500, "no")) == 1
+    assert looks(frame(1, 900), limit=0.05) > 2  # a page that never stands still ends it
+    assert sc.still_path("s", {"epoch": 2, "sequence": 7}) == "/sessions/s/observe?tier=0&if_sequence=7&if_epoch=2"

@@ -617,3 +617,50 @@ fn a_change_right_next_to_a_busy_spot_is_uncertain() {
     assert_eq!(r.status, ActStatus::Done, "{}", r.detail);
     assert!(r.uncertain, "{}", r.detail);
 }
+
+/// The address bar opens with a movement of its own (ctrl+l); the text typed next lands on that spot.
+fn typed_on_a_moving_spot(shown: &str) -> ActStatus {
+    let mut after = checkbox_screen();
+    after.push(el(
+        "a1",
+        shown,
+        ElementRole::TextBox,
+        300.0,
+        60.0,
+        Some("mail"),
+    ));
+    let eye = FakeEye::new(vec![
+        scene(checkbox_screen()),
+        scene(checkbox_screen()),
+        scene(checkbox_screen()),
+        scene(after),
+    ]);
+    two_windows(&eye);
+    {
+        let mut st = eye.0.lock().unwrap();
+        st.auto_until = 2;
+        for d in st.dirty.iter_mut().skip(1) {
+            *d = Some(vec![bb(300.0, 50.0, 400.0, 32.0)]);
+        }
+    }
+    let (mut h, _, _) = hand(&eye, true);
+    let mut req = click("t1:1", "Remember me");
+    req.action = ActionKind::Type;
+    req.target = None;
+    req.text = Some("https://example.com/shop/lamps".into());
+    req.expect = Some(Expect::Change);
+    req.timeout_ms = Some(300);
+    h.act(req).status
+}
+
+#[test]
+fn text_typed_where_something_moved_counts_when_it_can_be_read() {
+    assert_eq!(
+        typed_on_a_moving_spot("https://example.com/shop/lamps"),
+        ActStatus::Done
+    );
+    assert_eq!(
+        typed_on_a_moving_spot("example.org/other"),
+        ActStatus::NoEffect
+    );
+}

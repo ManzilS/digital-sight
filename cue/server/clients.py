@@ -170,6 +170,9 @@ class EyeClient:
             "GET", f"/sessions/{urllib.parse.quote(session_id, safe='')}/observe", timeout=30.0
         )
 
+    def peek(self, path: str) -> tuple[int, Any]:
+        return self._req("GET", path, timeout=30.0)
+
     def frame_jpg(self, session_id: str) -> tuple[int, bytes, str]:
         return http_bytes(
             "GET",
