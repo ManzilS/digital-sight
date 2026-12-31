@@ -34,6 +34,7 @@ from scene_text import card_names, select_and_format_scene  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from llm_providers import ProviderConfigError, resolve, response_text, response_usage, request_fields  # noqa: E402
 from progress import same_place_share  # noqa: E402
+import second_look  # noqa: E402
 import shortcuts  # noqa: E402
 
 NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -884,6 +885,15 @@ def run_goal(
     use_schema = llm.provider.name != "nanogpt"
     no_think = "qwen3" in model_id.lower()
 
+    def ask_again(messages: list[dict]) -> str:
+        if no_think:
+            messages[-1]["content"] += " /no_think"
+        status, resp = llm.chat({"model": model_id, "messages": messages, "temperature": 0, "max_tokens": max_tokens, "stream": False,
+                                 **request_fields(llm.provider.name, model_id)}, timeout=600)
+        return response_text(resp) if status == 200 and isinstance(resp, dict) else ""
+
+    second = second_look.SecondLook(ask_again)
+
     def peek(rev: dict | None) -> tuple[int, object]:
         return http_req("GET", eye_url.rstrip("/") + shortcuts.still_path(session_id, rev), token=eye_token)
 
@@ -1012,6 +1022,15 @@ def run_goal(
 
             for b_idx, item in enumerate(batch):
                 act_kind = item.get("action")
+                if act_kind == "done" and short and step < max_steps:
+                    t0 = time.time()
+                    fault = second.fault(goal, history, thought, formatted)
+                    llm_s = round(llm_s + time.time() - t0, 2)
+                    if fault:
+                        last = second_look.told(fault)
+                        actions_log.append({"step": step, "action": "second_look", "thought": thought, "detail": fault, "llm_s": llm_s})
+                        print(f"  [step {step}] SECOND LOOK: {fault}", flush=True)
+                        break
                 if act_kind in ("done", "give_up"):
                     final_status = act_kind
                     actions_log.append({"step": step, "action": act_kind, "thought": thought, "llm_s": llm_s if b_idx == 0 else 0.0})

@@ -64,3 +64,11 @@ def test_the_check_reads_the_agents_own_log(monkeypatch):
     assert actions[0]["keys"] == "alt+left"
     assert real_sites.make_check(None, "42")({}, actions)[0]
     assert "response_format" not in asked[0]  # NanoGPT sorts the keys of a strict format
+
+
+def test_a_wrong_finish_goes_back_to_the_model_and_the_log_says_so(monkeypatch):
+    fault = {"values": [{"asked": "3", "shown": "6", "same": False}], "fault": "The cart has 6 instead of 3."}
+    out, sent, asked = run(monkeypatch, [act("done"), fault, act("key", keys="tab"), act("done")])
+    assert out["status"] == "done" and len(sent) == 1
+    assert [a["action"] for a in out["actions"]] == ["second_look", "key", "done"]
+    assert "The cart has 6 instead of 3." in asked[2]["messages"][1]["content"]

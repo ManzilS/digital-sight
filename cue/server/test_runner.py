@@ -10,6 +10,7 @@ from cue.server.runner import EventBus, GoalRunner
 
 
 def setup_runner(tmp_path, monkeypatch, actions):
+    monkeypatch.setenv("SIGHT_SECOND_LOOK", "off")  # the replies below are counted out
     element = {"id": "field", "label": "Search", "role": "TextBox",
                "bounds": {"x": 10, "y": 10, "width": 100, "height": 30}}
     obs = {"revision": {"epoch": 1, "sequence": 1}, "elements": [element]}
@@ -161,3 +162,14 @@ def test_the_shortcuts_run_in_cue_too_and_stop_ends_them(tmp_path, monkeypatch):
     start(runner)
     finish(runner)
     assert hand.act.call_count == 1 and runner.list_runs()[0]["status"] == "stopped"
+
+
+def test_a_wrong_finish_goes_back_to_the_model(tmp_path, monkeypatch):
+    runner, hand, llm, _ = setup_runner(tmp_path, monkeypatch, [
+        DONE, {"values": [{"asked": "3", "shown": "6", "same": False}], "fault": "The cart has 6 instead of 3."},
+        {"actions": [{"action": "click", "element": 1}]}, DONE])
+    monkeypatch.setenv("SIGHT_SECOND_LOOK", "on")
+    start(runner)
+    finish(runner)
+    assert hand.act.call_count == 1 and runner.list_runs()[0]["status"] == "done"
+    assert "The cart has 6 instead of 3." in llm.chat_completions.call_args_list[2].args[0]["messages"][1]["content"]

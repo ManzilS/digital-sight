@@ -200,6 +200,24 @@ def test_sold_out_counts_only_when_the_shop_says_so_too():
     assert not real_sites.make_check("cart", "28.30")({"url": "x"}, said)[0]
 
 
+def test_the_right_price_with_another_phone_in_the_bag_does_not_pass():
+    def el(label, x):
+        return {"label": label, "bounds": {"x": x, "y": 300, "width": 100, "height": 20}}
+    left = [el("iPhone 12 Mini", 0), el("Pixel 4", 200), el("SUBTOTAL", 744), el("Menu", 1080)]
+    said = [{"action": "done", "thought": "The subtotal is $1598.00."}]
+    check = next(real_sites.build(r) for r in real_sites.SETS["acts3"] if r[0] == "act3_cart_phones")["check"]
+    st = {"url": "https://bstackdemo.com/"}
+    assert not check({**st, "last_look": left + [el("iPhone 11 Pro.", 817), el("Pixel 4", 817)]}, said)[0]
+    assert check({**st, "last_look": left + [el("iPhone 12 Mini", 817), el("Pixel 4", 817)]}, said)[0]
+
+
+def test_two_left_with_the_wrong_task_ticked_does_not_pass():
+    check = next(real_sites.build(r) for r in real_sites.SETS["acts"] if r[0] == "act_todo_list")["check"]
+    st, said = {"url": "https://todomvc.com/examples/react/dist/#/active"}, [{"action": "done", "thought": "2 items are left."}]
+    assert not check({**st, "last_look": [{"label": "Call the dentist"}, {"label": "Water the plants"}]}, said)[0]
+    assert check({**st, "last_look": [{"label": "Buy milk"}, {"label": "Water the plants"}]}, said)[0]
+
+
 def test_the_hidden_tasks_are_no_copies_of_open_ones():
     names = [r[0] for rows in real_sites.SETS.values() for r in rows]
     assert len(names) == len(set(names))

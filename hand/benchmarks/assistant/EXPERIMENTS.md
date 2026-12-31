@@ -2790,4 +2790,23 @@ From the failed runs of the night, each seen on two or more sites or not tied to
   advert at the foot leaves about 450 px, less than the usual 5 notches (510). The model was then at the foot of the page, lost, and zoomed out and went to and fro.
 - Change: the search goes 4 notches at a time whatever the model asks (up to 20 times); when nothing is found it goes back to where it began and says so. A plain
   scroll of more than 7 notches says that part of the page was not seen. The amount of every scroll is in the log.
-- Result: not measured yet.
+- **Result (9e0f6d9, night to 12-31, one try per task and round).** Mistral: acts3 9 and 10 of 11, acts2 9 and 9 of 11, acts 11 and 9 of 12, jobs 12 of 12; MiniMax
+  acts3 9 of 11; the sample page alone 3 of 3 (1 of 3 before). Hidden sets, totals only: acts_holdout2 8 of 8, acts_holdout 5 of 8, jobs_holdout 8 of 8.
+- **No gain over all:** the three sets of actions 57 of 68, as in E126 (56, corrected) and E125 (55, corrected; see E129). The fault it was made for is gone, others are not.
+
+### E129 - A second look before "done"; passes that were none (agent, Cue and the test's own checks)
+
+- **Found in the failed runs of E128:** 5 of the 11 failures of Mistral in the sets of actions said "done" with a wrong result, and four times it stood on the last screen: weight 65
+  for 91, 6 iPods for 3, "Pliers" for "Combination Pliers", a form not sent.
+- **Change:** at "done" a fresh request gets the task, the steps, the answer and the last screen, none of the model's thoughts, and compares what was asked with what is
+  shown (`second_look.py`). A fault goes back to the model, twice at most; if it does nothing and says "done" again, that counts. A failed request never holds up a run.
+  A difference of one letter or a sign ("Garden chain", "Good.morning") is taken for a misreading; never for digits. `SIGHT_SECOND_LOOK=off` turns it off.
+  The December try of this idea (gemma-4-e4b, the model's own prompt) had kept 36 of 42 wrong finishes.
+- **Offline, all 499 finished runs of Mistral in the open sets since 12-29:** first wording 7 of 20 wrong ones found, final one 13 of 20 (4 of the other 7 failed on the page's
+  address or the way a number is written). Of 479 passes 27 were questioned with the last wording but one; with the final one, asked again for those 27 and 80
+  others, 9 were, 5 of them rightly (below). **The wording was made on these same runs**, so expect less on others. About 3 s per task.
+- **It showed that some passes were none.** Phones shop: the iPhone 11 Pro costs 699 like the iPhone 12 Mini, so the subtotal fitted; 6 of 11 passes since 12-29 had the wrong phone. To-do list:
+  the wrong task ticked, "2 left" all the same, once. Both checks now read the last look too. **Corrected:** E125 acts3 9 and 9 (not 10), MiniMax 7 (not 8); E126 acts 11 and 10 (not
+  11), MiniMax 8 (not 9); E127 phones 0/3 (not 2/3), so 12 of 18; the acts3 round of ea9fd8b 8 (not 9). In at least two passes of calculators the model did the sum itself: right answer, not the
+  way asked; left as they are. The hidden sets were not looked through, so they may hold such passes too.
+- Result on the desktop: not measured yet.

@@ -24,6 +24,7 @@ for _p in (_BENCH_DIR, _AGENT_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import second_look  # noqa: E402
 import shortcuts  # noqa: E402
 from scene_text import select_and_format_scene  # noqa: E402
 from sight_agent import (  # noqa: E402
@@ -465,6 +466,14 @@ class GoalRunner:
             seen_last: list[dict[str, Any]] = []
             use_schema = True
             no_think = "qwen3" in model_key.lower()
+
+            def ask_again(messages: list[dict[str, Any]]) -> str:
+                if no_think:
+                    messages[-1]["content"] += " /no_think"
+                status, resp = self._chat({"model": model_key, "messages": messages, "temperature": 0, "max_tokens": max_tokens, "stream": False})
+                return (resp["choices"][0]["message"].get("content") or "") if status == 200 else ""
+
+            second = second_look.SecondLook(ask_again)
             final_status = "max_steps"
 
             for step in range(1, max_steps + 1):
@@ -635,6 +644,12 @@ class GoalRunner:
                         break
 
                     act_kind = item.get("action")
+                    if act_kind == "done" and short and step < max_steps:
+                        fault = second.fault(goal, history, thought, formatted)
+                        if fault:
+                            last = second_look.told(fault)
+                            step_results.append({"action": "second_look", "status": "NotYet", "detail": fault})
+                            break
                     if act_kind in ("done", "give_up"):
                         final_status = "done" if act_kind == "done" else "error"
                         final_summary = thought or f"Agent finished with {act_kind}"

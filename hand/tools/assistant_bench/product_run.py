@@ -29,7 +29,7 @@ def run_task_product(wb, rig, model, task: dict, log, frames_dir: pathlib.Path, 
     video = Recorder(frames_dir / f"{task['id']}_t{trial}.mkv") if os.environ.get("SIGHT_RECORD") == "on" else None
     filmed: dict = {}
     limits = wb.Progress(task["prompt"])
-    seen = {"address": "", "paused": 0.0, "harness": 0.0, "agent": 0.0, "empty": 0}
+    seen = {"address": "", "paused": 0.0, "harness": 0.0, "agent": 0.0, "empty": 0, "els": []}
 
     def before_step(step: int, obs: dict, els: list[dict]) -> str | None:
         came = time.time()
@@ -39,7 +39,7 @@ def run_task_product(wb, rig, model, task: dict, log, frames_dir: pathlib.Path, 
         seen["address"] = dr.address_of(obs) or seen["address"]
         dr._save_frame(wb, rig, frames_dir / f"{task['id']}_t{trial}_s{step:02d}.jpg")
         log({"step": step, "title": title, "address": seen["address"], "elements": len(els)})
-        limits._prev = els
+        limits._prev = seen["els"] = els
         seen["harness"] += time.time() - came  # the pause, the picture and the log are not the agent's time
         return "human check" if wb.human_check(els, title) else None
 
@@ -73,7 +73,7 @@ def run_task_product(wb, rig, model, task: dict, log, frames_dir: pathlib.Path, 
         final_state = {"url": dr.last_address(profile, dr.went_back_last(actions), seen["address"], title), "title": title}
         rig.detach_window()
         dr.close_firefox(proc, profile, hwnd)
-    ok, detail = task["check"](final_state, actions)
+    ok, detail = task["check"]({**final_state, "last_look": seen["els"]}, actions)
     run = {"task": task["id"], "actions": actions, "pass": ok, "check": detail, "ended": status, "steps": len(actions),
            "seconds": round(time.time() - start - seen["paused"], 1), "agent_seconds": round(seen["agent"], 1), "no_action_replies": seen["empty"],
            "final_state": final_state, **filmed}

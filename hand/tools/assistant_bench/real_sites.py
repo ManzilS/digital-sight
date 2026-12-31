@@ -808,6 +808,23 @@ _SOLD_OUT_NOW = {"act_cart_pliers": lambda: not next(
     p for p in _json("https://api.practicesoftwaretesting.com/products/search?q=combination%20pliers")["data"] if p["name"] == "Combination Pliers")["in_stock"]}
 
 
+def in_the_bag(names: tuple[str, ...], els: list[dict], share: float = 0.61) -> bool:
+    """Each name on its own on something in the right part of the window."""
+    boxes = [(e.get("label") or "", e["bounds"]) for e in els if e.get("bounds")]
+    if not boxes:
+        return False
+    left, right = min(b["x"] for _, b in boxes), max(b["x"] + b["width"] for _, b in boxes)
+    there = [label for label, b in boxes if b["x"] >= left + share * (right - left)]
+    return all(any(re.fullmatch(rf"\W*{re.escape(n)}\W*", label, re.I) for label in there) for n in names)
+
+
+# Where the answer is the same after a mistake, the last look has to show the right thing too (E129). Another phone has the same price: six of eleven
+# passes of act3_cart_phones had the iPhone 11 Pro. This shop opens its bag on the right; the list on the left has all the names. In act_todo_list
+# two tasks are left whichever was ticked: the ticked one must be gone from the active ones.
+_LAST_LOOK = {"act3_cart_phones": lambda els: in_the_bag(("iPhone 12 Mini", "Pixel 4"), els),
+              "act_todo_list": lambda els: not any(re.search("(?i)call the dentist", e.get("label") or "") for e in els)}
+
+
 def plain_url(url: str) -> str:
     """Without what sites add to count their visitors ("/about?_gl=1*ntipvj", bodleian.ox.ac.uk)."""
     url, mark, part = url.partition("#")
@@ -816,7 +833,7 @@ def plain_url(url: str) -> str:
     return head + (sep + kept if kept else "") + (mark + part if part else "")
 
 
-def make_check(page: str | None, answer: str | None, sold_out=None):
+def make_check(page: str | None, answer: str | None, sold_out=None, last_look=None):
     def check(st: dict, actions: list[dict]) -> tuple[bool, str]:
         checks = {}
         if sold_out and re.search(r"(?i)out of stock|sold out|unavailable", final_answer(actions)):
@@ -828,6 +845,8 @@ def make_check(page: str | None, answer: str | None, sold_out=None):
             checks["page"] = re.search(page, plain_url(st.get("url") or "")) is not None
         if answer:
             checks["answer"] = re.search(answer, final_answer(actions)) is not None
+        if last_look and "last_look" in st:
+            checks["last_look"] = last_look(st["last_look"])
         checks["said_done"] = bool(actions) and actions[-1].get("action") == "done"
         return _report(checks)
     return check
@@ -838,7 +857,7 @@ def build(row: tuple) -> dict:
     if callable(answer):
         answer = rf"(?<![\d.]){answer()}(?!\.?\d)"
     return {"id": name, "page": url, "live": True, "steps": steps, "gate_mode": GUARDED,
-            "prompt": prompt + (ANSWER_HINT if answer else ""), "check": make_check(page, answer, _SOLD_OUT_NOW.get(name))}
+            "prompt": prompt + (ANSWER_HINT if answer else ""), "check": make_check(page, answer, _SOLD_OUT_NOW.get(name), _LAST_LOOK.get(name))}
 
 
 def reachable(url: str, tries: int = 2, wait: float = 10.0) -> bool:
