@@ -27,6 +27,7 @@ for _p in (_BENCH_DIR, _AGENT_DIR):
 import shortcuts  # noqa: E402
 from scene_text import select_and_format_scene  # noqa: E402
 from sight_agent import (  # noqa: E402
+    NOTES_KEPT,
     SCHEMA,
     StuckTracker,
     bad_reply,
@@ -461,6 +462,7 @@ class GoalRunner:
             tracker = StuckTracker(gate_mode=gate_mode)
             last = "none yet"
             prev_obs = None
+            seen_last: list[dict[str, Any]] = []
             use_schema = True
             no_think = "qwen3" in model_key.lower()
             final_status = "max_steps"
@@ -492,6 +494,9 @@ class GoalRunner:
                 eye_ms = int((time.perf_counter() - t_eye0) * 1000)
 
                 curr_fp = screen_fingerprint(formatted)
+                if short and last.startswith("NoEffect"):
+                    last += shortcuts.came_later(seen_last, els)
+                seen_last = els
                 tracker.observe_after_step(curr_fp)
                 abort_msg = tracker.should_abort()
                 if abort_msg:
@@ -506,7 +511,7 @@ class GoalRunner:
                     f"Goal: {goal}\nStep {step} of {max_steps}.\n"
                     f"Done so far: {'; '.join(history[-12:]) or 'nothing'}\n"
                     f"Last result: {last}\n"
-                    f"{notes_line(thoughts)}"
+                    f"{notes_line(thoughts, NOTES_KEPT if short else 3)}"
                     f"{(failures_block + chr(10)) if failures_block else ''}"
                     f"{(hint + chr(10)) if hint else ''}\n"
                     f"Screen:\n{formatted}"
@@ -721,7 +726,7 @@ class GoalRunner:
                     last = f"{st}: {detail}"
                     if res.get("bypassed_gate"):
                         last += f" [auto-approved: {res['bypassed_gate']}]"
-                    history.append(f"{act_kind} {target_lbl!r} -> {st}")
+                    history.append(shortcuts.told(act_kind, target_lbl, item, st, detail) if short else f"{act_kind} {target_lbl!r} -> {st}")
                     step_results.append(
                         {
                             "action": act_kind,

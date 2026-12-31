@@ -1,5 +1,6 @@
 """Moves the program finishes by itself (E119)."""
 import pathlib
+import re
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -181,3 +182,37 @@ def test_buttons_of_the_window_and_nameless_browser_signs_are_not_listed():
     left = page_buttons_only(obs, "Put two pliers in the cart")["elements"]
     assert [e["label"] for e in left] == [ADDRESS["label"], "Refresh", ""]
     assert len(page_buttons_only(obs, "Close the window")["elements"]) == 5
+
+
+def test_an_option_the_eye_cannot_tell_apart_is_typed_and_the_box_is_read():
+    years, joined = el("Dropdown", "Select an option", 100), el("TextLabel", "0-1 2-4 5-9 10+", 160)
+
+    def pick(option, shown, first=joined):
+        s = Screen([years, first], [years, first], [el("Dropdown", shown, 100)])
+        return sc.select(s.look, s.act, years, {"do": "click", "target": {"id": "y"}, "timeout_ms": 5}, option, [years]), s.sent
+    res, sent = pick("2-4", "2-4")
+    assert res["status"] == "Done" and [r["do"] for r in sent] == ["click", "type", "key"]
+    assert sent[1] == {"do": "type", "text": "2-4", "timeout_ms": 5} and "target" not in sent[2]
+    assert pick("2-4", "0-1")[0]["status"] == "NotSeen"
+    assert len(pick("Delete account", "x")[1]) == 1  # the hand has to ask for such a word
+
+
+def test_no_gated_word_of_the_hand_is_chosen_by_typing():
+    src = (pathlib.Path(__file__).resolve().parents[2] / "crates/sight-hand/src/gates.rs").read_text(encoding="utf-8")
+    words = [w for name in ("GATED_WORDS", "GATED_PHRASES") for w in re.findall(r'"([^"]+)"', src.split(f"const {name}", 1)[1].split("];", 1)[0])]
+    assert len(words) > 20 and [w for w in words if not sc._PRESSES.search(w)] == []
+
+
+def test_done_so_far_says_what_was_typed_and_looked_for():
+    assert sc.told("type", "Name", {"element": 3, "text": "Ann"}, "Done") == "type 'Ann' into 'Name' -> Done"
+    assert sc.told("select", "Years", {"element": 3, "text": "2-4"}, "NotSeen") == "select '2-4' in 'Years' -> NotSeen"
+    gone = sc.told("scroll", "", {"text": "3-5"}, "Done", "the page ended and '3-5' did not show")
+    assert gone == "scroll to '3-5' -> Done (it is not further down)" and sc.may_slide([gone])
+    assert sc.told("scroll", "(document body)", {"amount": 5}, "Done") == "scroll up -> Done"
+    assert not sc.may_slide([sc.told("type", "Name", {"element": 3, "text": "Ann"}, "Done")])
+
+
+def test_what_a_slow_page_says_later_is_named():
+    before = [el("Button", "Add to cart", 600)]
+    assert "'Product added to shopping cart.'" in sc.came_later(before, before + [el("TextLabel", "Product added to shopping cart.", 90)])
+    assert sc.came_later(before, before + [el("Icon", "2", 160)]) == ""

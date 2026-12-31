@@ -91,7 +91,7 @@ def advice(kind: str, el: dict | None, res: dict, short: bool = True) -> str:
 
 def may_slide(history: list[str]) -> bool:
     """Whether the last step can have set the page moving. Typing into a box does not, nor does what had no effect."""
-    return bool(history) and not history[-1].startswith("type ") and history[-1].endswith("-> Done")
+    return bool(history) and not history[-1].startswith("type ") and "-> Done" in history[-1]
 
 
 def wait_until_still(peek, limit: float = STILL_LIMIT_S, pause: float = 0.08) -> int:
@@ -175,6 +175,9 @@ def select(look, act, dropdown: dict, req: dict, option: str, before: list[dict]
            and (e.get("label"), round(e["bounds"]["x"]), round(e["bounds"]["y"])) not in old]
     # The eye reads "Yes" as "Yes-" at times: such an end counts only if no option has exactly the name asked for
     fits = [e for e in new if _plain(e.get("label")) == wanted] or [e for e in new if _plain(e.get("label")).rstrip(" -.") == wanted]
+    joined = any(f" {wanted} " in f" {_plain(e.get('label'))} " for e in new)
+    if not fits and (joined or new and dropdown.get("role") == "Dropdown") and not _PRESSES.search(option):
+        return _select_by_typing(look, act, dropdown, req, option)
     if len(fits) != 1:
         if not fits and dropdown.get("role") == "TextBox":
             return {"status": "NotSeen", "detail": f"no list with {option!r} opened: this looks like a text box, use \"type\" for it"}
@@ -185,6 +188,62 @@ def select(look, act, dropdown: dict, req: dict, option: str, before: list[dict]
         return {"status": "Rejected", "detail": no}
     res = act({**{k: v for k, v in req.items() if k != "target"}, "do": "click", "target": target_of(fits[0], obs)})
     return {**res, "detail": f"chose {fits[0]['label']!r}"} if res.get("status") == "Done" else res
+
+
+# The hand's gated words (gates.rs): an option named so is clicked, where the hand asks a person, never chosen by its first letters
+_PRESSES = re.compile(r"\b(send|resend|submit|delete|remove|trash|discard|buy|pay|purchase|checkout|confirm|publish|post|transfer|"
+                      r"unsubscribe|accept|agree|allow|uninstall|reset|print|place order|don.?t save|do not save|close without saving)\b", re.I)
+
+
+def _select_by_typing(look, act, dropdown: dict, req: dict, option: str) -> dict:
+    """The list is open and the option cannot be told apart in it (the eye reads "0-1 2-4 5-9" as one thing, or it is further
+    down): type its name and press Enter, as a person does, then read what the box shows (E127)."""
+    rest = {k: v for k, v in req.items() if k not in ("target", "expect")}
+    for step in ({"do": "type", "text": option}, {"do": "key", "keys": "enter"}):
+        res = act({**rest, **step})
+        if res.get("status") not in ("Done", "NoEffect"):
+            return res
+    b = dropdown["bounds"]
+    shown = [e.get("label") or "" for e in look()[1] if _inside(e, b)]
+    if any(_plain(s).rstrip(" -.") == _plain(option) for s in shown):
+        return {"status": "Done", "detail": f"chose {option!r}, the box shows it now"}
+    now = next((s for s in shown if s), "")
+    return {"status": "NotSeen", "detail": f"the list was opened and {option!r} typed, but the box shows {now[:60]!r}: "
+                                           "look at it, and choose with \"key\" \"down\" or \"up\" and \"enter\" if it is wrong"}
+
+
+def told(kind: str, target: str, item: dict, status: str, detail: str = "") -> str:
+    """One step for "Done so far". What was typed, chosen or looked for is part of it: without that a model filled the same
+    boxes again and scrolled for the same words up and down (E127)."""
+    text = " ".join(str(item.get("text") or "").split())[:60]
+    if kind == "type" and text:
+        said = f"type {text!r} into {target!r}" if item.get("element") else f"type {text!r}"
+    elif kind == "select":
+        said = f"select {text!r} in {target!r}"
+    elif kind == "scroll" and text:
+        said = f"scroll to {text!r}"
+        if "page ended" in detail:
+            status += " (it is not further up)" if (item.get("amount") or -5) > 0 else " (it is not further down)"
+    elif kind == "scroll":
+        said = "scroll up" if (item.get("amount") or -5) > 0 else "scroll down"
+    else:
+        said = f"{kind} {target!r}"
+    return f"{said} -> {status}"
+
+
+def came_later(before: list[dict], now: list[dict], most: int = 4) -> str:
+    """After "NoEffect": the words that stand on the page now and did not before. A slow shop says "Product added" two seconds
+    after the click; told only that something had changed, a model added it again (E127)."""
+    address, old = address_of(now), {_plain(e.get("label")) for e in before}
+    new: list[str] = []
+    for e in now:
+        label = e.get("label") or ""
+        if len(_plain(label)) >= 4 and _plain(label) not in old and not _in_browser_rows(e, address) and label not in new:
+            new.append(label)
+    if not new:
+        return ""
+    return (" New on the screen since then: " + ", ".join(repr(x[:60]) for x in new[:most])
+            + ". If that is what the step was for, it worked: do not do it again")
 
 
 _ADDRESS = re.compile(r"^(https?://)?[\w-]+(\.[\w-]+)*\.[a-z]{2,}(:\d+)?/\S*", re.I)

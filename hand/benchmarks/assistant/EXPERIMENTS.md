@@ -2752,4 +2752,31 @@ From the failed runs of the night, each seen on two or more sites or not tied to
 - **"Add to cart" of another product counted as a repetition** and was blocked after a few (clothes, vegetables). A click is now remembered with the product it belongs to, or else with the address of the page.
 - **The browser's own signs.** The pliers task ended twice with "window is no longer open": the model pressed a nameless sign in the address bar while it looked for the cart, and Firefox moved the page into a window of its own. The buttons of the window were refused, but still listed, and were tried again and again. Both are now left out of the list (agent and Cue), unless the goal speaks of closing the window. Not done: following the page into its new window.
 - **Captions of filled boxes.** A box with a number was listed as "$300,000" with no word of what it is. Now: `Button "$300,000", for 'Home Price'`. Read through on saved pages of about 25 tasks: right for nearly all boxes of the one calculator among them (mortgage), a handful of odd but harmless ones there and elsewhere ("2026", for 'Dec').
+- **Result (16d633e, night to 12-31, one try per task and round):**
+
+| set | model | E125 | E126 |
+|---|---|---|---|
+| acts | Mistral | 8 and 9 of 12 | 11 and 11 of 12 |
+| acts3 | Mistral | 9 and 10 of 11 | 8 and 9 of 11 |
+| acts2 | Mistral | 11 and 9 of 11 | 9 and 9 of 11 |
+| jobs | Mistral | 12 and 12 of 12 | 11 of 12 (one round) |
+| acts3 | MiniMax | 8 of 11 | 9 of 11 |
+
+- **Hardly a gain:** the three sets of actions with Mistral went from 56 to 57 of 68. acts is better, acts2 and acts3 are worse; each difference can be chance.
+- The hidden sets were not run on this version.
+
+### E127 - Causes found in the failed runs of E126 (agent and Cue)
+
+- **Options of an open list read as one thing** ("0-1 2-4 5-9 10+", "3-5 15-7 7-10"): `select` did not find the option (formy, sample page). When the list is open and
+  the option cannot be told apart, its name is typed and Enter pressed, then the box is read; anything else than the option in it goes back to the model. Not for
+  options with one of the hand's gated words: those have to be clicked, where the hand asks. A test compares the words with `gates.rs`.
+- **"Done so far" did not say what was done:** "scroll '' -> Done", "type 'Comment' -> Done". The model filled boxes again and scrolled for the same words up and down
+  (sample page, 14 scrolls in a row). It says now what was typed, chosen and looked for, and whether the page ended before it showed.
+- **A slow page answers after "NoEffect":** the tool shop said "Product added to shopping cart" after the hand had stopped waiting; told only that something had
+  changed, the model added the pliers again (4 instead of 2, both tries). The new words are named now. Cue had no such line at all.
+- **Notes:** the last 8 thoughts are kept instead of 3 (prices over five screens in books_compare). That the short memory was the cause there is a guess: thoughts
+  were not in the log. They are now.
+- Seen and not changed: minus and plus of the phones shop, a cut-off "Width" box in floor_area, "Remove" in the jacket's cart (needs a person), the vegetables shop
+  ("Proceed to checkout" needs a person; one of the three tries got lost before that).
+- Evidence before the run: 393 tests of the Python suite, 5 of them new. No Rust changed.
 - Result: not measured yet.

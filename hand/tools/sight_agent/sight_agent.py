@@ -569,6 +569,9 @@ class OpenListScroller:
         return sign * abs(amount or 5), []
 
 
+NOTES_KEPT = 8  # with 3, prices read on the first of five screens were gone at the last one (E127)
+
+
 def notes_line(thoughts: list[str], keep: int = 3) -> str:
     """The model's own last few thoughts, so a fact it read on an earlier screen (an order
     number in an email) survives switching to the screen where it is needed. Empty and
@@ -873,6 +876,7 @@ def run_goal(
     tracker = StuckTracker(gate_mode=gate_mode)
     last = "none yet"
     prev_obs = None
+    seen_last: list[dict] = []
     prev_fp = ""
     actions_log: list[dict] = []
     final_status = "max_steps"
@@ -913,7 +917,8 @@ def run_goal(
                 print(f"  [step {step}] ABORT: {abort_msg}", flush=True)
                 break
             if short and last.startswith("NoEffect") and prev_fp and curr_fp != prev_fp:
-                last += " (the screen did change a little later: look at it before trying again)"
+                last += " (the screen did change a little later: look at it before trying again)" + shortcuts.came_later(seen_last, els)
+            seen_last = els
             prev_fp = curr_fp
 
             hint = tracker.hint()
@@ -922,7 +927,7 @@ def run_goal(
                 f"Goal: {goal}\nStep {step} of {max_steps}.\n"
                 f"Done so far: {'; '.join(history[-12:]) or 'nothing'}\n"
                 f"Last result: {last}\n"
-                f"{notes_line(thoughts)}"
+                f"{notes_line(thoughts, NOTES_KEPT if short else 3)}"
                 f"{(failures_block + chr(10)) if failures_block else ''}"
                 f"{(hint + chr(10)) if hint else ''}\n"
                 f"Screen:\n{formatted}"
@@ -1098,7 +1103,7 @@ def run_goal(
                 last = f"{st}: {detail}"
                 if res.get("bypassed_gate"):
                     last += f" [auto-approved: {res['bypassed_gate']}]"
-                history.append(f"{act_kind} {target_lbl!r} -> {st}")
+                history.append(shortcuts.told(act_kind, target_lbl, item, st, detail) if short else f"{act_kind} {target_lbl!r} -> {st}")
                 actions_log.append({
                     "step": step,
                     "batch_idx": b_idx,
@@ -1110,6 +1115,7 @@ def run_goal(
                     "detail": detail,
                     "bypassed_gate": res.get("bypassed_gate"),
                     "llm_s": llm_s if b_idx == 0 else 0.0,
+                    "thought": thought if b_idx == 0 else None,
                     "look_s": look_s if b_idx == 0 else 0.0,
                     "tokens": usage if b_idx == 0 else {},
                     "act_s": round(time.time() - sent_at, 2),
