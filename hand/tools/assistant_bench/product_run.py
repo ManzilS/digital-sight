@@ -29,7 +29,7 @@ def run_task_product(wb, rig, model, task: dict, log, frames_dir: pathlib.Path, 
     video = Recorder(frames_dir / f"{task['id']}_t{trial}.mkv") if os.environ.get("SIGHT_RECORD") == "on" else None
     filmed: dict = {}
     limits = wb.Progress(task["prompt"])
-    seen = {"address": "", "paused": 0.0, "harness": 0.0, "agent": 0.0}
+    seen = {"address": "", "paused": 0.0, "harness": 0.0, "agent": 0.0, "empty": 0}
 
     def before_step(step: int, obs: dict, els: list[dict]) -> str | None:
         came = time.time()
@@ -59,6 +59,7 @@ def run_task_product(wb, rig, model, task: dict, log, frames_dir: pathlib.Path, 
         seen["agent"] = time.time() - began - seen["harness"]
         filmed = {"video": video.path.name, "video_began": video.started(), "sent_at": began, "ended_at": time.time()} if video else {}
         actions, status = for_check(out["actions"]), out["status"]
+        seen["empty"] = sum("error" in a for a in out["actions"])  # turns that did nothing; `for_check` leaves them out (E121)
         for a in out["actions"]:
             log(a)
     finally:
@@ -74,6 +75,7 @@ def run_task_product(wb, rig, model, task: dict, log, frames_dir: pathlib.Path, 
         dr.close_firefox(proc, profile, hwnd)
     ok, detail = task["check"](final_state, actions)
     run = {"task": task["id"], "actions": actions, "pass": ok, "check": detail, "ended": status, "steps": len(actions),
-           "seconds": round(time.time() - start - seen["paused"], 1), "agent_seconds": round(seen["agent"], 1), "final_state": final_state, **filmed}
+           "seconds": round(time.time() - start - seen["paused"], 1), "agent_seconds": round(seen["agent"], 1), "no_action_replies": seen["empty"],
+           "final_state": final_state, **filmed}
     log({"task": task["id"], "pass": ok, "check": detail, "ended": status})
     return run

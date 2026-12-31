@@ -2687,3 +2687,11 @@ page, the answer is right where one is asked, and the agent said it was done. Vi
 - The free trial for Plus is one hour in all for us: it starts at first use and is filled up after seven days, and the offer ends on 2027-01-02, 10:00 PT.
 - `side_by_side.py` opens the same tasks in the same clean Firefox, records the main screen, times them by a key and judges them by the same checks. A person gives Skydive the task. Our own runs are recorded with `SIGHT_RECORD=on`. Only open sets are used, never a hidden one.
 - OpenAI's terms forbid using its output to develop competing models and taking its services apart. So: no training on these recordings, and no looking inside the app. What is measured is what anyone sees on the screen.
+
+### E121 - Replies that were only a sentence
+
+- Found on the recorded runs (2026-12-30): with the moves of E119 on, Mistral answered with a plain sentence and no JSON object on 104 of 584 steps (18 %) of the open sets; without them on 4 of 222 (2 %). MiniMax never did. So E119's longer instructions caused most of it, and E119 was judged without seeing it: `for_check` leaves such turns out of the results, they stood only in the transcripts. In the book comparison it said "now I'll check Science" 14 times in a row and ran out of steps.
+- Half of these turns followed another one. The program's answer, "invalid or truncated JSON reply - keep thought under 15 words", did not say what was missing.
+- Tried on 24 saved moments of 8 tasks, twice each, valid replies of those that came back: as it was 33 of 48; instructions without the moves 40 of 45; a clearer message 40 of 46; a reminder at the end 39 of 42; both 41 of 41; `response_format: json_object` 45 of 45; all three 47 of 47. No element or text was missing in the 24 replies looked at, and they held 43 actions instead of 25.
+- Change: Mistral on NanoGPT is asked for a JSON object (agent, Cue, `web_bench`). The clearer message for every model. The results now count turns without an action (`no_action_replies`) and the log prints them.
+- Runs: `acts3` twice, `acts2` and `jobs` once, Mistral, recorded. Result: not measured yet.

@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT / "tools" / "agent_bench"))
 from scene_text import select_and_format_scene  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from llm_providers import ProviderConfigError, resolve, response_text, response_usage, thinking_fields  # noqa: E402
+from llm_providers import ProviderConfigError, resolve, response_text, response_usage, request_fields  # noqa: E402
 from progress import same_place_share  # noqa: E402
 import shortcuts  # noqa: E402
 
@@ -179,6 +179,14 @@ def build_system_prompt(gate_mode: str) -> str:
         '- If the "Already tried & failed" section lists an approach that already failed, NEVER repeat it—'
         'try a genuinely different method, or reply "give_up" with a clear explanation to the user of what failed.'
     )
+
+
+def bad_reply(text: str) -> str:
+    """What to tell the model about a reply without actions. Told only to keep its thought short, one repeated its sentence 14 times (E121)."""
+    if "{" in (text or ""):
+        return "invalid or truncated JSON reply — keep thought under 15 words"
+    return ('your last reply was only a sentence without "actions", so NOTHING was done. Reply with the JSON object and put the step '
+            'you named into "actions"')
 
 
 def parse_reply(text: str) -> dict | None:
@@ -917,7 +925,7 @@ def run_goal(
                 "temperature": 0,
                 "max_tokens": max_tokens,
                 "stream": False,
-                **thinking_fields(llm.provider.name, model_id),
+                **request_fields(llm.provider.name, model_id),
             }
             if use_schema:
                 body["response_format"] = {
@@ -941,7 +949,8 @@ def run_goal(
             raw_content = response_text(l_resp)
             reply = parse_reply(raw_content)
             if reply is None:
-                last = "invalid or truncated JSON reply — keep thought under 15 words"
+                last = bad_reply(raw_content)
+                print(f"  [step {step}] NO ACTION in the reply: {raw_content[:80]!r}", flush=True)
                 actions_log.append({"step": step, "error": "invalid_json", "raw": raw_content[:300], "llm_s": llm_s})
                 continue
 

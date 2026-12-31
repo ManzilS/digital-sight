@@ -254,6 +254,19 @@ def thinking_fields(provider: str, model_id: str) -> dict[str, str]:
     return {"reasoning_effort": "low"} if low and provider == "nanogpt" and model_id in THINKS_FIRST else {}
 
 
+# Models that answered with a bare sentence instead of the JSON object, on 106 of 584 steps with the shortcuts' longer
+# instructions (E121). Told to send an object, they did so every time. Not for all: the format with a schema lost elements (E94).
+WANTS_JSON_OBJECT = ("mistralai/mistral-5-flash",)
+
+
+def request_fields(provider: str, model_id: str) -> dict[str, Any]:
+    """Everything a cloud model needs in its request besides the messages."""
+    fields: dict[str, Any] = dict(thinking_fields(provider, model_id))
+    if provider == "nanogpt" and model_id in WANTS_JSON_OBJECT:
+        fields["response_format"] = {"type": "json_object"}
+    return fields
+
+
 def response_usage(resp: Any) -> dict[str, Any]:
     """Token counts (and OpenRouter's cost in USD, when reported) from a chat completion."""
     usage = resp.get("usage") if isinstance(resp, dict) else None

@@ -29,6 +29,7 @@ from scene_text import select_and_format_scene  # noqa: E402
 from sight_agent import (  # noqa: E402
     SCHEMA,
     StuckTracker,
+    bad_reply,
     batch_signature,
     build_system_prompt,
     notes_line,
@@ -551,7 +552,7 @@ class GoalRunner:
                 raw_content = l_resp["choices"][0]["message"].get("content") or ""
                 reply = parse_reply(raw_content)
                 if reply is None:
-                    last = "invalid or truncated JSON reply — keep thought under 15 words"
+                    last = bad_reply(raw_content)
                     step_rec = {
                         "step": step,
                         "prompt": user_prompt,
