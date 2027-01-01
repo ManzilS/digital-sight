@@ -592,7 +592,8 @@ class GoalRunner:
                     continue
 
                 batch = strip_premature_done(shortcuts.as_meant(reply.get("actions") or []), els)
-                thought = (reply.get("thought") or "")[:240]
+                answer = (reply.get("thought") or "")[:4000]  # whole: with "done" it is what the user gets
+                thought = answer[:240]
                 thoughts.append(thought)
                 step_results: list[dict[str, Any]] = []
                 els_now = els
@@ -649,15 +650,15 @@ class GoalRunner:
 
                     act_kind = item.get("action")
                     if act_kind == "done" and short and step < max_steps:
-                        fault = second.fault(goal, history, thought, formatted)
+                        fault = second.fault(goal, history, answer, formatted)
                         if fault:
                             last = second_look.told(fault)
                             step_results.append({"action": "second_look", "status": "NotYet", "detail": fault})
                             break
                     if act_kind in ("done", "give_up"):
                         final_status = "done" if act_kind == "done" else "error"
-                        final_summary = thought or f"Agent finished with {act_kind}"
-                        step_results.append({"action": act_kind, "status": act_kind, "detail": thought})
+                        final_summary = answer or f"Agent finished with {act_kind}"
+                        step_results.append({"action": act_kind, "status": act_kind, "detail": answer})
                         finished = True
                         break
 

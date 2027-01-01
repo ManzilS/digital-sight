@@ -72,3 +72,13 @@ def test_a_wrong_finish_goes_back_to_the_model_and_the_log_says_so(monkeypatch):
     assert out["status"] == "done" and len(sent) == 1
     assert [a["action"] for a in out["actions"]] == ["second_look", "key", "done"]
     assert "The cart has 6 instead of 3." in asked[2]["messages"][1]["content"]
+
+
+def test_a_long_answer_is_kept_whole_for_the_user_the_check_and_the_second_look(monkeypatch):
+    from product_run import for_check
+    long = "I went through all the rows of the table. " * 12 + "The most wins were 53, in 2008."
+    fine = {"values": [], "fault": ""}
+    out, _, asked = run(monkeypatch, [act("key", keys="tab"), {**act("done"), "thought": long}, fine])
+    assert out["actions"][-1]["thought"] == long
+    assert real_sites.make_check(None, r"\b53\b")({}, for_check(out["actions"]))[0]
+    assert "53, in 2008" in json.dumps(asked[2]["messages"])

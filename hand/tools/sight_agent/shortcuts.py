@@ -62,6 +62,8 @@ def as_meant(actions: list) -> list:
         kind, keys = item.get("action"), str(item.get("keys") or "").strip().lower()
         if kind == "scroll" and isinstance(item.get("amount"), (int, float)):
             item = {**item, "amount": int(max(-MOST_NOTCHES, min(MOST_NOTCHES, item["amount"])))}
+        if kind == "key" and not keys and item.get("text"):  # the key's name stood in the wrong field
+            item = {**item, "keys": str(item["text"]).strip(), "text": None}
         if kind != "type" or keys not in KEYS_AFTER_TYPING:
             out.append(item)
             continue

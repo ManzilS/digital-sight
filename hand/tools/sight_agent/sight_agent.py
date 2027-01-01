@@ -234,6 +234,7 @@ def parse_reply(text: str) -> dict | None:
     return _named_calls(cleaned)
 
 
+LONGEST_ANSWER = 4000
 _CALL = re.compile(r"\b(select|click|double_click|right_click|hover|type|key|scroll|drag|wait|done|give_up)\s*(?=\{)")
 
 
@@ -1064,7 +1065,8 @@ def run_goal(
             batch = strip_premature_done(said_before, els)
             if points:
                 batch = pointing.resolve(batch, els, found, obs, goal)
-            thought = (reply.get("thought") or "")[:180]
+            answer = (reply.get("thought") or "")[:LONGEST_ANSWER]  # whole: with "done" it is what the user gets
+            thought = answer[:180]
             thoughts.append(thought)
             show.answered(raw_content, thought, batch, llm_s)
             finished = False
@@ -1113,19 +1115,19 @@ def run_goal(
                 act_kind = item.get("action")
                 if act_kind == "done" and short and step < max_steps:
                     t0 = time.time()
-                    fault = while_checking(lambda: second.fault(goal, history, thought, formatted), check)
+                    fault = while_checking(lambda: second.fault(goal, history, answer, formatted), check)
                     llm_s = round(llm_s + time.time() - t0, 2)
                     if fault:
                         last = second_look.told(fault)
                         show.did(b_idx, "Rejected", f"second look: {fault}", 0)
-                        actions_log.append({"step": step, "action": "second_look", "thought": thought, "detail": fault, "llm_s": llm_s})
+                        actions_log.append({"step": step, "action": "second_look", "thought": answer, "detail": fault, "llm_s": llm_s})
                         print(f"  [step {step}] SECOND LOOK: {fault}", flush=True)
                         break
                 if act_kind in ("done", "give_up"):
                     final_status = act_kind
                     show.did(b_idx, "Done", "", 0)
-                    actions_log.append({"step": step, "action": act_kind, "thought": thought, "llm_s": llm_s if b_idx == 0 else 0.0})
-                    print(f"  [step {step}] {act_kind.upper()}: {thought}", flush=True)
+                    actions_log.append({"step": step, "action": act_kind, "thought": answer, "llm_s": llm_s if b_idx == 0 else 0.0})
+                    print(f"  [step {step}] {act_kind.upper()}: {answer}", flush=True)
                     finished = True
                     break
 

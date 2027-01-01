@@ -282,6 +282,10 @@ def test_the_enter_after_a_text_is_pressed():
         assert sc.as_meant([{**typed, "keys": other}]) == [{**typed, "keys": other}]
 
 
+def test_a_key_named_in_the_wrong_field_is_pressed():
+    assert sc.as_meant([{"action": "key", "text": "enter", "keys": None}]) == [{"action": "key", "text": None, "keys": "enter"}]
+
+
 def test_a_runaway_scroll_amount_is_held():
     got = sc.as_meant([{"action": "scroll", "amount": n} for n in (-5000000000000000, 1000, -5, None)])
     assert [a["amount"] for a in got] == [-30, 30, -5, None]

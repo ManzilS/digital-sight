@@ -2942,4 +2942,24 @@ From the failed runs of the night, each seen on two or more sites or not tied to
 
 - Some of the 40 were rightly the same ("done" again after a second look). Read by eye, the thinking answers were also the most sensible; two never ended (up to 74 s). Changed is not the same as right.
 - So a local model that is told not to think may think once when its reply is the last one over again (`llm_providers.thinking_body`, 2,000 tokens at most), before anything is pressed. Agent only, not in Cue.
-- Result on the action sets: not measured yet.
+- **Result (`2f8d561`, Gemma 4 12B as in E133, one pass each, 2026-12-31 22:49 to 2027-01-01 01:54). "Scored" is what the run said, "whole answer" is after the fault of E135 was taken out of the scoring:**
+
+  | | acts3 | acts2 | acts | all actions | jobs |
+  |---|---|---|---|---|---|
+  | picture and list, before (E133) | 6 | 3 | 2 | 11/34 | not run |
+  | picture and list, scored | 4 | 4 | 3 | 11/34 | 5/12 |
+  | picture and list, whole answer | 4 | 4 | 4 | **12/34** | **9/12** |
+  | list only, before (E133), whole answer | 5 | 5 | 2 | 12/34 | not run |
+  | list only, scored | 3 | 6 | 1 | 10/34 | 5/12 |
+  | list only, whole answer | 4 | 6 | 1 | **11/34** | **9/12** |
+
+- The three changes did not raise the score. They stay: each takes out a fault of ours and none is seen to do harm. One pass per task, so differences of one or two tasks say nothing.
+- Not in these runs: a key named in the field `text` instead of `keys` (14 replies in the logs, e.g. ctrl+home, enter) is now pressed (`shortcuts.as_meant`).
+
+### E135 - The answer was cut at 180 characters (agent, Cue and so the scores)
+
+- **Found** because several "wrong" answers ended in the middle of a sentence. `run_goal` kept the first 180 characters of a reply's thought, and with "done" that is the answer: what the user is shown, what the second look (E129) checks and what the tests read. Cue cut at 240. In the agent since its first version.
+- Scored again from the whole replies kept by the debug screen (`C:/tmp/icons/rescore.py`, open sets only): of 23 failed "done" in the E134 runs **10 were right**: the same 4 jobs in both ways (books count, hockey, caffeine, RFC) and the route in two action sets. In E133 two more (text box with the picture only, the book with the list only: 1+2+1 = 4/34 and 12/34).
+- Other models: of 153 failed runs of Mistral 1 had a cut answer, of 63 of MiniMax none, of 34 of gemma-4-e4b 2, of 13 of Qwen3.8 27B 2. Their whole replies are not looked up; their scores can be too low by that much at most. The hidden sets were not looked at; Gemma 4 12B has not run on them.
+- **Change:** the answer is kept whole (4,000 characters at most) for the user, the second look and the log; the notes the model gets back stay short.
+- **What is left of the failed "done" (13):** 7 never say the value asked for ("The monthly payment is displayed on button [30]", "I can see the total price"); 2 repeat the eye's misreading "1arge" for "large"; 4 are wrong or not exact enough. The 7 are seen on 6 sites. Next: a "done" that should report something and does not is asked for the value.
