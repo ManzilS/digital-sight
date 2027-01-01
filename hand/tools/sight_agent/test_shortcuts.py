@@ -270,3 +270,26 @@ def test_a_close_counts_only_where_it_was_seen():
                    {"id": "e9", "label": None, "bounds": place}, {"bounds": place, "rev": {}}):
         assert "in_place" not in sc.only_in_its_place({"do": "click", "target": target})["target"]
     assert sc.only_in_its_place({"do": "key", "keys": "esc"}) == {"do": "key", "keys": "esc"}
+
+
+def test_the_enter_after_a_text_is_pressed():
+    typed = {"action": "type", "element": 3, "text": "Buy milk", "keys": "Enter", "amount": None}
+    got = sc.as_meant([typed, {**typed, "text": "Call"}])
+    assert [(a["action"], a.get("text"), a.get("keys")) for a in got] == [
+        ("type", "Buy milk", None), ("key", None, "enter"), ("type", "Call", None), ("key", None, "enter")]
+    assert [a["action"] for a in sc.as_meant([{**typed, "text": None}])] == ["key"]  # the field is not emptied
+    for other in ("ctrl+a", "48", "none", None):
+        assert sc.as_meant([{**typed, "keys": other}]) == [{**typed, "keys": other}]
+
+
+def test_a_runaway_scroll_amount_is_held():
+    got = sc.as_meant([{"action": "scroll", "amount": n} for n in (-5000000000000000, 1000, -5, None)])
+    assert [a["amount"] for a in got] == [-30, 30, -5, None]
+
+
+def test_a_reply_that_is_the_last_one_over_again():
+    click, far = {"action": "click", "element": 3}, {"action": "scroll", "text": "Oxford", "amount": -5}
+    assert sc.says_the_same([click], [click]) and sc.says_the_same([far], [far])
+    assert not sc.says_the_same([click], [{**click, "element": 4}]) and not sc.says_the_same([click], [])
+    for fine in ({"action": "done"}, {"action": "scroll", "amount": -5}):
+        assert not sc.says_the_same([fine], [fine])

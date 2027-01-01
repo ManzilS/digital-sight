@@ -233,6 +233,12 @@ class ThinkLess(unittest.TestCase):
         self.assertNotIn("response_format", lp.request_fields("nanogpt", "minimax/minimax-m3.1-flash"))
         self.assertEqual(lp.request_fields("local", "google/gemma-4-e4b"), {"reasoning_effort": "none"})
 
+    def test_a_local_model_told_not_to_think_may_when_it_is_stuck(self):
+        body = {"model": "m", "max_tokens": 1500, "reasoning_effort": "none"}
+        self.assertEqual(lp.thinking_body("local", "google/gemma-4-12b-qat", body), {"model": "m", "max_tokens": lp.THINK_TOKENS})
+        self.assertIsNone(lp.thinking_body("local", "openai/gpt-oss-20b", body))
+        self.assertIsNone(lp.thinking_body("nanogpt", "mistralai/mistral-5-flash", body))
+
     def test_the_tokens_it_thought_are_counted(self):
         usage = {"completion_tokens": 90, "completion_tokens_details": {"reasoning_tokens": 40}}
         self.assertEqual(lp.response_usage({"usage": usage})["reasoning_tokens"], 40)

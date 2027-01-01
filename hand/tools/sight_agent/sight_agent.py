@@ -34,7 +34,7 @@ sys.path.insert(0, str(ROOT / "tools" / "agent_bench"))
 from scene_text import card_names, select_and_format_scene  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from llm_providers import ProviderConfigError, resolve, response_text, response_usage, request_fields  # noqa: E402
+from llm_providers import ProviderConfigError, resolve, response_text, response_usage, request_fields, thinking_body  # noqa: E402
 from progress import same_place_share  # noqa: E402
 import debug_screen  # noqa: E402
 import pointing  # noqa: E402
@@ -923,6 +923,7 @@ def run_goal(
 
     history: list[str] = []
     thoughts: list[str] = []
+    said_before: list = []  # the actions of the last reply
     tracker = StuckTracker(gate_mode=gate_mode)
     last = "none yet"
     prev_obs = None
@@ -1050,7 +1051,17 @@ def run_goal(
                 actions_log.append({"step": step, "error": "invalid_json", "raw": raw_content[:300], "llm_s": llm_s})
                 continue
 
-            batch = strip_premature_done(reply.get("actions") or [], els)
+            harder = thinking_body(llm.provider.name, model_id, body) if shortcuts.says_the_same(shortcuts.as_meant(reply.get("actions") or []), said_before) else None
+            if harder:  # about to repeat itself: asked once more before anything is pressed, this time it may think (E134)
+                print(f"  [step {step}] THINKS AGAIN: the reply was the last one over again", flush=True)
+                t0 = time.time()
+                h_status, h_resp = while_checking(lambda: llm.chat(harder, timeout=600), check)
+                llm_s = round(llm_s + time.time() - t0, 2)
+                better = parse_reply(response_text(h_resp)) if h_status == 200 and isinstance(h_resp, dict) else None
+                if better and better.get("actions"):
+                    reply, raw_content, usage = better, response_text(h_resp), response_usage(h_resp)
+            said_before = shortcuts.as_meant(reply.get("actions") or [])
+            batch = strip_premature_done(said_before, els)
             if points:
                 batch = pointing.resolve(batch, els, found, obs, goal)
             thought = (reply.get("thought") or "")[:180]

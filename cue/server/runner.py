@@ -591,7 +591,7 @@ class GoalRunner:
                     self._append_step(rec, step_rec)
                     continue
 
-                batch = strip_premature_done(reply.get("actions") or [], els)
+                batch = strip_premature_done(shortcuts.as_meant(reply.get("actions") or []), els)
                 thought = (reply.get("thought") or "")[:240]
                 thoughts.append(thought)
                 step_results: list[dict[str, Any]] = []

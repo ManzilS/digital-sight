@@ -2908,4 +2908,38 @@ From the failed runs of the night, each seen on two or more sites or not tied to
 - **Gemma 4 12B with the picture alone reads the sheets as well as the cloud models, in 2 s and with about 370 tokens in.** Beside the list it does worse than with the picture alone. With its thinking on it used up 1,500 tokens
   and answered nothing in 40 s; `reasoning_effort: none` stops that. Our agent does not send this to LM Studio yet.
 - It takes 10.4 of the 12 GB with 8,192 tokens of context; an eye took 2.3 to 3.4 GB after hours of use. Both together do not fit.
+- **Result on the action sets, picture and list, Mistral 5 Flash, one pass (2026-12-31, `c6696dc` and later): acts3 11/11, acts2 11/11, acts 12/12, together 34/34** (mean 43, 43 and 46 s). The full round
+  before it had 28/34 twice with the list alone. Single pass; second pass, MiniMax and the hidden sets still to do.
+
+### E133 - Acting at a place in the picture (agent, `SIGHT_POINT=on`, always on with `SIGHT_PICTURE=only`), and Gemma 4 12B on this PC
+
+- A reply may give `x` and `y` in percent instead of a number of the list. What is listed there is used; otherwise the place itself is pressed.
+- **Gemma 4 12B QAT, LM Studio, RTX 3060 12 GB beside the eye (`SIGHT_LOW_MEMORY=1`), no thinking, one pass each (`610374c`, 2026-12-31 19:11-22:20):**
+
+  | set | list | picture and list, with places | picture only |
+  |---|---|---|---|
+  | acts3 | 5/11 | 6/11 | 1/11 |
+  | acts2 | 4/11 | 3/11 | 1/11 |
+  | acts | 2/12 | 2/12 | 1/12 |
+  | together | **11/34** | **11/34** | **3/34** |
+
+- The quiz promised more: reading a picture well is not the same as working from it. Nothing was cut off (longest request 5,488 of 8,192 tokens). Median reply 4.5 s, one action in 9 of 10 replies, a task took 80 to 120 s on average.
+- Faults seen over the 102 runs: in 63 the same reply came twice in a row; 24 times `type` came with `keys: "enter"` and the Enter was dropped; scroll amounts such as -5000000000000000 (mostly harmless, a search is capped,
+  but 9 went to the hand as they were); adverts taken for part of the page, up to "Continue to Installation" of a browser extension (refused by the guard).
+
+### E134 - The Enter after a text, amounts held, and thinking only when it repeats itself (agent)
+
+- `shortcuts.as_meant` (agent and Cue): `type` with `keys` enter or tab becomes two steps; without a text only the key is pressed; scroll amounts are held to 30.
+- **Stuck moments asked again offline** (40 of the 63, the runs that had a list; "changed" = other actions than the repeated ones):
+
+  | asked | changed | median |
+  |---|---|---|
+  | as before | 3 | 4.9 s |
+  | with a note "the same answer is refused" | 15 | 3.5 s |
+  | without its earlier notes | 16 | 4.3 s |
+  | temperature 0.8 | 17 | 3.7 s |
+  | with thinking allowed | **20** | 15.0 s |
+
+- Some of the 40 were rightly the same ("done" again after a second look). Read by eye, the thinking answers were also the most sensible; two never ended (up to 74 s). Changed is not the same as right.
+- So a local model that is told not to think may think once when its reply is the last one over again (`llm_providers.thinking_body`, 2,000 tokens at most), before anything is pressed. Agent only, not in Cue.
 - Result on the action sets: not measured yet.

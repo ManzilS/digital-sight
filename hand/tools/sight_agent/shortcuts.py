@@ -47,6 +47,36 @@ def with_select(schema: dict) -> dict:
     return {**schema, "properties": {**schema["properties"], "actions": {**acts, "items": item}}}
 
 
+KEYS_AFTER_TYPING = ("enter", "return", "tab")
+MOST_NOTCHES = 30  # Gemma wrote -5000000000000000: the reply format lets it add zeros until it runs out (E134)
+
+
+def as_meant(actions: list) -> list:
+    """The batch as its writer meant it (E134). "type" with "keys": "enter" is two steps, text and then the key; the key was
+    dropped, and a to-do list or a search box waited for it for the whole run. Amounts are held to what a screen can scroll."""
+    out: list = []
+    for item in actions:
+        if not isinstance(item, dict):
+            out.append(item)
+            continue
+        kind, keys = item.get("action"), str(item.get("keys") or "").strip().lower()
+        if kind == "scroll" and isinstance(item.get("amount"), (int, float)):
+            item = {**item, "amount": int(max(-MOST_NOTCHES, min(MOST_NOTCHES, item["amount"])))}
+        if kind != "type" or keys not in KEYS_AFTER_TYPING:
+            out.append(item)
+            continue
+        if item.get("text"):  # without a text only the key is meant; typing nothing would empty the field
+            out.append({**item, "keys": None})
+        out.append({"action": "key", "element": None, "to_element": None, "text": None, "keys": "enter" if keys == "return" else keys, "amount": None})
+    return out
+
+
+def says_the_same(actions: list, before: list | None) -> bool:
+    """Whether a reply is the last one over again. Not "done" (said twice after a second look) nor scrolling on without a goal."""
+    kinds = {a.get("action") for a in actions if isinstance(a, dict) and not (a.get("action") == "scroll" and not a.get("text"))}
+    return bool(actions) and actions == before and bool(kinds - {"done", "give_up"})
+
+
 def perform(kind: str, item: dict, el: dict | None, req: dict, look, act, els: list[dict], els_now: list[dict], again=None, refuse=None) -> dict:
     """One step of a reply with the shortcuts on, for the agent and Cue alike. `els` is the list the model saw, `els_now` the last look;
     `again(answer)` may send the step once more where it stands (E116)."""

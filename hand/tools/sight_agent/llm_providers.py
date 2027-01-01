@@ -259,6 +259,17 @@ def thinking_fields(provider: str, model_id: str) -> dict[str, str]:
     return {"reasoning_effort": "low"} if low and provider == "nanogpt" and model_id in THINKS_FIRST else {}
 
 
+THINK_TOKENS = 2000  # two of 40 thoughts never came to an end; at 2600 tokens that cost 74 s (E134)
+
+
+def thinking_body(provider: str, model_id: str, body: dict[str, Any]) -> dict[str, Any] | None:
+    """The same request with thinking allowed, for a model that is otherwise told not to; None for any other.
+    For the moment it repeats itself: asked again as before, Gemma 4 12B changed 3 of 40 stuck answers, thinking 20 (E134)."""
+    if provider != "local" or "reasoning_effort" not in thinking_fields(provider, model_id):
+        return None
+    return {**{k: v for k, v in body.items() if k != "reasoning_effort"}, "max_tokens": max(THINK_TOKENS, body.get("max_tokens") or 0)}
+
+
 # Models that answered with a bare sentence instead of the JSON object, on 106 of 584 steps with the shortcuts' longer
 # instructions (E121). Told to send an object, they did so every time. Not for all: the format with a schema lost elements (E94).
 WANTS_JSON_OBJECT = ("mistralai/mistral-5-flash",)
