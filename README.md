@@ -1,5 +1,10 @@
 # AgentDigitalSight
 
+> **Early preview.** It works on many real websites and fails on many others; the scores below show both. It runs on
+> Windows only. It has not been installed on a fresh computer by anyone else yet, so expect rough edges, and please open an
+> issue when something breaks. It moves the real mouse and types on the real keyboard: start in the default `guarded` mode,
+> and do not leave it alone with accounts or payments.
+
 Lets AI agents see and use a computer from pixels alone. The eye, hand and Cue all run on the
 computer being controlled (the eye and hand listen on loopback only); you reach Cue from other
 devices over Tailscale. Each part lives in its own folder:
@@ -13,6 +18,21 @@ devices over Tailscale. Each part lives in its own folder:
 | [`hand/tools/sight_mcp/`](hand/tools/sight_mcp/server.py) | MCP server (`sight-mcp`) | Zero-dependency JSON-RPC 2.0 stdio MCP server exposing `hand_health`, `observe_screen`, `query_element`, and `act` for Claude, Antigravity, Cursor, or any MCP client. |
 
 The agent decides, the eye perceives, the hand acts, and the cue gives you mobile & desktop control. The hand only talks to the eye over HTTP, and Cue proxies to both over localhost so Eye and Hand remain loopback-only while Cue serves your Tailscale network.
+
+### Getting started
+
+You need Windows 11, [Rust](https://rustup.rs), Python 3.13, Node.js, and a model: a local one in
+[LM Studio](https://lmstudio.ai) (Gemma 4 12B fits on a 12 GB graphics card) or a cloud one (see below).
+
+```powershell
+cd eye;     cargo build --release; cd ..
+cd hand;    cargo build --release; cd ..
+cd cue/web; npm install; npm run build; cd ../..
+# put the model files of the eye into eye/models, see eye/MODELS.md
+.\start-cue.ps1          # starts everything; then open http://127.0.0.1:48720
+```
+
+Or start the parts one by one:
 
 ```sh
 cd eye  && cargo run --release -p sight-server   # :48721 (loopback)
@@ -45,7 +65,7 @@ The agent also runs whole tasks on live websites, in a visible Firefox on a real
 | GLM 5.4 | cloud | | | 14/16 | |
 | gemma-4-e4b | this PC (RTX 3060) | 16/24 | 20/24 | 10/16 | **2**, **3**, **2** of 16 |
 
-As of December 29, 2026. How to read it:
+As of December 29, 2026; newer runs are below. How to read it:
 
 - **The two 12-task columns are development tasks.** The agent was improved on them. The two unseen columns are the ones to go by: nobody looked at those runs while tuning.
 - **On forms and carts it has not seen, the agent does about half of the tasks** with the cloud models, and few with the local one. The three scores are from before, between and after two rounds of fixes: 34, 37 and 37 of 80 runs passed, so the fixes have not measurably helped on unseen sites. The cloud models cannot be told apart. On a second set of eight unseen tasks, first scored on December 29 with the same agent, 62 of 80 passed: those tasks are easier, so this is no improvement, but it shows how much a score depends on the sites.
@@ -53,6 +73,15 @@ As of December 29, 2026. How to read it:
 - Runs per task differ (two, three or five), and the columns were not all measured on the same version.
 - Mistral's two misses were one shop whose item was out of stock; the agent did not say so. It does since then (5/5). The local model still fails on pages full of adverts and on links it does not find.
 - Median time per task with Mistral: about 62 s for forms and carts, 30 s for look-ups. With the local model: about 106 s for forms and carts.
+
+**Newer, January 1, 2027, development tasks only** (34 tasks with forms, carts, calculators and routes; the agent now gets a picture of the screen beside the list of what is on it):
+
+| Model | Runs on | 34 development tasks |
+|---|---|---|
+| Mistral 5 Flash | cloud | 67 of 68 runs (two passes) |
+| Gemma 4 12B | this PC (RTX 3060) | 19 of 34 (one pass) |
+
+The agent was tuned on these tasks, so expect less on sites it has not seen. The unseen sets have not been run again with the picture. A long task over several sites (finding a campsite and its fee) passed once in two tries with Mistral and never with Gemma.
 
 Every change that was tried, including the ones that failed, is in [`hand/benchmarks/assistant/EXPERIMENTS.md`](hand/benchmarks/assistant/EXPERIMENTS.md).
 
@@ -74,7 +103,7 @@ cd hand && cargo test --workspace           # hand batteries
 ```
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs all three on Windows for every push to `main` and every PR.
-Benchmark output (raw results, transcripts, logs, screenshots) is stored in Git LFS: install `git lfs` before cloning.
+The raw output of the hand's and the assistant's benchmarks (transcripts, logs, screenshots) is not part of the public repository, because it was recorded on a private desktop. Links to such files in the notes lead nowhere. Summaries and scores are all here. The eye's raw results are stored in Git LFS.
 
 ### Documentation & Benchmark Changelogs
 - Eye perception & compute benchmarks: [`eye/docs/benchmark-changelog.md`](eye/docs/benchmark-changelog.md)
