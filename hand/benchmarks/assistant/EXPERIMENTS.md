@@ -2963,3 +2963,17 @@ From the failed runs of the night, each seen on two or more sites or not tied to
 - Other models: of 153 failed runs of Mistral 1 had a cut answer, of 63 of MiniMax none, of 34 of gemma-4-e4b 2, of 13 of Qwen3.8 27B 2. Their whole replies are not looked up; their scores can be too low by that much at most. The hidden sets were not looked at; Gemma 4 12B has not run on them.
 - **Change:** the answer is kept whole (4,000 characters at most) for the user, the second look and the log; the notes the model gets back stay short.
 - **What is left of the failed "done" (13):** 7 never say the value asked for ("The monthly payment is displayed on button [30]", "I can see the total price"); 2 repeat the eye's misreading "1arge" for "large"; 4 are wrong or not exact enough. The 7 are seen on 6 sites. Next: a "done" that should report something and does not is asked for the value.
+
+### E136 - A small model is no judge of its own work; circles longer than one step (agent, Cue)
+
+- **Found while trying to widen the second look (E129).** Every "done" of the open sets kept by the debug screen was asked again. On the last 60 (59 right answers, mostly Mistral's) Gemma 4 12B without thinking objected to
+  **28 of the 59 right ones**: "1arge instead of large", "the height is not visible", "the Submit button is still there". With two more rules (look at all candidates; name what the answer leaves out) 31. Live in the E133 and E134 runs
+  it objected 40 times, 26 of them to an answer that was right (the answer's words; the page was not judged). Mistral objected in 2 of its 46 runs of that night, MiniMax in 2 of 11.
+- **One narrow question instead**, without the screen: does the answer hold a value for each thing the task asks to report? On all 222 kept answers: 2 of 187 right ones held up, 15 of 35 wrong ones found, median 0.5 s. The prompt was
+  written after reading some of these answers, so the live round counts.
+- **Change 1:** a local model that is told not to think gets only that question; the others keep the second look as it was. The agent and Cue.
+- **Circles:** in 53 of 194 runs Gemma gave a reply it had given before on the very same screen, not counting the last reply (114 times): Submit, scroll, scroll, Submit. **Change 2:** such a reply is treated like a plain repeat (E134): the
+  model is asked once more and may think. Agent only.
+- Also E132, second pass: Mistral with picture and list acts3 11/11, acts2 11/11, acts 11/12 (clothes cart, out of steps), jobs 12/12; **both passes 67/68**. MiniMax acts3 9/11 (11/11 in its round before, list only).
+- New open set `walk`: a task a person did the same day and talked through (camping in Acadia).
+- Result live: not measured yet.

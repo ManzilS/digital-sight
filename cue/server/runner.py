@@ -26,6 +26,7 @@ for _p in (_BENCH_DIR, _AGENT_DIR):
 
 import second_look  # noqa: E402
 import shortcuts  # noqa: E402
+from llm_providers import parse_model_ref, told_not_to_think  # noqa: E402
 from scene_text import select_and_format_scene  # noqa: E402
 from sight_agent import (  # noqa: E402
     NOTES_KEPT,
@@ -474,7 +475,7 @@ class GoalRunner:
                                            "max_tokens": second_look.REPLY_TOKENS, "stream": False})
                 return (resp["choices"][0]["message"].get("content") or "") if status == 200 else ""
 
-            second = second_look.SecondLook(ask_again)
+            second = second_look.SecondLook(ask_again, only_the_answer=told_not_to_think(*parse_model_ref(model_key)))
             final_status = "max_steps"
 
             for step in range(1, max_steps + 1):

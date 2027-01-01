@@ -34,7 +34,7 @@ sys.path.insert(0, str(ROOT / "tools" / "agent_bench"))
 from scene_text import card_names, select_and_format_scene  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from llm_providers import ProviderConfigError, resolve, response_text, response_usage, request_fields, thinking_body  # noqa: E402
+from llm_providers import ProviderConfigError, resolve, response_text, response_usage, request_fields, thinking_body, told_not_to_think  # noqa: E402
 from progress import same_place_share  # noqa: E402
 import debug_screen  # noqa: E402
 import pointing  # noqa: E402
@@ -931,6 +931,7 @@ def run_goal(
     seen_last: list[dict] = []
     prev_fp = ""
     actions_log: list[dict] = []
+    replies_at: dict[str, int] = {}
     final_status = "max_steps"
     # NanoGPT sorts the keys of a strict format, so "actions" came before "thought" and elements were left out (E94)
     use_schema = llm.provider.name != "nanogpt"
@@ -943,7 +944,7 @@ def run_goal(
                                  **request_fields(llm.provider.name, model_id)}, timeout=600)
         return response_text(resp) if status == 200 and isinstance(resp, dict) else ""
 
-    second = second_look.SecondLook(ask_again)
+    second = second_look.SecondLook(ask_again, only_the_answer=told_not_to_think(llm.provider.name, model_id))
 
     def picture() -> bytes:
         req = urllib.request.Request(f"{eye_url.rstrip('/')}/sessions/{session_id}/frame.jpg", headers={"Authorization": f"Bearer {eye_token or ''}"})
@@ -1052,9 +1053,12 @@ def run_goal(
                 actions_log.append({"step": step, "error": "invalid_json", "raw": raw_content[:300], "llm_s": llm_s})
                 continue
 
-            harder = thinking_body(llm.provider.name, model_id, body) if shortcuts.says_the_same(shortcuts.as_meant(reply.get("actions") or []), said_before) else None
+            wants = shortcuts.as_meant(reply.get("actions") or [])
+            came_back = shortcuts.been_here(replies_at, curr_fp, wants)
+            harder = thinking_body(llm.provider.name, model_id, body) if came_back or shortcuts.says_the_same(wants, said_before) else None
             if harder:  # about to repeat itself: asked once more before anything is pressed, this time it may think (E134)
-                print(f"  [step {step}] THINKS AGAIN: the reply was the last one over again", flush=True)
+                why = f"the same reply as in step {came_back}, on the same screen" if came_back else "the reply was the last one over again"
+                print(f"  [step {step}] THINKS AGAIN: {why}", flush=True)
                 t0 = time.time()
                 h_status, h_resp = while_checking(lambda: llm.chat(harder, timeout=600), check)
                 llm_s = round(llm_s + time.time() - t0, 2)
@@ -1062,6 +1066,7 @@ def run_goal(
                 if better and better.get("actions"):
                     reply, raw_content, usage = better, response_text(h_resp), response_usage(h_resp)
             said_before = shortcuts.as_meant(reply.get("actions") or [])
+            shortcuts.remember(replies_at, curr_fp, said_before, step)
             batch = strip_premature_done(said_before, els)
             if points:
                 batch = pointing.resolve(batch, els, found, obs, goal)

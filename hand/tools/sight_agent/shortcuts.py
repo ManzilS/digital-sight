@@ -8,6 +8,7 @@ Every press still goes through the hand (`act`) and its gates. What cannot be to
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -77,6 +78,21 @@ def says_the_same(actions: list, before: list | None) -> bool:
     """Whether a reply is the last one over again. Not "done" (said twice after a second look) nor scrolling on without a goal."""
     kinds = {a.get("action") for a in actions if isinstance(a, dict) and not (a.get("action") == "scroll" and not a.get("text"))}
     return bool(actions) and actions == before and bool(kinds - {"done", "give_up"})
+
+
+def _at(screen: str, actions: list) -> str:
+    return screen + json.dumps(actions, sort_keys=True)
+
+
+def remember(replies: dict[str, int], screen: str, actions: list, step: int) -> None:
+    if says_the_same(actions, actions):  # only what counts as a repeat at all
+        replies[_at(screen, actions)] = step
+
+
+def been_here(replies: dict[str, int], screen: str, actions: list) -> int:
+    """The step that gave this very reply on this very screen, or 0. A reply that led back to where it was given leads there again:
+    Submit, scroll, scroll, Submit. 53 of 194 runs of Gemma 4 12B had such a circle longer than one step (E136)."""
+    return replies.get(_at(screen, actions), 0) if says_the_same(actions, actions) else 0
 
 
 def perform(kind: str, item: dict, el: dict | None, req: dict, look, act, els: list[dict], els_now: list[dict], again=None, refuse=None) -> dict:

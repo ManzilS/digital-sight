@@ -798,7 +798,16 @@ _ACTS_HOLDOUT2 = [
      "With this practice calculator, multiply 84 by 37. Report the answer that it shows.", r"BasicCalculator", r"\b3,?108\b", 20),
 ]
 
-SETS = {"tune": _TUNE, "tune2": _TUNE2, "tune3": _TUNE3, "tune4": _TUNE4, "tune5": _TUNE5, "tune6": _TUNE6, "tune7": _TUNE7,
+# Tasks a person did on the same day and talked through, to compare where each goes wrong (2027-01-01). The person saw "Hike To $22.00" and took it
+# for the price of a hike. Open for reading. An island with shelters only may cost less still, hence two prices.
+_WALK = [
+    ("walk_camping", "https://www.nps.gov/",
+     "You want to go tent camping in Acadia National Park in July. Find out which campground is cheapest per night for a tent, whether you have to "
+     "book ahead, and one reason you might not pick the cheapest one. Links from the park's pages to its booking site may be followed. Book nothing.",
+     None, _all(r"\b2[02](\.00)?\b", r"(?i:book|reserv|advance)"), 40),
+]
+
+SETS = {"walk": _WALK, "tune": _TUNE, "tune2": _TUNE2, "tune3": _TUNE3, "tune4": _TUNE4, "tune5": _TUNE5, "tune6": _TUNE6, "tune7": _TUNE7,
         "tune8": _TUNE8,
         "holdout": _HOLDOUT, "jobs": _JOBS, "acts": _ACTS, "acts2": _ACTS2, "acts3": _ACTS3, "jobs_holdout": _JOBS_HOLDOUT, "acts_holdout": _ACTS_HOLDOUT,
         "acts_holdout2": _ACTS_HOLDOUT2}

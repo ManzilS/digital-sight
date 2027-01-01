@@ -297,3 +297,13 @@ def test_a_reply_that_is_the_last_one_over_again():
     assert not sc.says_the_same([click], [{**click, "element": 4}]) and not sc.says_the_same([click], [])
     for fine in ({"action": "done"}, {"action": "scroll", "amount": -5}):
         assert not sc.says_the_same([fine], [fine])
+
+
+def test_a_reply_that_led_back_to_the_same_screen_is_noticed():
+    sent, down = [{"action": "click", "element": 9}], [{"action": "scroll", "amount": -5}]
+    seen = {}
+    sc.remember(seen, "form", sent, 3)
+    sc.remember(seen, "form", down, 4)
+    assert sc.been_here(seen, "form", list(sent)) == 3
+    assert not sc.been_here(seen, "another page", sent)
+    assert not sc.been_here(seen, "form", down)  # scrolling on is no circle

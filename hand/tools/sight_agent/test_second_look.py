@@ -70,3 +70,17 @@ def test_it_can_be_turned_off(monkeypatch):
 def test_the_thoughts_of_the_model_are_not_in_the_request():
     text = json.dumps(sl.messages("the goal", ["click 'Add' -> Done"], "the answer", "the screen"))
     assert all(part in text for part in ("the goal", "click 'Add'", "the answer", "the screen")) and "Notes" not in text
+
+
+def test_a_small_model_is_asked_only_what_the_answer_leaves_out():
+    asked = []
+
+    def ask(messages):
+        asked.append(messages)
+        return json.dumps({"asked": ["total"], "missing": ["total"]} if "650" not in messages[1]["content"] else {"asked": ["total"], "missing": []})
+
+    look = sl.SecondLook(ask, only_the_answer=True)
+    said = look.fault("Report the total.", ["click"], "I can see the total.", "THE SCREEN")
+    assert said.startswith(sl.NOT_SAID) and "in your thought" in sl.told(said)
+    assert "THE SCREEN" not in json.dumps(asked)
+    assert look.fault("Report the total.", ["click", "scroll"], "It is 650.", "") == ""

@@ -12,6 +12,7 @@ from typing import Callable
 MAX_OBJECTIONS = 2
 REPLY_TOKENS = 3000  # one reply in the live round was empty, and so no check at all (E130)
 STEPS_TOLD = 20
+NOT_SAID = "The answer does not say:"
 
 SYSTEM = (
     "You are the second pair of eyes on work done at a computer. You get the task, the assistant's steps and answer, and the last screen. "
@@ -27,6 +28,16 @@ SYSTEM = (
 )
 
 
+# For a small model that may not think: asked the questions above, Gemma 4 12B objected to 28 of 59 right answers, and live to 26 right
+# ones in 40. This one alone it can answer: 2 of 187 right answers held up, 15 of 35 wrong ones found, half a second (E136).
+ONLY_THE_ANSWER = (
+    "You get a task and the answer an assistant wrote for the user. The user sees only this answer, never the screen. Do not judge whether it is true. "
+    "Say only whether the answer itself contains a value for each thing the task asks to report. 'I can see the total price' or 'the result is in [30]' "
+    "contains none; 'the total is 650' does. A value given in other words, misspelled or among other text counts as given.\n"
+    'Reply with JSON only: {"asked":["<thing to report>"],"missing":["<asked for and not in the answer>"]}'
+)
+
+
 def on() -> bool:
     return os.environ.get("SIGHT_SECOND_LOOK", "on").lower() not in ("off", "0", "no")
 
@@ -38,6 +49,17 @@ def messages(goal: str, history: list[str], answer: str, screen: str) -> list[di
             f"Task: {goal}\nSteps (names of what was clicked may be misread): {'; '.join(history[-STEPS_TOLD:]) or 'none'}\n"
             f"Answer: {answer}\n\nLast screen:\n{screen}")},
     ]
+
+
+def missing(raw: str) -> str:
+    """What the answer leaves out, from a reply to ONLY_THE_ANSWER, or ''."""
+    found = re.search(r"\{.*\}", raw or "", re.S)
+    try:
+        left = json.loads(found[0]).get("missing") if found else None
+    except ValueError:
+        return ""
+    left = [m.strip() for m in left if isinstance(m, str) and m.strip()] if isinstance(left, list) else []
+    return f"{NOT_SAID} {'; '.join(left)[:200]}." if left else ""
 
 
 def _one_letter_off(a: str, b: str) -> bool:
@@ -87,8 +109,9 @@ def read(raw: str) -> str:
 class SecondLook:
     """`ask(messages)` gives the reply's text."""
 
-    def __init__(self, ask: Callable[[list[dict]], str]) -> None:
+    def __init__(self, ask: Callable[[list[dict]], str], only_the_answer: bool = False) -> None:
         self.ask = ask
+        self.only_the_answer = only_the_answer
         self.objections = 0
         self._steps_then = -1
         self._said = ""
@@ -99,6 +122,12 @@ class SecondLook:
         if not on() or self.objections >= MAX_OBJECTIONS or len(history) == self._steps_then:
             return ""
         try:
+            if self.only_the_answer:
+                found = missing(self.ask([{"role": "system", "content": ONLY_THE_ANSWER}, {"role": "user", "content": f"Task: {goal}\nAnswer: {answer}"}]))
+                if found:
+                    self.objections += 1
+                    self._steps_then = len(history)
+                return found
             raw = self.ask(messages(goal, history, answer, screen))
             if not _readable(raw):
                 raw = self.ask(messages(goal, history, answer, screen))
@@ -115,5 +144,8 @@ class SecondLook:
 
 
 def told(fault: str) -> str:
+    if fault.startswith(NOT_SAID):
+        return (f'"done" was not taken yet. {fault} The user sees only your thought, not the screen. If the value is on the screen, reply "done" again '
+                "with the value itself in your thought. If it is not, look for it first.")
     return (f'"done" was not taken yet. A second look at the screen found: {fault} Look whether that is so. If it is, put it right with the '
             'steps you are allowed, then report. If the screen shows that all is right after all, reply "done" again with the answer.')
