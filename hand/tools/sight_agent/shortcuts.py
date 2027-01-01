@@ -95,6 +95,26 @@ def been_here(replies: dict[str, int], screen: str, actions: list) -> int:
     return replies.get(_at(screen, actions), 0) if says_the_same(actions, actions) else 0
 
 
+def something_else(prompt: str, actions: list, leave_out: bool = False) -> str:
+    """The request again, for a model that asked for a step which is refused by now. The list of failures in the middle of the request
+    says so too, and was passed over: of 24 such moments Gemma 4 12B asked for the same step again in 20, with these words at the end
+    in 10 (E137). `leave_out` also takes the control out of the list, for when that did not help either."""
+    first = actions[0] if len(actions) == 1 and isinstance(actions[0], dict) else {}
+    kind, n, text = first.get("action"), first.get("element"), str(first.get("text") or "").strip()
+    if kind == "scroll" and text:
+        return prompt + (f'\n\n"{text}" was looked for on this page before and did not show. Do not scroll for it again. '
+                         "Use what is on the screen now, or go to another page.")
+    if kind in ("click", "double_click") and isinstance(n, int):
+        if leave_out:
+            prompt = re.sub(rf"^[ \t]*\[{n}\] .*\n?", "", prompt, flags=re.M)
+            return prompt + ("\n\nWhat you wanted to click was clicked before and is not in the list any more. It may have worked: go on with the "
+                             "next part of the goal. Otherwise use another element.")
+        return prompt + (f"\n\n[{n}] was clicked before and cannot be used now. If it is a box that holds a value, a click shows nothing: "
+                         f'use "type" with element {n} and the text. If it was a button, it may have worked: go on with the next part of '
+                         "the goal. Otherwise use another element.")
+    return prompt + "\n\nThese steps were done before and did not help; they are refused now. Do something else."
+
+
 def perform(kind: str, item: dict, el: dict | None, req: dict, look, act, els: list[dict], els_now: list[dict], again=None, refuse=None) -> dict:
     """One step of a reply with the shortcuts on, for the agent and Cue alike. `els` is the list the model saw, `els_now` the last look;
     `again(answer)` may send the step once more where it stands (E116)."""
@@ -297,7 +317,9 @@ def _select_by_typing(look, act, dropdown: dict, req: dict, option: str) -> dict
 def told(kind: str, target: str, item: dict, status: str, detail: str = "") -> str:
     """One step for "Done so far". What was typed, chosen or looked for is part of it: without that a model filled the same
     boxes again and scrolled for the same words up and down (E127)."""
-    text = " ".join(str(item.get("text") or "").split())[:60]
+    text = " ".join(str(item.get("text") or "").split())
+    if len(text) > 200:  # cut at 60 an address looked mistyped, and was "corrected" to the same one (E137)
+        text = text[:200] + " ... (shortened here)"
     if kind == "type" and text:
         said = f"type {text!r} into {target!r}" if item.get("element") else f"type {text!r}"
     elif kind == "select":

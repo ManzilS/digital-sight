@@ -2976,4 +2976,28 @@ From the failed runs of the night, each seen on two or more sites or not tied to
   model is asked once more and may think. Agent only.
 - Also E132, second pass: Mistral with picture and list acts3 11/11, acts2 11/11, acts 11/12 (clothes cart, out of steps), jobs 12/12; **both passes 67/68**. MiniMax acts3 9/11 (11/11 in its round before, list only).
 - New open set `walk`: a task a person did the same day and talked through (camping in Acadia).
+- **Result live** (87001d1, Gemma 4 12B, picture beside the list, one pass): acts3 6/11, acts2 4/11, acts 4/12 = **14/34** (12/34 in E134), jobs **10/12** (9/12). Two tasks and one more: within what a second pass can differ by.
+  "Thinks again" came 67 times in 47 runs.
+- `walk_camping`: Gemma 0/1 (40 steps, reached the camping page at step 38), Mistral 1/2. The run that passed read Duck Harbor's 20 dollars on the booking site and named the island and the ferry; the other one is E137.
+
+### E137 - Different steps taken for the same one; a refused step is asked for again (agent)
+
+- **Found in the E136 runs.** (1) The memory of tries kept 24 characters of a text: all pages under `https://www.nps.gov/acad` were one try, and Mistral's camping run was blocked three times and ended as "stuck" for opening different pages. In 4 of
+  339 kept runs two texts shared a name; 3 of Mistral's 3 blocks came from it. (2) "Done so far" kept 60 characters: the model read its own address as `.../duck-harbor-campgroun`, took it for mistyped and entered the same dead address again. That is the third
+  cut that misled a model, after the answer (E135) and (1).
+- **Gemma asks for a refused step again** until the run ends (193 blocks in the kept runs), though the list of failures in the middle of the request forbids it. 24 such moments asked again offline, picture and list, nothing clicked:
+
+  | told | same step again |
+  |---|---|
+  | as it was | 20 of 24 |
+  | the line of the control marked "cannot be used now" | 14 |
+  | one sentence at the end of the request | 10 |
+  | both | 9 |
+  | one sentence at the end; if the same step came again, once more with its line left out | **3** |
+
+  All four boxes that it had clicked for a caret (height 180 twice, down payment 20, a search box) were typed into after the sentence at the end. Thinking took 10 to 42 s, gave no usable reply in 6 of 24 and repeated 5 of the 10 that the sentence did not change.
+  Another step is not yet a right one (some go to an advert or to Check Out); only the live round can tell.
+- **Change:** 200 characters are kept in both places, and what is cut says so; a text looked for by scrolling counts per page; a step that is refused by now is asked for once more with the sentence at the end, then once without its line, before it
+  counts as blocked. Agent only; Cue has the two longer texts.
+- Known and not changed: several presses of "Add to cart" that a task needs (3 books) still count as repeats; a value box that the eye takes for a Dropdown cannot be typed into (the hand refuses).
 - Result live: not measured yet.

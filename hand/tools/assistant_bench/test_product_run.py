@@ -9,7 +9,7 @@ import real_sites  # noqa: F401  (puts sight_agent on the path)
 import sight_agent
 
 
-def run(monkeypatch, replies, **hooks):
+def run(monkeypatch, replies, steps=3, **hooks):
     sent, asked = [], []
     obs = {"revision": {"epoch": 1, "sequence": 1}, "elements": [
         {"id": "a", "role": "Button", "label": "Accept all cookies", "confidence": 0.9,
@@ -37,7 +37,7 @@ def run(monkeypatch, replies, **hooks):
 
     monkeypatch.setattr(sight_agent, "http_req", http)
     monkeypatch.setattr(sight_agent, "resolve", lambda *a: (Llm(), "m"))
-    out = sight_agent.run_goal("look it up", "nanogpt:m", "e", "h", "l", "s", None, None, max_steps=3, **hooks)
+    out = sight_agent.run_goal("look it up", "nanogpt:m", "e", "h", "l", "s", None, None, max_steps=steps, **hooks)
     return out, sent, asked
 
 
@@ -82,3 +82,15 @@ def test_a_long_answer_is_kept_whole_for_the_user_the_check_and_the_second_look(
     assert out["actions"][-1]["thought"] == long
     assert real_sites.make_check(None, r"\b53\b")({}, for_check(out["actions"]))[0]
     assert "53, in 2008" in json.dumps(asked[2]["messages"])
+
+
+def test_a_step_that_is_refused_by_now_is_asked_for_again_first_told_then_without_its_line(monkeypatch):
+    click, other = act("click", element=1), act("key", keys="tab")
+    fine = {"values": [], "fault": ""}
+    # the page never changes: the click fails twice, then it is refused
+    out, sent, asked = run(monkeypatch, [click, click, click, click, other, act("done"), fine], steps=6)
+    told, without = ([b["messages"][1]["content"] for b in asked if words in b["messages"][1]["content"]]
+                     for words in ("[1] was clicked before and cannot be used now", "is not in the list any more"))
+    assert told and '[1] Button "Accept all cookies"' in told[0]
+    assert without and '[1] Button "Accept all cookies"' not in without[0]
+    assert sent[-1]["keys"] == "tab" and not [a for a in out["actions"] if a["action"] == "blocked"]

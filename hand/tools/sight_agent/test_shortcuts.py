@@ -307,3 +307,27 @@ def test_a_reply_that_led_back_to_the_same_screen_is_noticed():
     assert sc.been_here(seen, "form", list(sent)) == 3
     assert not sc.been_here(seen, "another page", sent)
     assert not sc.been_here(seen, "form", down)  # scrolling on is no circle
+
+
+def test_two_pages_of_one_site_are_two_steps_and_the_address_is_told_whole():
+    camp, duck = ("https://www.nps.gov/acad/planyourvisit/" + x for x in ("camping.htm", "duck-harbor-campground.htm"))
+    one, two = ([{"action": "type", "element": None, "text": t}] for t in (camp, duck))
+    assert batch_signature(one, []) != batch_signature(two, [])
+    assert duck in sc.told("type", "", two[0], "Done")
+    assert "shortened here" in sc.told("type", "", {"text": "x" * 300}, "Done")
+
+
+def test_a_text_that_one_page_does_not_have_may_be_looked_for_on_the_next():
+    look = [{"action": "scroll", "text": "Fees", "amount": -5}]
+    other = {**ADDRESS, "label": "www.example.org/another-page"}
+    assert batch_signature(look, [ADDRESS]) != batch_signature(look, [other])
+
+
+def test_a_refused_step_is_named_at_the_end_of_the_request():
+    page = 'Screen:\n  [3] Button "180"\n  [31] Button "Calculate"'
+    click = [{"action": "click", "element": 3}]
+    assert sc.something_else(page, click).startswith(page) and '"type" with element 3' in sc.something_else(page, click)
+    without = sc.something_else(page, click, leave_out=True)
+    assert '"180"' not in without and '[31] Button "Calculate"' in without
+    assert '"Fees" was looked for' in sc.something_else(page, [{"action": "scroll", "text": "Fees"}])
+    assert sc.something_else(page, click * 2).endswith("Do something else.")

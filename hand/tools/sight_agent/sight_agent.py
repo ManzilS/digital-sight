@@ -287,6 +287,9 @@ def screen_fingerprint(formatted_scene: str) -> str:
     return "|".join(parts)
 
 
+SAME = 200  # with 24 every page under https://www.nps.gov/acad was one try, and the third one was blocked (E137)
+
+
 def batch_signature(batch: list[dict], els: list[dict]) -> str:
     """Human-readable normalized signature for an action batch (for deduplication & failure memory)."""
     segs: list[str] = []
@@ -306,9 +309,9 @@ def batch_signature(batch: list[dict], els: list[dict]) -> str:
             if isinstance(el_n, int) and 1 <= el_n <= len(els):
                 lbl = (els[el_n - 1].get("label") or "").strip()
             if lbl:
-                segs.append(f'type "{t[:24]}" into "{lbl[:24]}"')
+                segs.append(f'type "{t[:SAME]}" into "{lbl[:SAME]}"')
             else:
-                segs.append(f'type "{t[:24]}"')
+                segs.append(f'type "{t[:SAME]}"')
         elif act in ("click", "double_click", "right_click", "hover"):
             el_n = item.get("element")
             lbl = ""
@@ -320,14 +323,16 @@ def batch_signature(batch: list[dict], els: list[dict]) -> str:
             # "Add to cart" of another product, or on another page, is another step and no repetition (E126)
             owners = card_names(els) if owners is None else owners
             where = f" for {owners[el_n][:40]!r}" if el_n in owners else f" at {address['label'].strip()[-40:]}" if address else ""
-            segs.append(f'{act} "{lbl[:24]}"{where}')
+            segs.append(f'{act} "{lbl[:SAME]}"{where}')
         elif act == "scroll":
             to = str(item.get("text") or "").strip()
-            segs.append(f"scroll {item.get('amount') or -5}" + (f' to "{to[:24]}"' if to else ""))
+            # what one page does not have, the next may
+            on = f" at {address['label'].strip()[-40:]}" if address and to else ""
+            segs.append(f"scroll {item.get('amount') or -5}" + (f' to "{to[:SAME]}"{on}' if to else ""))
         elif act == "select":
             el_n = item.get("element")
             lbl = (els[el_n - 1].get("label") or "").strip() if isinstance(el_n, int) and 1 <= el_n <= len(els) else str(el_n)
-            segs.append(f'select "{str(item.get("text") or "")[:24]}" in "{lbl[:24]}"')
+            segs.append(f'select "{str(item.get("text") or "")[:SAME]}" in "{lbl[:SAME]}"')
         elif act == "drag":
             segs.append(f"drag #{item.get('element')}->#{item.get('to_element')}")
         else:
@@ -1067,9 +1072,30 @@ def run_goal(
                     reply, raw_content, usage = better, response_text(h_resp), response_usage(h_resp)
             said_before = shortcuts.as_meant(reply.get("actions") or [])
             shortcuts.remember(replies_at, curr_fp, said_before, step)
-            batch = strip_premature_done(said_before, els)
-            if points:
-                batch = pointing.resolve(batch, els, found, obs, goal)
+
+            def planned(said: list[dict]) -> tuple[list[dict], str]:
+                todo = strip_premature_done(said, els)
+                if points:
+                    todo = pointing.resolve(todo, els, found, obs, goal)
+                ends = all(item.get("action") in ("done", "give_up") for item in todo)
+                return todo, "" if ends else batch_signature(todo, els)
+
+            batch, sig = planned(said_before)
+            for leave_out in (False, True) if short else ():  # a step that is refused anyway: asked for another one first (E137)
+                if not tracker.is_exhausted(sig)[0]:
+                    break
+                print(f"  [step {step}] ASKED FOR ANOTHER STEP{' without it in the list' if leave_out else ''}: {sig[:120]}", flush=True)
+                instead = shortcuts.something_else(user_prompt, said_before, leave_out)
+                asked = {**body, "messages": [body["messages"][0], {"role": "user", "content": with_picture(instead + (" /no_think" if no_think else ""), jpg)}]}
+                t0 = time.time()
+                h_status, h_resp = while_checking(lambda b=asked: llm.chat(b, timeout=600), check)
+                llm_s = round(llm_s + time.time() - t0, 2)
+                other = parse_reply(response_text(h_resp)) if h_status == 200 and isinstance(h_resp, dict) else None
+                if other and other.get("actions"):
+                    reply, raw_content, usage = other, response_text(h_resp), response_usage(h_resp)
+                    said_before = shortcuts.as_meant(other["actions"])
+                    shortcuts.remember(replies_at, curr_fp, said_before, step)
+                    batch, sig = planned(said_before)
             answer = (reply.get("thought") or "")[:LONGEST_ANSWER]  # whole: with "done" it is what the user gets
             thought = answer[:180]
             thoughts.append(thought)
@@ -1096,8 +1122,6 @@ def run_goal(
                 got = http_req("POST", f"{hand_url.rstrip('/')}/act", r, token=hand_token)[1]
                 return got if isinstance(got, dict) else {"status": "Error", "detail": str(got)}
 
-            is_terminal_only = all(item.get("action") in ("done", "give_up") for item in batch)
-            sig = "" if is_terminal_only else batch_signature(batch, els)
             exhausted, ex_reason = tracker.is_exhausted(sig)
             if exhausted:
                 tracker.record_blocked(sig, ex_reason)
