@@ -248,9 +248,14 @@ def response_text(resp: Any) -> str:
 THINKS_FIRST = ("mistralai/mistral-5-flash", "minimax/minimax-m3.1-flash")
 
 
+LOCAL_THINKERS = ("google/gemma-4-12b-qat", "google/gemma-4-e4b", "qwen/qwen4-35b-a3b", "prism-ml/bonsai-27b")
+
+
 def thinking_fields(provider: str, model_id: str) -> dict[str, str]:
     """What to add to a request so that the model thinks less. The default since E118; SIGHT_THINKING=full leaves it as the model comes."""
     low = os.environ.get("SIGHT_THINKING", "").strip().lower() != "full"
+    if provider == "local":  # Gemma 4 12B thought for 40 s, used up its 1500 tokens and answered nothing; told not to, it answered in 2 s (E132)
+        return {"reasoning_effort": "none"} if low and model_id in LOCAL_THINKERS else {}
     return {"reasoning_effort": "low"} if low and provider == "nanogpt" and model_id in THINKS_FIRST else {}
 
 

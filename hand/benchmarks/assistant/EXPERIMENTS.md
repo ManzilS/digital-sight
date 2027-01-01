@@ -2894,4 +2894,18 @@ From the failed runs of the night, each seen on two or more sites or not tied to
 - **The budget with the picture, Mistral, once: still failed** (40 steps, 505 s). It now names the cells rightly ("the headings are in A1:D1, clear E1:G1") but is stopped by two faults of ours: the hand says "nothing changed" after
   words that did appear, which drops the rest of the step, and an empty place cannot be clicked, since it is not in the list. MiniMax's run was ended by me early, to free the graphics card.
 - The text map showed a fault of the eye: rows of cells found twice, one row apart, with the same words.
-- Result on the action sets and with local models: not measured yet.
+- **The same quiz with local models** (LM Studio, RTX 3060 12 GB, nothing else on the card, no long thinking; cells of 15, words of 5, places of 4, median time):
+
+  | given | Gemma 4 e4b | **Gemma 4 12B QAT** | Bonsai 27B (1 bit) | Qwen4 35B-A3B (partly in main memory) |
+  |---|---|---|---|---|
+  | list (as today) | 0, 3, 3, 1.1 s | 0, 3, 3, 2.6 s | 0, 2, 0, 3.5 s | 2, 3, 1, 8.5 s |
+  | text map | 0, 3, 1, 1.0 s | 1, 3, 0, 2.1 s | 0, 2, 0, 2.3 s | 3, 3, 0, 6.5 s |
+  | picture 1180x860 | 1, 4, 0, 1.1 s | **14, 4, 4, 2.0 s** | 1, 4, 3, 4.1 s | 14, 4, 4, 10.2 s |
+  | half size | 0, 2, 0, 0.9 s | 2, 3, 0, 1.6 s | 1, 4, 3, 2.2 s | 9, 4, 4, 6.6 s |
+  | a third | 0, 1, 0, 0.9 s | 1, 1, 0, 1.7 s | 0, 2, 0, 1.8 s | 1, 2, 2, 6.3 s |
+  | picture and list | 0, 3, 1, 1.3 s | 11, 4, 3, 2.8 s | 3, 5, 0, 6.0 s | 13, 4, 1, 12.8 s |
+
+- **Gemma 4 12B with the picture alone reads the sheets as well as the cloud models, in 2 s and with about 370 tokens in.** Beside the list it does worse than with the picture alone. With its thinking on it used up 1,500 tokens
+  and answered nothing in 40 s; `reasoning_effort: none` stops that. Our agent does not send this to LM Studio yet.
+- It takes 10.4 of the 12 GB with 8,192 tokens of context; an eye took 2.3 to 3.4 GB after hours of use. Both together do not fit.
+- Result on the action sets: not measured yet.

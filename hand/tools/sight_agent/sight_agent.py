@@ -37,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from llm_providers import ProviderConfigError, resolve, response_text, response_usage, request_fields  # noqa: E402
 from progress import same_place_share  # noqa: E402
 import debug_screen  # noqa: E402
+import pointing  # noqa: E402
 import second_look  # noqa: E402
 import shortcuts  # noqa: E402
 
@@ -892,9 +893,16 @@ def run_goal(
     short = shortcuts.on()
     system_prompt = build_system_prompt(gate_mode) + (shortcuts.PROMPT if short else "")
     schema = shortcuts.with_select(SCHEMA) if short else SCHEMA
-    pictures = os.environ.get("SIGHT_PICTURE") == "on"  # leaves the PC with a cloud model, like the list
-    if pictures:
-        system_prompt += PICTURE_TOLD
+    # "on": beside the list, "only": instead of it. The picture leaves the PC with a cloud model, like the list
+    pictures = os.environ.get("SIGHT_PICTURE", "")
+    pictures = pictures if pictures in ("on", "only") else ""
+    points = pictures == "only" or bool(pictures) and os.environ.get("SIGHT_POINT") == "on"
+    if pictures == "on":
+        system_prompt += PICTURE_TOLD + (pointing.BESIDE_LIST if points else "")
+    elif pictures:
+        system_prompt += pointing.PICTURE_ONLY
+    if points:
+        schema = pointing.with_places(schema)
 
     # 2. Resolve or open an eye session.
     created_session = False
@@ -997,7 +1005,7 @@ def run_goal(
                 f"{notes_line(thoughts, NOTES_KEPT if short else 3)}"
                 f"{(failures_block + chr(10)) if failures_block else ''}"
                 f"{(hint + chr(10)) if hint else ''}\n"
-                f"Screen:\n{formatted}"
+                f"Screen:\n{pointing.header(formatted) if jpg and pictures == 'only' else formatted}"
             )
 
             body: dict = {
@@ -1043,6 +1051,8 @@ def run_goal(
                 continue
 
             batch = strip_premature_done(reply.get("actions") or [], els)
+            if points:
+                batch = pointing.resolve(batch, els, found, obs, goal)
             thought = (reply.get("thought") or "")[:180]
             thoughts.append(thought)
             show.answered(raw_content, thought, batch, llm_s)
@@ -1170,7 +1180,7 @@ def run_goal(
 
                 sent_at = time.time()
                 show.doing(b_idx)
-                refused = own_window_x(el, obs, goal) if window and act_kind in ("click", "double_click") else None
+                refused = item.get("_refuse") or own_window_x(el, obs, goal) if window and act_kind in ("click", "double_click") else None
                 if not refused and before_act:
                     refused = before_act("click" if act_kind == "select" else act_kind, el, els)
                 if refused:
@@ -1214,7 +1224,8 @@ def run_goal(
                     "act_s": round(time.time() - sent_at, 2),
                 })
                 print(f"  [step {step}.{b_idx}] {act_kind} {target_lbl!r} -> {st}", flush=True)
-                if st != "Done":
+                # Words typed where the caret stands: "nothing changed" was wrong where it was looked at (E132), and the Enter or Tab after them was lost
+                if st != "Done" and not (points and st == "NoEffect" and act_kind == "type" and not el):
                     break
             if sig and not finished and not exhausted:
                 tracker.begin_step_result(sig, step_results, curr_fp)

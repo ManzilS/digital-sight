@@ -224,12 +224,14 @@ class ThinkLess(unittest.TestCase):
         self.assertEqual(self.fields("", "nanogpt", "minimax/minimax-m3.1-flash"), low)
         self.assertEqual(self.fields("full", "nanogpt", "minimax/minimax-m3.1-flash"), {})
         self.assertEqual(self.fields("low", "nanogpt", "qwen/qwen3.8-27b"), {})  # it would begin to think
-        self.assertEqual(self.fields("low", "local", "google/gemma-4-e4b"), {})
+        self.assertEqual(self.fields("low", "local", "google/gemma-4-e4b"), {"reasoning_effort": "none"})  # E132
+        self.assertEqual(self.fields("full", "local", "google/gemma-4-e4b"), {})
+        self.assertEqual(self.fields("low", "local", "openai/gpt-oss-20b"), {})
 
     def test_only_the_model_that_forgot_the_object_is_asked_for_one(self):
         self.assertEqual(lp.request_fields("nanogpt", "mistralai/mistral-5-flash")["response_format"], {"type": "json_object"})
         self.assertNotIn("response_format", lp.request_fields("nanogpt", "minimax/minimax-m3.1-flash"))
-        self.assertEqual(lp.request_fields("local", "google/gemma-4-e4b"), {})
+        self.assertEqual(lp.request_fields("local", "google/gemma-4-e4b"), {"reasoning_effort": "none"})
 
     def test_the_tokens_it_thought_are_counted(self):
         usage = {"completion_tokens": 90, "completion_tokens_details": {"reasoning_tokens": 40}}
