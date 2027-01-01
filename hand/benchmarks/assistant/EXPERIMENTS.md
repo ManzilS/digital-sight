@@ -3043,5 +3043,5 @@ From the failed runs of the night, each seen on two or more sites or not tied to
   some of the clicks and the early "done" were not checked.
 - **Result live, E139 and E140 together** (2fc417e, Gemma 4 12B on this PC, picture + list, one pass): acts2 7/11, acts3 6/11, acts 5/12: **18/34, with E137 19/34. No gain.** jobs 10/12 (11), camping 0/1. One pass each, so a
   difference of one or two says nothing either way. Kept, since the faults they mend are real (text lost, scrolling to what is there), but they are not what holds Gemma back.
-- What the failed runs show: seven of the 18 ended as "stuck" (the same refused step again, also after both ways of asking for another one). Needed repeats still count as repeats ("Add" in a shop, the value box of the mortgage calculator). Three said "done" with the wrong number
-  or without the words that were asked for: after the OK of a message box it reported another sentence of the page; a cart total was read wrongly.
+- What the failed runs show: seven of the 19 (jobs and camping included) ended as "stuck", none did with E137 (the same refused step again, also after both ways of asking for another one). Needed repeats still count as repeats ("Add" in a shop, the value box of the mortgage calculator). Five said "done" with a wrong or missing answer; of the three that were read, two had a wrong cart total
+  and one reported another sentence of the page after the OK of a message box.
