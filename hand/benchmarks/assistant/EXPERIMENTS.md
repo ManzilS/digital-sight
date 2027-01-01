@@ -3028,7 +3028,7 @@ From the failed runs of the night, each seen on two or more sites or not tied to
   itself, got it. Offline 3 better, 2 worse.
 - Offline with picture + list (Gemma 4 12B on this PC, 17 moments with something in front of a dimmed page): the step went to what is in front in 12 as it was, 13 with the box marked. **With the picture there is next to no gain**; the 5 of 6
   above were without it. 3 better, 2 worse: in both it wrote "OK" with a number that is not in the list (58 of 5). Such numbers are rare (33 of 1,559 clicks of Gemma; the name alone would settle 3), so nothing was built for it.
-- Result live: not measured yet.
+- Result live: measured together with E140, see there.
 
 ### E140 - Click and text are one step; what is on the screen is not scrolled to; the words of a box are kept (agent, Cue)
 
@@ -3041,4 +3041,7 @@ From the failed runs of the night, each seen on two or more sites or not tied to
   or under it; if it insists, the page is scrolled on. (3) What a box in front of a dimmed page says (E139) goes into "Done so far". (1) and (3) in Cue too.
 - Offline, picture + list (Gemma 4 12B on this PC), 26 moments of "Scroll to X" with X on the screen, with the new sentence: 20 do something else (9 click, 7 scroll on, 3 done, 1 type), 6 ask for the same again. Another step is not yet a right one:
   some of the clicks and the early "done" were not checked.
-- Result live: not measured yet.
+- **Result live, E139 and E140 together** (2fc417e, Gemma 4 12B on this PC, picture + list, one pass): acts2 7/11, acts3 6/11, acts 5/12: **18/34, with E137 19/34. No gain.** jobs 10/12 (11), camping 0/1. One pass each, so a
+  difference of one or two says nothing either way. Kept, since the faults they mend are real (text lost, scrolling to what is there), but they are not what holds Gemma back.
+- What the failed runs show: seven of the 18 ended as "stuck" (the same refused step again, also after both ways of asking for another one). Needed repeats still count as repeats ("Add" in a shop, the value box of the mortgage calculator). Three said "done" with the wrong number
+  or without the words that were asked for: after the OK of a message box it reported another sentence of the page; a cart total was read wrongly.

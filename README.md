@@ -79,7 +79,7 @@ As of December 29, 2026; newer runs are below. How to read it:
 | Model | Runs on | 34 development tasks |
 |---|---|---|
 | Mistral 5 Flash | cloud | 67 of 68 runs (two passes) |
-| Gemma 4 12B | this PC (RTX 3060) | 19 of 34 (one pass) |
+| Gemma 4 12B | this PC (RTX 3060) | 19 and 18 of 34 (one pass each, two versions) |
 
 The agent was tuned on these tasks, so expect less on sites it has not seen. The unseen sets have not been run again with the picture. A long task over several sites (finding a campsite and its fee) passed once in two tries with Mistral and never with Gemma.
 
