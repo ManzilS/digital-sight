@@ -52,6 +52,7 @@ pub(crate) mod math {
 pub mod calibration;
 pub mod contracts;
 pub mod decision;
+mod front;
 pub mod icons;
 pub mod journal;
 pub mod layout;

@@ -307,3 +307,51 @@ class SceneTextTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _page(*things):
+    return {"frame_width": 1180, "frame_height": 860, "groups": [], "regions": [], "elements": [
+        {"id": f"e{i}", "role": role, "label": label, "bounds": {"x": x, "y": y, "width": w, "height": h}}
+        for i, (role, label, x, y, w, h) in enumerate(things)]}
+
+
+def _said(obs):
+    return [line for line in select_and_format_scene(obs, by_areas=True)[1].splitlines() if "document body" not in line]
+
+
+def test_a_menu_at_the_side_is_not_mixed_into_the_list_beside_it():
+    menu = [("Button", f"Topic {n}", 40, 200 + 43 * n, 120, 20) for n in range(10)]
+    hits = [("Button", f"project-{n}", 400, 215 + 100 * n, 200, 20) for n in range(5)]
+    dates = [("TextLabel", f"Oct {n}, 2026", 1000, 215 + 100 * n, 80, 20) for n in range(5)]
+    lines = _said(_page(*menu, *hits, *dates))
+    left, right = lines.index("  [Area left]"), next(i for i, x in enumerate(lines) if x.startswith("  [Area") and "left" not in x)
+    assert all("Topic" in x for x in lines[left + 1:right]) and right - left == 11
+    assert "project-0" in lines[right + 1] and "Oct 0" in lines[right + 2]  # a hit and its date stay together
+
+
+def test_a_table_and_a_form_are_one_area():
+    table = [("TextLabel", f"{c}{r}", 60 + 300 * i, 200 + 30 * r, 60, 18) for r in range(12) for i, c in enumerate("abc")]
+    assert not [x for x in _said(_page(*table)) if "[Area" in x]
+
+
+def test_what_lies_in_a_card_is_listed_under_it():
+    lines = _said(_page(("Button", "A high-level web framework", 320, 273, 815, 99), ("Button", "Django", 410, 299, 54, 20),
+                        ("Button", "An app for 503 pages", 320, 400, 815, 95), ("Button", "django-503", 410, 420, 90, 20)))
+    at = {name: next(x for x in lines if name in x) for name in ("framework", "Django", "503 pages", "django-503")}
+    assert [len(x) - len(x.lstrip()) for x in at.values()] == [2, 4, 2, 4]
+
+
+def test_only_a_dimmed_page_is_hidden_behind_its_box():
+    obs = _page(("Button", "Search", 40, 200, 90, 20), ("TextLabel", "Product added", 420, 420, 90, 14), ("Button", "OK", 700, 480, 40, 20))
+    box = {"id": "dialog@1", "kind": "Dialog", "label": None, "bounds": {"x": 410, "y": 400, "width": 350, "height": 130}}
+    for e in obs["elements"][1:]:
+        e["region"] = "dialog@1"
+    dimmed, plain = (select_and_format_scene({**obs, "regions": [{**box, "dims_page": d}]})[1] for d in (True, False))
+    assert '"OK"' in dimmed and '"Search"' not in dimmed and "blocked behind" in dimmed
+    assert plain.index('"OK"') < plain.index('"Search"') and "blocked behind" not in plain
+
+
+def test_a_web_page_has_no_made_up_text_box():
+    page, address = ("Button", "Go", 40, 300, 60, 20), ("TextLabel", "www.example.org/form", 260, 58, 200, 16)
+    assert "document body" in select_and_format_scene(_page(page))[1]
+    assert "document body" not in select_and_format_scene(_page(page, address))[1]

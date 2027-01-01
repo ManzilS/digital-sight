@@ -3000,4 +3000,45 @@ From the failed runs of the night, each seen on two or more sites or not tied to
 - **Change:** 200 characters are kept in both places, and what is cut says so; a text looked for by scrolling counts per page; a step that is refused by now is asked for once more with the sentence at the end, then once without its line, before it
   counts as blocked. Agent only; Cue has the two longer texts.
 - Known and not changed: several presses of "Add to cart" that a task needs (3 books) still count as repeats; a value box that the eye takes for a Dropdown cannot be typed into (the hand refuses).
+- Result live (311acea, Gemma 4 12B on this PC, picture + list, one pass): acts2 7/11 (4 with E136), acts3
+  6/11 (6), acts 6/12 (4): together **19/34** (14/34); jobs 11/12 (10/12). One pass each, so part of it can be
+  luck. The camping task still fails with Gemma (0/1, 40 steps used). Mistral was not measured on it: NanoGPT's
+  weekly limit was reached before its two tries began, and they count as no result.
+
+### E138 - The list by areas and cards: tidier, no better (list)
+
+- **Why:** the list is sorted by height across the whole page, so a menu at the side and the results beside it come mixed line by line. On PyPI the search box and the project are both `Button "Django"`, nine lines apart, and Gemma clicked the box four times.
+- **Tried** (`split_areas`, `_into_cards` in `scene_text.py`): two areas are parted by an empty strip with four lines or more on each side whose lines do not stand at the same heights more often than by chance (so tables and forms stay whole); what lies in a
+  card is listed under it. Positions only. Looked at on 48 sites: menus, articles, adverts and a login form beside a contact form come apart as a person would mark them; maps and pages full of adverts do not.
+- **How it was tested, a new way:** moments from Mistral's finished runs where its step changed the screen, 147 on 37 sites. The same moment is given to Gemma 4 12B (NanoGPT, list only, no picture) with the old and the new list; counted is whether its first
+  step is Mistral's. About 8 minutes for both, nothing on the screen moves.
+- **Result: 80 of 147 with the old list, 77 with the new one** (4 better, 7 worse). No gain. It stays in the code, off (`SIGHT_AREAS=on`), since areas may be of use for the memory of fixed parts.
+- Also dropped: captions for number boxes from the words of a checkbox or list beside them. 14 changes on 7 sites, several wrong (the height got "Male", red and blue got "Green").
+
+### E139 - A box in front of a dimmed page is seen; no made-up text box on web pages (eye, list)
+
+- **Found in the 67 moments of E138 where Gemma did something else than Mistral:** in about 13 the step was "OK" or "Close" on something in front of the page. The list named no dialog in any of them. The eye's rule for dimmed pages took the box around *all* elements for
+  the dialog, so it could only work when nothing behind was readable.
+- **Worth it?** Six such moments with the box marked by hand: Gemma (list only) right in **5 of 6, before 0 of 6**. Ministral 14B, which also got the picture, clicked the OK of message boxes either way (4 of 4).
+- **Change (eye, `front.rs`):** an even-coloured card with edges on three sides or more, and nothing around it nearly as bright as the brightest thing in it. A card of several bands and a card in a frame are followed outwards; what is small, close and not dimmed
+  ("Close" over an advert) belongs to it. 4 ms. On 3,574 kept frames: message boxes on 4 sites, the survey on nps.gov, the search box of arXiv, adverts over the page; every hit that was looked at (one of each kind, 21 kinds) was a real one.
+- **Found on the way:** the older rule took pieces of maps, a shop's banner and product pictures for dialogs (22 frames on 4 sites), and the list then left out the rest of the page as "blocked". Only a dimmed page hides what is behind now (`dims_page`);
+  a box without that is listed first and hides nothing. Not checked on Windows' own message boxes, where the page behind is not dimmed.
+- **The made-up `(document body)` text box**, meant for Notepad, is not listed on web pages any more. Text typed into it was lost on the map, the to-do list, nps.gov and a form, with "Done" as the answer; only PubChem, which puts the caret into its search by
+  itself, got it. Offline 3 better, 2 worse.
+- Offline with picture + list (Gemma 4 12B on this PC, 17 moments with something in front of a dimmed page): the step went to what is in front in 12 as it was, 13 with the box marked. **With the picture there is next to no gain**; the 5 of 6
+  above were without it. 3 better, 2 worse: in both it wrote "OK" with a number that is not in the list (58 of 5). Such numbers are rare (33 of 1,559 clicks of Gemma; the name alone would settle 3), so nothing was built for it.
+- Result live: not measured yet.
+
+### E140 - Click and text are one step; what is on the screen is not scrolled to; the words of a box are kept (agent, Cue)
+
+- **Found by reading the five acts3 failures of the E137 round and then counting in all runs kept by the debug screen** (about 350, three models):
+  1. *A click on a box and then text without a place.* About 110 such replies. In 54 the text was never sent or hit a name that had changed, on more than ten sites, 11 of them Mistral's: the box had the caret already, so the click "did nothing" and the batch stopped. What
+     got through was written behind the old text ("CarrotCauliflower").
+  2. *"Scroll to X" although X is on the screen:* 213 times in 68 of Gemma's runs, 6 in Mistral's. It sees the caption "Width" and looks for its box further down; the answer "nothing was scrolled" counted as done. Up to five in a row.
+  3. *"Report what the message says":* Gemma read "Message received!", clicked OK, and then looked for the message for 15 steps.
+- **Change:** (1) both become one step, text for that box, which replaces what stood in it; not for buttons that send or save, lists and icons. (2) Such a scroll is not carried out: the model is asked once more, with the number of what it looks for and of the box beside
+  or under it; if it insists, the page is scrolled on. (3) What a box in front of a dimmed page says (E139) goes into "Done so far". (1) and (3) in Cue too.
+- Offline, picture + list (Gemma 4 12B on this PC), 26 moments of "Scroll to X" with X on the screen, with the new sentence: 20 do something else (9 click, 7 scroll on, 3 done, 1 type), 6 ask for the same again. Another step is not yet a right one:
+  some of the clicks and the early "done" were not checked.
 - Result live: not measured yet.

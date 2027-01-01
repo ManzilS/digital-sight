@@ -465,6 +465,7 @@ class GoalRunner:
             last = "none yet"
             prev_obs = None
             seen_last: list[dict[str, Any]] = []
+            box_said = ""
             use_schema = True
             no_think = "qwen3" in model_key.lower()
 
@@ -509,6 +510,10 @@ class GoalRunner:
                     last += shortcuts.came_later(seen_last, els)
                 seen_last = els
                 tracker.observe_after_step(curr_fp)
+                said = shortcuts.box_in_front(obs, els) if short else ""
+                if said and said != box_said:
+                    history.append(f"a box came up in front: {said!r}")
+                box_said = said
                 abort_msg = tracker.should_abort()
                 if abort_msg:
                     final_status = "error"
@@ -593,6 +598,8 @@ class GoalRunner:
                     continue
 
                 batch = strip_premature_done(shortcuts.as_meant(reply.get("actions") or []), els)
+                if short:
+                    batch = shortcuts.into_the_box(batch, els)
                 answer = (reply.get("thought") or "")[:4000]  # whole: with "done" it is what the user gets
                 thought = answer[:240]
                 thoughts.append(thought)

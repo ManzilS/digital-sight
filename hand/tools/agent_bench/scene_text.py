@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections import Counter
 from typing import Any
@@ -306,6 +307,86 @@ def _has_body_textbox(els: list[dict[str, Any]], body_bounds: dict[str, float]) 
     return False
 
 
+Item = tuple[tuple[float, float, float, float], str, Any]  # left, top, right, bottom; kind; what it is
+
+GUTTER = 12.0  # an empty strip this wide parts two areas
+
+
+def _lines_of(items: list[Item]) -> list[float]:
+    """The heights at which something stands, one for each line."""
+    out: list[float] = []
+    boxes = [e["bounds"] for _, kind, it in items for e in (it[1] if kind == "group" else [it])]
+    for y in sorted(b["y"] + b["height"] / 2 for b in boxes):
+        if not out or y - out[-1] > 6:
+            out.append(y)
+    return out
+
+
+def _line_up(left: list[Item], right: list[Item]) -> float:
+    """How far the lines of two neighbours stand at the same heights, as in a table, a form or a row of cards: 1 always, 0 no more often
+    than by chance. Beside a long menu every line has a neighbour at its height, which says nothing."""
+    a, b = _lines_of(left), _lines_of(right)
+    out = 0.0
+    for one, other in ((a, b), (b, a)):
+        met = sum(any(abs(y - z) <= 5 for z in other) for y in one) / len(one)
+        chance = min(0.9, 11.0 * len(other) / max(1.0, max(a + b) - min(a + b)))
+        out = max(out, (met - chance) / (1 - chance))
+    return out
+
+
+def split_areas(items: list[Item], depth: int = 0) -> list[tuple[tuple[float, float] | None, list[Item]]]:
+    """Parts of a page that are read one after the other: (from, to) across for a side area, None for what runs over the whole width.
+    Read by height alone, a menu at the side and the list beside it come mixed line by line (E138). Two areas are parted by an empty
+    strip from top to bottom with four lines or more on either side that do not line up."""
+    best: tuple[float, float, float, float] | None = None
+    for strip in sorted({i[0][2] for i in items}) if depth < 4 and len(items) >= 8 else ():
+        across = sorted((i[0][1], i[0][3]) for i in items if i[0][0] < strip + GUTTER and i[0][2] > strip)
+        top = min(i[0][1] for i in items)
+        runs, at = [], top - 1
+        for y0, y1 in [*across, (max(i[0][3] for i in items) + 1, 0.0)]:
+            runs.append((at, y0))
+            at = max(at, y1)
+        for y0, y1 in runs:
+            if y1 - y0 < 160 or best and y1 - y0 <= best[0]:
+                continue
+            inside = [i for i in items if i[0][1] >= y0 - 2 and i[0][3] <= y1 + 2]
+            left, right = [i for i in inside if i[0][2] <= strip], [i for i in inside if i[0][0] >= strip]
+            if min(len(_lines_of(left)), len(_lines_of(right))) < 4:
+                continue
+            together = _line_up(left, right)
+            worth = (y1 - y0) * (1 - max(0.0, together))
+            if together < 0.45 and (best is None or worth > best[0] + 8):
+                best = (worth, strip, y0, y1)
+    if best is None:
+        return [(None, items)]
+    _, strip, y0, y1 = best
+    inside = [i for i in items if i[0][1] >= y0 - 2 and i[0][3] <= y1 + 2]
+    rest = [i for i in items if i not in inside]
+    above, below = [i for i in rest if i[0][1] < y0], [i for i in rest if i[0][1] >= y0]
+    out = split_areas(above, depth + 1) if above else []
+    for side in ([i for i in inside if i[0][2] <= strip], [i for i in inside if i[0][2] > strip]):
+        for span, part in split_areas(side, depth + 1):
+            out.append((span or (min(i[0][0] for i in side), max(i[0][2] for i in side)), part))
+    return out + (split_areas(below, depth + 1) if below else [])
+
+
+def _into_cards(items: list[Item]) -> tuple[list[Item], dict[int, list[Item]]]:
+    """Cards, and by id() of a card's element what lies inside it, so that a card and its parts stay together."""
+    cards = [i for i in items if i[1] == "el" and not i[2].get("_synthetic") and i[0][2] - i[0][0] >= 120 and 60 <= i[0][3] - i[0][1] <= 420]
+    size = {id(c): (c[0][2] - c[0][0]) * (c[0][3] - c[0][1]) for c in cards}
+    held: dict[int, list[Item]] = {}
+    top: list[Item] = []
+    for i in items:
+        x0, y0, x1, y1 = i[0]
+        mine = [c for c in cards if c is not i and c[0][0] - 4 <= x0 and x1 <= c[0][2] + 4 and c[0][1] - 4 <= y0 and y1 <= c[0][3] + 4
+                and (x1 - x0) * (y1 - y0) < size[id(c)] * 0.7]
+        if mine:
+            held.setdefault(id(min(mine, key=lambda c: size[id(c)])[2]), []).append(i)
+        else:
+            top.append(i)
+    return top, held
+
+
 def _emit_grouped_elements(
     els: list[dict[str, Any]],
     group_map: dict[str, dict[str, Any]],
@@ -313,6 +394,7 @@ def _emit_grouped_elements(
     ordered_out: list[dict[str, Any]],
     lines_out: list[str],
     include_coords: bool = False,
+    by_areas: bool = False,
 ) -> None:
     if not els or len(ordered_out) >= MAX_ELEMENTS:
         return
@@ -327,35 +409,52 @@ def _emit_grouped_elements(
 
     # Interleave groups and ungrouped elements strictly in top-to-bottom reading order
     # so form field labels stay right above their inputs and section headers stay above their rows.
-    items: list[tuple[tuple[int, float], str, Any]] = []
-    for gid, members in grouped.items():
-        gb = group_map[gid]["bounds"]
-        items.append(((round(float(gb["y"]) / 12.0), float(gb["x"])), "group", (gid, members)))
-    for el in ungrouped:
-        items.append((_reading_key(el), "el", el))
-    items.sort(key=lambda it: it[0])
+    def box(b: dict[str, Any]) -> tuple[float, float, float, float]:
+        return float(b["x"]), float(b["y"]), float(b["x"]) + float(b["width"]), float(b["y"]) + float(b["height"])
 
-    for _, kind, payload in items:
-        if len(ordered_out) >= MAX_ELEMENTS:
-            break
-        if kind == "group":
-            gid, members = payload
-            g = group_map[gid]
-            g_kind = g.get("kind") or "Group"
-            g_label = (g.get("label") or "").strip()
-            g_hdr = f'[{g_kind} "{g_label}"]' if g_label else f"[{g_kind}]"
-            lines_out.append(f"{indent}{g_hdr}")
-            # Table cells read left to right even when a two-line cell starts higher.
-            order = (lambda e: float(e["bounds"]["x"])) if g_kind == "TableRow" else _reading_key
-            for el in sorted(members, key=order):
-                if len(ordered_out) >= MAX_ELEMENTS:
-                    break
-                ordered_out.append(el)
-                lines_out.append(f"{indent}  {_format_element_line(len(ordered_out), el, include_coords)}")
-        else:
-            el = payload
-            ordered_out.append(el)
-            lines_out.append(f"{indent}{_format_element_line(len(ordered_out), el, include_coords)}")
+    items: list[Item] = [(box(group_map[gid]["bounds"]), "group", (gid, members)) for gid, members in grouped.items()]
+    items += [(box(el["bounds"]), "el", el) for el in ungrouped]
+    items.sort(key=lambda i: (round(i[0][1] / 12.0), i[0][0], i[0][1]))
+
+    def emit(items: list[Item], held: dict[int, list[Item]], indent: str) -> None:
+        for _, kind, payload in items:
+            if len(ordered_out) >= MAX_ELEMENTS:
+                break
+            if kind == "group":
+                gid, members = payload
+                g = group_map[gid]
+                g_kind = g.get("kind") or "Group"
+                g_label = (g.get("label") or "").strip()
+                g_hdr = f'[{g_kind} "{g_label}"]' if g_label else f"[{g_kind}]"
+                lines_out.append(f"{indent}{g_hdr}")
+                # Table cells read left to right even when a two-line cell starts higher.
+                order = (lambda e: float(e["bounds"]["x"])) if g_kind == "TableRow" else _reading_key
+                for el in sorted(members, key=order):
+                    if len(ordered_out) >= MAX_ELEMENTS:
+                        break
+                    ordered_out.append(el)
+                    lines_out.append(f"{indent}  {_format_element_line(len(ordered_out), el, include_coords)}")
+            else:
+                ordered_out.append(payload)
+                lines_out.append(f"{indent}{_format_element_line(len(ordered_out), payload, include_coords)}")
+                emit(held.get(id(payload), []), held, indent + "  ")
+
+    if not by_areas:
+        emit(items, {}, indent)
+        return
+    whole = [i for i in items if i[1] == "el" and i[2].get("_synthetic")]
+    top, held = _into_cards([i for i in items if i not in whole])
+    emit(whole, {}, indent)
+    parts = split_areas(top)
+    left, right = min((i[0][0] for i in items), default=0.0), max((i[0][2] for i in items), default=0.0)
+    for span, part in parts:
+        if span is None:
+            emit(part, held, indent)
+            continue
+        middle = ((span[0] + span[1]) / 2 - left) / max(1.0, right - left)
+        name = "left" if middle < 0.36 else "right" if middle > 0.64 else "middle"
+        lines_out.append(f"{indent}[Area {name}]")
+        emit(part, held, indent + "  ")
 
 
 _URL_RE = re.compile(
@@ -593,8 +692,11 @@ def select_and_format_scene(
     clip_rect: tuple[int, int, int, int] | None = None,
     include_coords: bool = False,
     mask_behind_modal: bool = True,
+    by_areas: bool | None = None,
 ) -> tuple[list[dict[str, Any]], str]:
     """Select relevant UI elements and format a hierarchical scene description."""
+    if by_areas is None:
+        by_areas = os.environ.get("SIGHT_AREAS", "").strip().lower() in ("on", "1", "true")
     kept_raw = [
         e for e in obs.get("elements", [])
         if _include_element(e) and _in_clip(e, clip_rect)
@@ -666,7 +768,8 @@ def select_and_format_scene(
 
     if win_bounds is not None:
         body_bounds = _body_bounds_for_window(win_bounds)
-        if not _has_body_textbox(kept, body_bounds):
+        # Meant for editors like Notepad. On a web page it is a box that is not there: what was typed into it was lost on four sites of five (E139).
+        if not _has_body_textbox(kept, body_bounds) and not infer_visual_context(obs)["site"]:
             synth: dict[str, Any] = {
                 "id": None,
                 "role": "TextBox",
@@ -720,7 +823,8 @@ def select_and_format_scene(
             hdr = f'[Dialog / Popup "{rlabel}"]' if rlabel else "[Dialog / Popup]"
             lines.append(hdr)
             _emit_grouped_elements(members, group_map, "  ", ordered, lines, include_coords)
-            if rlabel.lower() != "menu" and len(members) >= 2:
+            # Only a dimmed page hides what is behind. Pieces of maps and banners of shops were taken for dialogs, and the page was gone (E139).
+            if reg.get("dims_page") and len(members) >= 2:
                 active_modal = True
         elif rkind == "Window":
             hdr = f'[Window "{rlabel}"]' if rlabel else "[Window]"
@@ -732,7 +836,7 @@ def select_and_format_scene(
             for band in WINDOW_BANDS:
                 if by_band[band] and len(ordered) < MAX_ELEMENTS:
                     lines.append(f"  {band}")
-                    _emit_grouped_elements(by_band[band], group_map, "    ", ordered, lines, include_coords)
+                    _emit_grouped_elements(by_band[band], group_map, "    ", ordered, lines, include_coords, by_areas and band == WINDOW_BANDS[2])
         else:
             hdr = f'[{rkind} "{rlabel}"]' if rlabel else f"[{rkind}]"
             lines.append(hdr)
@@ -749,7 +853,7 @@ def select_and_format_scene(
             for band in WINDOW_BANDS:
                 if by_band[band] and len(ordered) < MAX_ELEMENTS:
                     lines.append(band)
-                    _emit_grouped_elements(by_band[band], group_map, "  ", ordered, lines, include_coords)
+                    _emit_grouped_elements(by_band[band], group_map, "  ", ordered, lines, include_coords, by_areas and band == WINDOW_BANDS[2])
         else:
             lines.append("[Outside / Desktop]")
             _emit_grouped_elements(remaining, group_map, "  ", ordered, lines, include_coords)

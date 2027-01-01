@@ -332,6 +332,7 @@ pub fn window(id: &str, x: f32, y: f32, w: f32, h: f32) -> Region {
         kind: RegionKind::Window,
         label: None,
         bounds: BoundingBox::new(x, y, w, h).unwrap(),
+        dims_page: false,
     }
 }
 

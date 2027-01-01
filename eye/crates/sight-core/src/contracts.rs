@@ -414,6 +414,9 @@ pub struct Region {
     #[serde(default)]
     pub label: Option<String>,
     pub bounds: BoundingBox,
+    /// A dialog with the page dimmed behind it: nothing outside it can be reached until it is answered.
+    #[serde(default)]
+    pub dims_page: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

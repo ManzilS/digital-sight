@@ -74,6 +74,75 @@ def as_meant(actions: list) -> list:
     return out
 
 
+_PRESSED = re.compile(r"\b(submit|send|save|add|buy|order|pay|delete|remove|checkout|check out|confirm|accept|log ?in|sign ?(in|up)|ok|close|cancel)\b", re.I)
+
+
+def into_the_box(actions: list, els: list[dict]) -> list:
+    """A click on a box and then text without a place are one step: text for that box (E140). As two, the click on a box that had the caret
+    already "did nothing", the rest was not sent, and the text was lost: in 54 of about 110 such replies, on more than ten sites, Mistral's
+    among them. What got through was written behind the old text ("CarrotCauliflower")."""
+    out: list = []
+    for item in actions:
+        before = out[-1] if out and isinstance(out[-1], dict) else {}
+        n = before.get("element")
+        if isinstance(item, dict) and item.get("action") == "type" and item.get("text") and before.get("action") == "click" and item.get("element") in (None, n):
+            el = els[n - 1] if isinstance(n, int) and 1 <= n <= len(els) else {}
+            if el.get("role") in ("TextBox", "Button", "TextLabel", "Place") and not _PRESSED.search(el.get("label") or "") and not before.get("_refuse"):
+                out[-1] = {**item, "element": n}
+                continue
+        out.append(item)
+    return out
+
+
+def in_sight(actions: list, els: list[dict]) -> int:
+    """The number of what a reply wants to scroll to although it is on the screen, or 0. Gemma did that 213 times in 68 runs: it sees the
+    caption "Width", looks for its box further down, and hears that nothing was scrolled (E140)."""
+    first = actions[0] if len(actions) == 1 and isinstance(actions[0], dict) else {}
+    if first.get("action") != "scroll" or not first.get("text"):
+        return 0
+    label = _shows(str(first["text"]), els)
+    return next((i for i, e in enumerate(els, 1) if e.get("label") == label and not e.get("_synthetic")), 0) if label else 0
+
+
+def box_of(n: int, els: list[dict]) -> int:
+    """The number of the box that the caption `n` stands beside or over, or 0."""
+    c = els[n - 1]["bounds"]
+    right, low, mid = c["x"] + c["width"], c["y"] + c["height"], c["y"] + c["height"] / 2
+    near = []
+    for i, e in enumerate(els, 1):
+        b = e["bounds"]
+        role = "Button" if e.get("role") == "Icon" and re.fullmatch(r"\W*\d[\d.,]*\W*", e.get("label") or "") else e.get("role")  # a small number box
+        if i == n or e.get("_synthetic") or role not in ("TextBox", "Dropdown", "Button") or b["width"] < 30 or not 14 <= b["height"] <= (240 if role == "TextBox" else 90):
+            continue
+        if role == "Button" and re.search(r"[^\W\d_]{3}", e.get("label") or ""):
+            continue  # a button with words on it is no box
+        if b["y"] <= mid <= b["y"] + b["height"] and -6 <= b["x"] - right <= 260:
+            near.append((b["x"] - right, i))
+        elif -4 <= b["y"] - low <= 40 and b["x"] - 20 <= c["x"] <= b["x"] + b["width"]:
+            near.append((b["y"] - low + 20, i))
+    return min(near)[1] if near else 0
+
+
+def already_there(prompt: str, text: str, n: int, els: list[dict]) -> str:
+    """The request again, for a model that wants to scroll to what it has in front of it."""
+    box = 0 if els[n - 1].get("role") == "TextBox" else box_of(n, els)
+    return prompt + (f"\n\nNo scrolling is needed: [{n}] {els[n - 1]['label'][:80]!r} is on the screen now. "
+                     + (f'The box that belongs to it is [{box}]: use "type" with element {box} to fill it. ' if box else "")
+                     + f'Use what is on the screen. Only if you mean another {text[:60]!r} further down, use "scroll" with "amount" and no text.')
+
+
+def box_in_front(obs: dict, els: list[dict]) -> str:
+    """What a box in front of a dimmed page says. It is gone once it was answered, and a model that was asked to report its words looked
+    for them for 15 steps (E140)."""
+    ids = {r["id"] for r in obs.get("regions") or [] if r.get("dims_page")}
+    words: list[str] = []
+    for e in els:
+        label = " ".join((e.get("label") or "").split())
+        if e.get("region") in ids and e.get("role") != "Icon" and len(_plain(label)) > 2 and not any(label in w for w in words):
+            words = [w for w in words if w not in label] + [label]
+    return " / ".join(words)[:200]
+
+
 def says_the_same(actions: list, before: list | None) -> bool:
     """Whether a reply is the last one over again. Not "done" (said twice after a second look) nor scrolling on without a goal."""
     kinds = {a.get("action") for a in actions if isinstance(a, dict) and not (a.get("action") == "scroll" and not a.get("text"))}

@@ -116,8 +116,17 @@ pub fn find_regions(
         }
     }
 
+    // 0. A card in front of a page that is dimmed but still readable (E139).
+    let front = crate::front::find_front_card(frame, elements);
+    if let Some(card) = front {
+        push_in_front(&mut regions, elements, card);
+    }
+
     // 1. Dialogs / Popups from medium Container elements with >= 3 border seams and >= 2 enclosed elements.
-    for el in elements.iter().filter(|e| e.role == ElementRole::Container) {
+    for el in elements
+        .iter()
+        .filter(|e| front.is_none() && e.role == ElementRole::Container)
+    {
         let b = el.bounds;
         if b.width >= 140.0
             && b.width <= fw * 0.72
@@ -147,8 +156,7 @@ pub fn find_regions(
 
     // 2. Scrim-backed dialogs: dark/low-contrast outer border ring (48px inset) + brighter/uniform interior card.
     if let Some(dialog_box) = detect_scrim_dialog(frame, elements, &regions) {
-        let label = dialog_title(elements, dialog_box);
-        push(&mut regions, RegionKind::Dialog, label, dialog_box);
+        push_in_front(&mut regions, elements, dialog_box);
     }
 
     // 3. Open Context / Dropdown Menus: Column of >= 3 compact items (width <= 360) with uniform interior + >= 3 seams.
@@ -192,7 +200,20 @@ fn push(regions: &mut Vec<Region>, kind: RegionKind, label: Option<String>, boun
         kind,
         label,
         bounds,
+        dims_page: false,
     });
+}
+
+fn push_in_front(regions: &mut Vec<Region>, elements: &[UiElement], card: BoundingBox) {
+    push(
+        regions,
+        RegionKind::Dialog,
+        dialog_title(elements, card),
+        card,
+    );
+    if let Some(r) = regions.last_mut() {
+        r.dims_page = r.kind == RegionKind::Dialog;
+    }
 }
 
 fn diff(a: [u8; 4], b: [u8; 4]) -> i32 {

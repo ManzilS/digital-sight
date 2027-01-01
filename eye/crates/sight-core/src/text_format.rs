@@ -441,12 +441,14 @@ mod tests {
                     kind: RegionKind::Window,
                     label: Some("Editor".to_string()),
                     bounds: BoundingBox::new(0.0, 0.0, 800.0, 600.0).unwrap(),
+                    dims_page: false,
                 },
                 Region {
                     id: "dialog@200,120".to_string(),
                     kind: RegionKind::Dialog,
                     label: Some("Sign In".to_string()),
                     bounds: BoundingBox::new(200.0, 120.0, 300.0, 200.0).unwrap(),
+                    dims_page: false,
                 },
             ],
         };

@@ -94,3 +94,10 @@ def test_a_step_that_is_refused_by_now_is_asked_for_again_first_told_then_withou
     assert told and '[1] Button "Accept all cookies"' in told[0]
     assert without and '[1] Button "Accept all cookies"' not in without[0]
     assert sent[-1]["keys"] == "tab" and not [a for a in out["actions"] if a["action"] == "blocked"]
+
+
+def test_scrolling_to_what_is_on_the_screen_is_asked_about_and_then_goes_further(monkeypatch):
+    look = act("scroll", text="Accept all cookies")
+    _, sent, asked = run(monkeypatch, [look, look, act("done"), {"values": [], "fault": ""}])
+    assert "No scrolling is needed: [1]" in asked[1]["messages"][1]["content"]
+    assert len(sent) == 1 and sent[0]["do"] == "scroll"

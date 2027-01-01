@@ -331,3 +331,30 @@ def test_a_refused_step_is_named_at_the_end_of_the_request():
     assert '"180"' not in without and '[31] Button "Calculate"' in without
     assert '"Fees" was looked for' in sc.something_else(page, [{"action": "scroll", "text": "Fees"}])
     assert sc.something_else(page, click * 2).endswith("Do something else.")
+
+
+def test_a_click_on_a_box_and_text_after_it_are_one_step():
+    page = [el("Button", "Search for Vegetables", 100), el("Button", "Submit", 200), el("Dropdown", "Width", 300), el("Icon", "Search", 400)]
+    click, text = {"action": "click", "element": 1}, {"action": "type", "element": None, "text": "Carrot"}
+    assert sc.into_the_box([click, text, {"action": "key", "keys": "enter"}], page) == [{**text, "element": 1}, {"action": "key", "keys": "enter"}]
+    assert sc.into_the_box([click, {**text, "element": 1}], page) == [{**text, "element": 1}]
+    for same in ([click, {**text, "element": 2}], [{**click, "element": 2}, text], [{**click, "element": 3}, text], [{**click, "element": 4}, text]):
+        assert sc.into_the_box(same, page) == same
+
+
+def test_what_is_looked_for_is_named_with_its_box_when_it_is_on_the_screen():
+    def at(role, label, x, y, w, h=24):
+        return {"role": role, "label": label, "bounds": {"x": x, "y": y, "width": w, "height": h}}
+    page = [ADDRESS, at("TextLabel", "Width", 60, 300, 50), at("TextBox", "", 130, 298, 120, 30), at("Button", "Calculate", 130, 360, 120), at("TextLabel", "Length", 60, 420, 60),
+            at("Button", "0", 58, 448, 150, 30)]
+    look = [{"action": "scroll", "text": "width", "amount": -5}]
+    assert sc.in_sight(look, page) == 2 and sc.box_of(2, page) == 3 and sc.box_of(5, page) == 6
+    assert '"type" with element 3' in sc.already_there("Screen:", "width", 2, page)
+    assert not sc.in_sight([{"action": "scroll", "text": "Men Tshirt"}], page) and not sc.in_sight([{"action": "scroll", "amount": -5}], page)
+
+
+def test_the_words_of_a_box_in_front_are_kept():
+    obs = {"regions": [{"id": "dialog@1", "dims_page": True}, {"id": "dialog@2"}]}
+    page = [{**el("TextLabel", "Message received!", 400), "region": "dialog@1"}, {**el("Button", "OK", 440), "region": "dialog@1"},
+            {**el("TextLabel", "Dresden", 600), "region": "dialog@2"}, el("TextLabel", "Name", 100)]
+    assert sc.box_in_front(obs, page) == "Message received!"

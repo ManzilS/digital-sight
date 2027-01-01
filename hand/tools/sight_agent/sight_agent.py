@@ -934,6 +934,7 @@ def run_goal(
     last = "none yet"
     prev_obs = None
     seen_last: list[dict] = []
+    box_said = ""
     prev_fp = ""
     actions_log: list[dict] = []
     replies_at: dict[str, int] = {}
@@ -992,6 +993,10 @@ def run_goal(
                 break
             curr_fp = screen_fingerprint(formatted)
             tracker.observe_after_step(curr_fp)
+            said = shortcuts.box_in_front(obs, els) if short else ""
+            if said and said != box_said:
+                history.append(f"a box came up in front: {said!r}")
+            box_said = said
             abort_msg = tracker.should_abort()
             if abort_msg:
                 final_status = "stuck"
@@ -1077,15 +1082,22 @@ def run_goal(
                 todo = strip_premature_done(said, els)
                 if points:
                     todo = pointing.resolve(todo, els, found, obs, goal)
+                if short:
+                    todo = shortcuts.into_the_box(todo, els)
                 ends = all(item.get("action") in ("done", "give_up") for item in todo)
                 return todo, "" if ends else batch_signature(todo, els)
 
             batch, sig = planned(said_before)
             for leave_out in (False, True) if short else ():  # a step that is refused anyway: asked for another one first (E137)
-                if not tracker.is_exhausted(sig)[0]:
+                there = 0 if leave_out else shortcuts.in_sight(batch, els)
+                if there:
+                    print(f"  [step {step}] IN SIGHT ALREADY: [{there}] {els[there - 1]['label'][:60]!r}", flush=True)
+                    instead = shortcuts.already_there(user_prompt, str(batch[0]["text"]), there, els)
+                elif tracker.is_exhausted(sig)[0]:
+                    print(f"  [step {step}] ASKED FOR ANOTHER STEP{' without it in the list' if leave_out else ''}: {sig[:120]}", flush=True)
+                    instead = shortcuts.something_else(user_prompt, said_before, leave_out)
+                else:
                     break
-                print(f"  [step {step}] ASKED FOR ANOTHER STEP{' without it in the list' if leave_out else ''}: {sig[:120]}", flush=True)
-                instead = shortcuts.something_else(user_prompt, said_before, leave_out)
                 asked = {**body, "messages": [body["messages"][0], {"role": "user", "content": with_picture(instead + (" /no_think" if no_think else ""), jpg)}]}
                 t0 = time.time()
                 h_status, h_resp = while_checking(lambda b=asked: llm.chat(b, timeout=600), check)
@@ -1096,6 +1108,9 @@ def run_goal(
                     said_before = shortcuts.as_meant(other["actions"])
                     shortcuts.remember(replies_at, curr_fp, said_before, step)
                     batch, sig = planned(said_before)
+            if short and shortcuts.in_sight(batch, els):  # it means another one further on
+                batch = [{**batch[0], "text": None}]
+                sig = batch_signature(batch, els)
             answer = (reply.get("thought") or "")[:LONGEST_ANSWER]  # whole: with "done" it is what the user gets
             thought = answer[:180]
             thoughts.append(thought)
