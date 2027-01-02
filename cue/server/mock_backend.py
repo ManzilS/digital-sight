@@ -801,6 +801,17 @@ class MockBackend:
         with self._lock:
             return copy.deepcopy(self._approvals)
 
+    def hand_answer(self, approval_id: str, approve: bool) -> tuple[int, Any]:
+        with self._lock:
+            found = next((a for a in self._approvals if a["approval_id"] == approval_id), None)
+            if not found:
+                return 404, {"error": "not_found", "detail": f"no pending approval {approval_id}"}
+            if approve:
+                found["approved"] = True
+            else:
+                self._approvals.remove(found)
+            return 200, {"id": approval_id, "approved": approve}
+
     def hand_audit(self, limit: int = 100) -> list[dict[str, Any]]:
         with self._lock:
             return list(reversed(self._audit_entries[-limit:]))

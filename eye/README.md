@@ -76,7 +76,7 @@ Decision Router (<32 KB Tiny MLP with hand-set weights + safety rules)
 - The stock OmniParser detector export doesn't load on DirectML and runs about 13x slower on CPU. Convert it once (needs `pip install onnx onnxconverter-common`), keep the original, and use the output as `models/ui_yolov8n.onnx`:
 
   ```sh
-  python tools/convert_detector.py models/ui_yolov8n.onnx models/ui_yolov8n.dml.onnx
+  python tools/convert_detector.py models/ui_yolov8n.original.onnx models/ui_yolov8n.onnx
   ```
 
   It clears an unsupported Reshape flag (no effect on this model's output) and stores the weights as fp16 (80 -> 40 MB). `/health` shows `detector_provider: "directml"` once it works.

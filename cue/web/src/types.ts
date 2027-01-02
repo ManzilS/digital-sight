@@ -33,6 +33,8 @@ export interface RunnerSummary {
   model?: string | null;
   error?: string | null;
   started_at?: string | null;
+  /** The gated step this run stands still for; only this one can be answered here. */
+  approval?: { id: string; detail: string } | null;
 }
 
 export interface SystemStatus {
@@ -174,6 +176,8 @@ export interface VisualMemoryEntry {
 export interface PendingApproval {
   approval_id?: string;
   id?: string;
+  summary?: string;
+  approved?: boolean;
   reason?: string;
   action?: string;
   target?: string;

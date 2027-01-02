@@ -14,6 +14,10 @@ use tower::ServiceExt;
 const TOKEN: &str = "test-token";
 
 fn app(token: Option<&str>) -> (Router, Arc<Approvals>) {
+    app_with(token, None)
+}
+
+fn app_with(token: Option<&str>, approval_token: Option<&str>) -> (Router, Arc<Approvals>) {
     let eye = one(vec![
         button("t1:1", "Compose", 10.0, 10.0),
         button("t1:8", "Send", 500.0, 10.0),
@@ -29,6 +33,7 @@ fn app(token: Option<&str>) -> (Router, Arc<Approvals>) {
         Arc::new(Mutex::new(hand)),
         Arc::clone(&approvals),
         token.map(String::from),
+        approval_token.map(String::from),
     );
     (router, approvals)
 }
@@ -228,4 +233,61 @@ async fn concurrent_steps_run_one_at_a_time() {
         "{:?}",
         start.elapsed()
     );
+}
+
+fn answer(id: &str, token: &str, approve: bool) -> Request<Body> {
+    req(Method::POST, &format!("/approvals/{id}"))
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(format!(r#"{{"approve":{approve}}}"#)))
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_over_http_needs_the_token_for_approvals() {
+    let (off, approvals) = app(Some(TOKEN));
+    let id = approvals.request("k", "click \"Buy\"");
+    for token in [TOKEN, "", "approver"] {
+        assert_eq!(
+            send(&off, answer(&id, token, true)).await.0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert!(!approvals.list()[0].approved);
+
+    let (on, approvals) = app_with(Some(TOKEN), Some("approver"));
+    let id = approvals.request("k", "click \"Buy\"");
+    assert_eq!(
+        send(&on, answer(&id, TOKEN, true)).await.0,
+        StatusCode::FORBIDDEN,
+        "the agent's own token must not be enough"
+    );
+    assert!(!approvals.list()[0].approved);
+    assert_eq!(
+        send(&on, answer("nope", "approver", true)).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        send(&on, answer(&id, "approver", true)).await.0,
+        StatusCode::OK
+    );
+    assert!(approvals.list()[0].approved);
+
+    let id = approvals.request("other", "click \"Delete\"");
+    assert_eq!(
+        send(&on, answer(&id, "approver", false)).await.0,
+        StatusCode::OK
+    );
+    assert!(approvals.list().iter().all(|p| p.id != id));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_token_for_approvals_cannot_act() {
+    let (app, _) = app_with(Some(TOKEN), Some("approver"));
+    let r = req(Method::POST, "/act")
+        .header(header::AUTHORIZATION, "Bearer approver")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"do":"key","keys":"tab"}"#))
+        .unwrap();
+    assert_eq!(send(&app, r).await.0, StatusCode::UNAUTHORIZED);
 }

@@ -1,0 +1,5 @@
+# What the Cue server needs to run. The agent itself and the command line need nothing but Python.
+#   python -m pip install -r requirements.txt
+fastapi>=0.136,<1
+uvicorn>=0.46,<1
+httpx>=0.28,<1

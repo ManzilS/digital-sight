@@ -1,30 +1,58 @@
 # Model files
 
 The eye's neural tier loads ONNX models from `eye/models/` (or the directory in `SIGHT_MODELS_DIR`).
-**They are not in git and are not distributed with this repository.** Without them the eye still
-works: it falls back to its built-in structural detector, glyph OCR and icon heuristics, which is
-what CI and the test suite run against. Accuracy on real screens is much better with the models.
+They are not in git. One command gets them and checks each file (from the top folder of the repository):
+
+```powershell
+.\setup-models.ps1                                   # the text models and our own detector
+.\setup-models.ps1 -Detector omniparser -Replace     # OmniParser instead: better, but AGPL-3.0
+```
+
+Without them the eye still works: it falls back to its built-in structural detector, glyph OCR and
+icon heuristics, which is what CI and the test suite run against. It finds much less that way.
+
+## Which detector
+
+The detector finds buttons, icons and fields. There are two, and **OmniParser is the better one**.
+Ours is the default because it comes without the AGPL: it was trained from RT-DETRv2-S (Apache-2.0)
+on labels read from the web pages themselves, no other detector took part.
+
+Share of the controls that the eye found and named rightly, against what the pages really contain
+(`hand/tools/eye_dom_eval/dom_eval.py`, January 1, 2027, the same pictures and text models for all three):
+
+| Detector | License | Size | 12 public web pages: found / named | Our test pages: found / named |
+|---|---|---:|---|---|
+| OmniParser v2.0 | AGPL-3.0 | 40 MB (fp16) | **90% / 84%** | **100% / 98%** |
+| ours | Apache-2.0 base | 80 MB (fp32) | 90% / 81% | 100% / 92% |
+| none | | | 66% / 57% | 89% / 72% |
+
+The 12 pages (411 controls) are on sites that our detector was not trained on. The eye's rules were tuned
+with OmniParser in place, and on the pages of both columns. In the older
+benchmark that asks for things by their written name (`eye/bench`, 34 cases) ours is *worse* than no
+detector: 65% found against 74%, and 9% wrong answers against 6% (OmniParser: 74% and 3%). All scores of
+the agent in this repository were measured with OmniParser; the agent has not been measured with ours.
 
 | File | What it is | Upstream | License |
 |---|---|---|---|
-| `ui_yolov8n.onnx` | Icon/control detector: OmniParser v2.0 `icon_detect` (a single-class YOLO; the ONNX metadata says Ultralytics YOLO11m, 20 M params) converted for DirectML with `tools/convert_detector.py` | [microsoft/OmniParser-v2.0](https://huggingface.co/microsoft/OmniParser-v2.0) | **AGPL-3.0** |
+| `ui_yolov8n.onnx` | The detector, whichever you use: ours (RT-DETRv2-S, Apache-2.0 base), or OmniParser v2.0 `icon_detect` (a single-class YOLO; the ONNX metadata says Ultralytics YOLO11m, 20 M params) converted for DirectML with `tools/convert_detector.py` | [microsoft/OmniParser-v2.0](https://huggingface.co/microsoft/OmniParser-v2.0) | OmniParser: **AGPL-3.0** |
 | `ppocr_det.onnx` | PP-OCRv4 text detector (DBNet, mobile) | [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) | Apache-2.0 |
 | `ppocr_rec.onnx` + `ppocr_keys.txt` | English text recognizer (CTC) and its character list | PaddleOCR PP-OCRv4, or your own from `tools/rec_train/` | Apache-2.0 (upstream) |
 | `icon_memory.json` | Icons taught at runtime (`POST /memory/teach`); created automatically | — | your data |
 
-## License warning: the detector is AGPL-3.0
+## License warning: OmniParser's detector is AGPL-3.0
 
 This repository is MIT. OmniParser's model card states that the `icon_detect` weights are
 distributed under AGPL-3.0 (they derive from Ultralytics YOLO). Do not commit, bundle or
 redistribute `ui_yolov8n.onnx` (or anything converted or distilled from it) with this project
 unless you are prepared to meet AGPL-3.0's terms. Users who download it themselves accept those
-terms for their own copy. A detector trained only on permissively licensed weights and data would
-remove this constraint; `tools/distill/` distils from this teacher, so its students inherit the
-same question.
+terms for their own copy. Our own detector does not have this constraint. `tools/distill/` distils from
+OmniParser, so the small students made there inherit the same question.
 
-## Getting the files
+## Getting the files by hand
 
-1. Detector: download `icon_detect/model.pt` from the OmniParser v2.0 model card above, export it
+`setup-models.ps1` does all of this.
+
+1. OmniParser's detector: download `icon_detect/model.pt` from the OmniParser v2.0 model card above, export it
    to ONNX (Ultralytics `YOLO("model.pt").export(format="onnx")`), save it as
    `eye/models/ui_yolov8n.original.onnx`, then convert it for DirectML:
 

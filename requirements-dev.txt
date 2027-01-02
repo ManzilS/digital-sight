@@ -1,9 +1,7 @@
-# Python dependencies for running the Cue server and every Python test in the repo.
+# For running every Python test in the repo, on top of what Cue needs.
 #   python -m pip install -r requirements-dev.txt
 #   python -m playwright install chromium   # for the held-out benchmark page tests
-fastapi>=0.136,<1
-uvicorn>=0.46,<1
-httpx>=0.28,<1
+-r requirements.txt
 pytest>=9,<10
 playwright>=1.59,<2
 ruff>=0.15,<1

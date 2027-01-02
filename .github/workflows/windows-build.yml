@@ -1,0 +1,47 @@
+# A ready-to-run folder for Windows, so that nobody needs Rust or Node.js to try it. Started by hand; the result is an
+# artifact of the run, not a release. Built here and not at home: Rust writes the build machine's paths into the programs.
+name: Windows build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            eye
+            hand
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cue/web/package-lock.json
+      - run: cargo build --release --locked -p sight-server
+        working-directory: eye
+      - run: cargo build --release --locked -p sight-hand
+        working-directory: hand
+      - run: npm ci && npm run build
+        working-directory: cue/web
+      - name: Put the folder together
+        shell: pwsh
+        run: |
+          $out = "digital-sight"
+          git archive --format=tar --prefix="$out/" HEAD cue eye/MODELS.md eye/README.md eye/tools hand/tools hand/docs LICENSE README.md THIRD_PARTY_NOTICES.md requirements.txt setup-models.ps1 start-cue.ps1 start-cue.bat | tar -x
+          New-Item -ItemType Directory -Force "$out/eye/target/release", "$out/hand/target/release", "$out/eye/models" | Out-Null
+          Copy-Item eye/target/release/sight-server.exe, eye/target/release/DirectML.dll "$out/eye/target/release"
+          Copy-Item hand/target/release/sight-hand.exe "$out/hand/target/release"
+          Copy-Item -Recurse cue/web/dist "$out/cue/web/dist"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digital-sight-windows
+          path: digital-sight

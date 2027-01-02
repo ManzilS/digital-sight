@@ -14,7 +14,7 @@ def setup_runner(tmp_path, monkeypatch, actions):
     element = {"id": "field", "label": "Search", "role": "TextBox",
                "bounds": {"x": 10, "y": 10, "width": 100, "height": 30}}
     obs = {"revision": {"epoch": 1, "sequence": 1}, "elements": [element]}
-    monkeypatch.setattr("cue.server.runner.select_and_format_scene", lambda *a, **k: ([element], "1 Search"))
+    monkeypatch.setattr("sight_agent.select_and_format_scene", lambda *a, **k: ([element], "1 Search"))
     hand = Mock()
     hand.health.return_value = (True, {"gate_mode": "strict"})
     hand.act.return_value = (200, {"status": "Done"})
@@ -108,6 +108,16 @@ def test_approval_wait_and_resume(tmp_path, monkeypatch, outcome):
         runner._thread.join(3)
 
 
+def test_an_allowed_step_that_shows_nothing_at_once_goes_back_to_the_model(tmp_path, monkeypatch):
+    runner, hand, llm, _ = setup_runner(tmp_path, monkeypatch, [{"actions": [{"action": "click", "element": 1}]}, DONE])
+    hand.act.side_effect = [(200, {"status": "NeedsUser", "approval_id": "a1"}), (200, {"status": "NoEffect", "detail": "nothing changed in time"})]
+    hand.approvals.return_value = (200, [{"id": "a1", "approved": True}])
+    rid = start(runner)
+    finish(runner)
+    assert runner.get_run(rid)["status"] == "done" and hand.act.call_count == 2
+    assert "nothing changed in time" in llm.chat_completions.call_args.args[0]["messages"][1]["content"]
+
+
 def test_stop_while_approval_remains_unapproved(tmp_path, monkeypatch):
     runner, hand, _, _ = setup_runner(tmp_path, monkeypatch, [
         {"actions": [{"action": "click", "element": 1}]}])
@@ -173,3 +183,57 @@ def test_a_wrong_finish_goes_back_to_the_model(tmp_path, monkeypatch):
     finish(runner)
     assert hand.act.call_count == 1 and runner.list_runs()[0]["status"] == "done"
     assert "The cart has 6 instead of 3." in llm.chat_completions.call_args_list[2].args[0]["messages"][1]["content"]
+
+
+def test_cue_runs_the_very_loop_of_the_command_line():
+    import sight_agent
+    from cue.server import runner
+    assert runner.run_steps is sight_agent.run_steps and sight_agent.run_goal.__module__ == runner.run_steps.__module__
+
+
+def test_with_pictures_on_the_model_gets_one_in_cue_too(tmp_path, monkeypatch):
+    monkeypatch.setenv("SIGHT_PICTURE", "on")
+    runner, _, llm, _ = setup_runner(tmp_path, monkeypatch, [DONE])
+    runner.eye.frame_jpg.return_value = (200, b"JPG", "image/jpeg")
+    start(runner)
+    finish(runner)
+    content = llm.chat_completions.call_args.args[0]["messages"][1]["content"]
+    assert [part["type"] for part in content] == ["text", "image_url"]
+
+
+@pytest.mark.parametrize("approve", [True, False])
+def test_a_person_answers_in_cue_and_only_for_the_step_that_waits(tmp_path, monkeypatch, approve):
+    runner, hand, _, _ = setup_runner(tmp_path, monkeypatch, [{"actions": [{"action": "click", "element": 1}]}, DONE])
+    hand.act.side_effect = [(200, {"status": "NeedsUser", "approval_id": "a1", "detail": "click Buy"}), (200, {"status": "Done"})]
+    pending = [{"id": "a1", "approved": False}, {"id": "other", "approved": False}]
+    hand.approvals.side_effect = lambda: (200, copy.deepcopy(pending))
+
+    def answer(aid, yes):
+        if yes:
+            pending[0]["approved"] = True
+        else:
+            pending.pop(0)
+        return 200, {"id": aid, "approved": yes}
+
+    hand.answer.side_effect = answer
+    assert runner.answer_approval("a1", True)[0] == 409  # no run waits
+    rid = start(runner)
+    for _ in range(200):
+        if runner.status_snapshot()["approval"]:
+            break
+        threading.Event().wait(0.01)
+    assert runner.status_snapshot()["approval"] == {"id": "a1", "detail": "click Buy"}
+    assert runner.answer_approval("other", True)[0] == 409 and not hand.answer.called
+    assert runner.answer_approval("a1", approve)[0] == 200
+    finish(runner)
+    assert runner.get_run(rid)["status"] == ("done" if approve else "error")
+    assert hand.act.call_count == (2 if approve else 1) and runner.status_snapshot()["approval"] is None
+
+
+def test_the_step_that_was_going_on_at_a_stop_is_in_the_history(tmp_path, monkeypatch):
+    runner, hand, _, _ = setup_runner(tmp_path, monkeypatch, [{"thought": "Go", "actions": [{"action": "key", "keys": "tab"}] * 2}])
+    hand.act.side_effect = lambda _req: (runner.stop(), (200, {"status": "Done"}))[1]
+    rid = start(runner)
+    finish(runner)
+    rec = runner.get_run(rid)
+    assert rec["status"] == "stopped" and hand.act.call_count == 1 and rec["steps"][0]["results"][0]["status"] == "Done"

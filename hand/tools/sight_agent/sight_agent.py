@@ -867,6 +867,67 @@ def while_checking(call, check, every: float = 0.1):
     return got["result"]
 
 
+class Services:
+    """What the loop needs from outside: the model, the eye and the hand, over HTTP. Cue has its own, with its stop button, its
+    pause and its approvals, and runs the same loop (`run_steps`), so that both always work the same way."""
+
+    def __init__(self, model_key: str, eye_url: str, hand_url: str, llm_url: str, session_id: str | None, eye_token: str | None, hand_token: str | None) -> None:
+        self.llm, self.model_id = resolve(model_key, llm_url)
+        self.llm.check_ready()
+        self.provider = self.llm.provider.name
+        self.eye_url, self.hand_url, self.eye_token, self.hand_token = eye_url.rstrip("/"), hand_url.rstrip("/"), eye_token, hand_token
+        self.session_id, self.created = session_id, False
+
+    def health(self) -> dict:
+        status, body = http_req("GET", f"{self.hand_url}/health", timeout=15)
+        if status != 200 or not isinstance(body, dict):
+            raise RuntimeError(f"sight-hand /health failed: HTTP {status} {body}")
+        return body
+
+    def open(self, window: str | None) -> None:
+        if self.session_id:
+            return
+        mode_payload = {"mode": "window", "target": window} if window else {"mode": "screen"}
+        status, body = http_req("POST", f"{self.eye_url}/sessions", mode_payload, token=self.eye_token)
+        if status not in (200, 201) or not isinstance(body, dict) or "id" not in body:
+            raise RuntimeError(f"failed to open eye session: HTTP {status} {body}")
+        self.session_id, self.created = body["id"], True
+
+    def observe(self) -> dict:
+        status, obs = http_req("GET", f"{self.eye_url}/sessions/{self.session_id}/observe", token=self.eye_token)
+        if status != 200 or not isinstance(obs, dict) or "revision" not in obs:
+            raise RuntimeError(f"eye observe failed: HTTP {status} {str(obs)[:200]}")
+        return obs
+
+    def peek(self, rev: dict | None) -> tuple[int, object]:
+        return http_req("GET", self.eye_url + shortcuts.still_path(self.session_id, rev), token=self.eye_token)
+
+    def picture(self) -> bytes:
+        req = urllib.request.Request(f"{self.eye_url}/sessions/{self.session_id}/frame.jpg", headers={"Authorization": f"Bearer {self.eye_token or ''}"})
+        with NO_PROXY_OPENER.open(req, timeout=10) as got:
+            return got.read()
+
+    def act(self, req: dict) -> dict:
+        got = http_req("POST", f"{self.hand_url}/act", req, token=self.hand_token)[1]
+        return got if isinstance(got, dict) else {"status": "Error", "detail": str(got)}
+
+    def chat(self, body: dict) -> tuple[int, object]:
+        return self.llm.chat(body, timeout=600)
+
+    def say(self, text: str) -> None:
+        print(text, flush=True)
+
+    def stepped(self, step: dict) -> None:
+        """Gets every step once it is over: what the model was told, what it said and what came of it."""
+
+    def close(self) -> None:
+        if self.created and self.session_id:
+            try:
+                http_req("DELETE", f"{self.eye_url}/sessions/{self.session_id}", token=self.eye_token)
+            except Exception:
+                pass
+
+
 def run_goal(
     goal: str,
     model_key: str,
@@ -883,16 +944,20 @@ def run_goal(
     before_act=None,
     check=None,
 ) -> dict:
+    """One goal, with the eye, the hand and the model reached over HTTP. The hooks are explained at `run_steps`."""
+    services = Services(model_key, eye_url, hand_url, llm_url, session_id, eye_token, hand_token)
+    return run_steps(goal, model_key, services, max_steps, max_tokens, window, before_step, before_act, check)
+
+
+def run_steps(goal: str, model_key: str, services, max_steps: int = 25, max_tokens: int = 1500, window: str | None = None,
+              before_step=None, before_act=None, check=None) -> dict:
     """`before_step(step, obs, els)` may return a reason to end the run. `before_act(action, element, els)` may return a reason
     not to do a step, which the model is told. `check()` is called before every action and while the model thinks; it may wait (a pause)
     or raise (the end)."""
-    llm, model_id = resolve(model_key, llm_url)
-    llm.check_ready()
+    model_id, provider, say = services.model_id, services.provider, services.say
 
     # 1. Inspect sight-hand /health for gate_mode and kill-switch state.
-    h_status, h_body = http_req("GET", f"{hand_url.rstrip('/')}/health", timeout=15)
-    if h_status != 200 or not isinstance(h_body, dict):
-        raise RuntimeError(f"sight-hand /health failed: HTTP {h_status} {h_body}")
+    h_body = services.health()
     if h_body.get("killed"):
         raise RuntimeError("sight-hand kill-switch is active; restart sight-hand first")
     gate_mode = str(h_body.get("gate_mode") or "strict")
@@ -911,21 +976,9 @@ def run_goal(
         schema = pointing.with_places(schema)
 
     # 2. Resolve or open an eye session.
-    created_session = False
-    if not session_id:
-        mode_payload = {"mode": "window", "window": window} if window else {"mode": "screen"}
-        s_status, s_body = http_req(
-            "POST", f"{eye_url.rstrip('/')}/sessions", mode_payload, token=eye_token
-        )
-        if s_status not in (200, 201) or not isinstance(s_body, dict) or "id" not in s_body:
-            raise RuntimeError(f"failed to open eye session: HTTP {s_status} {s_body}")
-        session_id = s_body["id"]
-        created_session = True
+    services.open(window)
 
-    print(
-        f"[sight-agent] model={model_key} gate_mode={gate_mode} session={session_id} max_steps={max_steps}",
-        flush=True,
-    )
+    say(f"[sight-agent] model={model_key} gate_mode={gate_mode} session={services.session_id} max_steps={max_steps}")
 
     history: list[str] = []
     thoughts: list[str] = []
@@ -940,45 +993,43 @@ def run_goal(
     replies_at: dict[str, int] = {}
     final_status = "max_steps"
     # NanoGPT sorts the keys of a strict format, so "actions" came before "thought" and elements were left out (E94)
-    use_schema = llm.provider.name != "nanogpt"
+    use_schema = provider != "nanogpt"
     no_think = "qwen3" in model_id.lower()
 
     def ask_again(messages: list[dict]) -> str:
         if no_think:
             messages[-1]["content"] += " /no_think"
-        status, resp = llm.chat({"model": model_id, "messages": messages, "temperature": 0, "max_tokens": second_look.REPLY_TOKENS, "stream": False,
-                                 **request_fields(llm.provider.name, model_id)}, timeout=600)
+        status, resp = services.chat({"model": model_id, "messages": messages, "temperature": 0, "max_tokens": second_look.REPLY_TOKENS, "stream": False,
+                                 **request_fields(provider, model_id)})
         return response_text(resp) if status == 200 and isinstance(resp, dict) else ""
 
-    second = second_look.SecondLook(ask_again, only_the_answer=told_not_to_think(llm.provider.name, model_id))
+    second = second_look.SecondLook(ask_again, only_the_answer=told_not_to_think(provider, model_id))
 
-    def picture() -> bytes:
-        req = urllib.request.Request(f"{eye_url.rstrip('/')}/sessions/{session_id}/frame.jpg", headers={"Authorization": f"Bearer {eye_token or ''}"})
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=10) as got:
-            return got.read()
+    show = debug_screen.start(goal, model_key, max_steps, services.picture)
 
-    show = debug_screen.start(goal, model_key, max_steps, picture)
+    now: dict = {}  # the step being done, as `services.stepped` gets it
+    hand_from = 0.0
 
-    def peek(rev: dict | None) -> tuple[int, object]:
-        return http_req("GET", eye_url.rstrip("/") + shortcuts.still_path(session_id, rev), token=eye_token)
+    def step_over() -> None:
+        if now:
+            now["timings"]["hand_ms"] = int((time.time() - hand_from) * 1000) if hand_from else 0
+            now["summary"] = now["thought"] or ", ".join(f"{r.get('action')} {r.get('target', '')}".strip() for r in now["results"]) or last
+            services.stepped(dict(now))
+            now.clear()
 
     try:
         for step in range(1, max_steps + 1):
             looked = time.time()
             if short and shortcuts.may_slide(history):
-                shortcuts.wait_until_still(peek)
-            o_status, obs = http_req(
-                "GET", f"{eye_url.rstrip('/')}/sessions/{session_id}/observe", token=eye_token
-            )
-            if o_status != 200 or not isinstance(obs, dict) or "revision" not in obs:
-                raise RuntimeError(f"eye observe failed: HTTP {o_status} {str(obs)[:200]}")
+                shortcuts.wait_until_still(services.peek)
+            obs = services.observe()
 
             jpg = None
             if pictures:
                 try:
-                    jpg = picture()
+                    jpg = services.picture()
                 except OSError as exc:
-                    print(f"  [step {step}] no picture: {exc!r}", flush=True)
+                    say(f"  [step {step}] no picture: {exc!r}")
             look_s = round(time.time() - looked, 2)
             found = obs.get("elements") or []
             if window:
@@ -1002,7 +1053,7 @@ def run_goal(
                 final_status = "stuck"
                 actions_log.append({"step": step, "action": "abort", "detail": abort_msg})
                 show.note(f"Stopped: {abort_msg}")
-                print(f"  [step {step}] ABORT: {abort_msg}", flush=True)
+                say(f"  [step {step}] ABORT: {abort_msg}")
                 break
             if short and last.startswith("NoEffect") and prev_fp and curr_fp != prev_fp:
                 last += " (the screen did change a little later: look at it before trying again)" + shortcuts.came_later(seen_last, els)
@@ -1030,7 +1081,7 @@ def run_goal(
                 "temperature": 0,
                 "max_tokens": max_tokens,
                 "stream": False,
-                **request_fields(llm.provider.name, model_id),
+                **request_fields(provider, model_id),
             }
             if use_schema:
                 body["response_format"] = {
@@ -1039,15 +1090,20 @@ def run_goal(
                 }
 
             show.asked(user_prompt)
+            hand_from = 0.0
+            now.update(step=step, prompt=user_prompt, scene_text=formatted, raw_llm="", thought="", actions=[], results=[], timings={"eye_ms": int(look_s * 1000), "llm_ms": 0})
             t0 = time.time()
-            l_status, l_resp = while_checking(lambda: llm.chat(body, timeout=600), check)
+            l_status, l_resp = while_checking(lambda: services.chat(body), check)
             if l_status != 200 and use_schema:
                 use_schema = False
                 body.pop("response_format", None)
-                l_status, l_resp = while_checking(lambda: llm.chat(body, timeout=600), check)
+                l_status, l_resp = while_checking(lambda: services.chat(body), check)
             llm_s = round(time.time() - t0, 2)
             if l_status != 200 or not isinstance(l_resp, dict):
                 last = f"LLM error HTTP {l_status}"
+                now.update(raw_llm=str(l_resp)[:400], results=[{"status": "Error", "detail": last}])
+                now["timings"]["llm_ms"] = int(llm_s * 1000)
+                step_over()
                 show.note(last)
                 actions_log.append({"step": step, "error": last, "llm_s": llm_s})
                 continue
@@ -1057,20 +1113,23 @@ def run_goal(
             reply = parse_reply(raw_content)
             if reply is None:
                 last = bad_reply(raw_content)
+                now.update(raw_llm=raw_content, results=[{"status": "Error", "detail": last}])
+                now["timings"]["llm_ms"] = int(llm_s * 1000)
+                step_over()
                 show.answered(raw_content, "", [], llm_s)
                 show.note("The reply had no usable action in it")
-                print(f"  [step {step}] NO ACTION in the reply: {raw_content[:80]!r}", flush=True)
+                say(f"  [step {step}] NO ACTION in the reply: {raw_content[:80]!r}")
                 actions_log.append({"step": step, "error": "invalid_json", "raw": raw_content[:300], "llm_s": llm_s})
                 continue
 
             wants = shortcuts.as_meant(reply.get("actions") or [])
             came_back = shortcuts.been_here(replies_at, curr_fp, wants)
-            harder = thinking_body(llm.provider.name, model_id, body) if came_back or shortcuts.says_the_same(wants, said_before) else None
+            harder = thinking_body(provider, model_id, body) if came_back or shortcuts.says_the_same(wants, said_before) else None
             if harder:  # about to repeat itself: asked once more before anything is pressed, this time it may think (E134)
                 why = f"the same reply as in step {came_back}, on the same screen" if came_back else "the reply was the last one over again"
-                print(f"  [step {step}] THINKS AGAIN: {why}", flush=True)
+                say(f"  [step {step}] THINKS AGAIN: {why}")
                 t0 = time.time()
-                h_status, h_resp = while_checking(lambda: llm.chat(harder, timeout=600), check)
+                h_status, h_resp = while_checking(lambda: services.chat(harder), check)
                 llm_s = round(llm_s + time.time() - t0, 2)
                 better = parse_reply(response_text(h_resp)) if h_status == 200 and isinstance(h_resp, dict) else None
                 if better and better.get("actions"):
@@ -1091,16 +1150,16 @@ def run_goal(
             for leave_out in (False, True) if short else ():  # a step that is refused anyway: asked for another one first (E137)
                 there = 0 if leave_out else shortcuts.in_sight(batch, els)
                 if there:
-                    print(f"  [step {step}] IN SIGHT ALREADY: [{there}] {els[there - 1]['label'][:60]!r}", flush=True)
+                    say(f"  [step {step}] IN SIGHT ALREADY: [{there}] {els[there - 1]['label'][:60]!r}")
                     instead = shortcuts.already_there(user_prompt, str(batch[0]["text"]), there, els)
                 elif tracker.is_exhausted(sig)[0]:
-                    print(f"  [step {step}] ASKED FOR ANOTHER STEP{' without it in the list' if leave_out else ''}: {sig[:120]}", flush=True)
+                    say(f"  [step {step}] ASKED FOR ANOTHER STEP{' without it in the list' if leave_out else ''}: {sig[:120]}")
                     instead = shortcuts.something_else(user_prompt, said_before, leave_out)
                 else:
                     break
                 asked = {**body, "messages": [body["messages"][0], {"role": "user", "content": with_picture(instead + (" /no_think" if no_think else ""), jpg)}]}
                 t0 = time.time()
-                h_status, h_resp = while_checking(lambda b=asked: llm.chat(b, timeout=600), check)
+                h_status, h_resp = while_checking(lambda b=asked: services.chat(b), check)
                 llm_s = round(llm_s + time.time() - t0, 2)
                 other = parse_reply(response_text(h_resp)) if h_status == 200 and isinstance(h_resp, dict) else None
                 if other and other.get("actions"):
@@ -1115,6 +1174,9 @@ def run_goal(
             thought = answer[:180]
             thoughts.append(thought)
             show.answered(raw_content, thought, batch, llm_s)
+            now.update(raw_llm=raw_content, thought=thought, actions=batch)
+            now["timings"]["llm_ms"] = int(llm_s * 1000)
+            hand_from = time.time()
             finished = False
             step_results: list[dict] = []
             obs_now, els_now = obs, els  # the last look, newer than `els` once a shortcut has looked again
@@ -1122,20 +1184,21 @@ def run_goal(
             def look() -> tuple[dict, list[dict]]:
                 nonlocal obs_now, els_now
                 if short:
-                    shortcuts.wait_until_still(peek)
-                got = http_req("GET", f"{eye_url.rstrip('/')}/sessions/{session_id}/observe", token=eye_token)[1]
-                if isinstance(got, dict) and "revision" in got:
-                    if window:
-                        got = page_buttons_only(got, goal)
-                    obs_now, els_now = got, select_and_format_scene(got, prev_obs=None)[0]
+                    shortcuts.wait_until_still(services.peek)
+                try:
+                    got = services.observe()
+                except RuntimeError:  # one failed look in the middle of a step: the one before it still counts
+                    return obs_now, els_now
+                if window:
+                    got = page_buttons_only(got, goal)
+                obs_now, els_now = got, select_and_format_scene(got, prev_obs=None)[0]
                 return obs_now, els_now
 
             def act(r: dict) -> dict:
                 r = shortcuts.only_in_its_place(r)
                 if shortcuts.asks_for_checkout(goal):
                     r = {**r, "task_asks_checkout": True}
-                got = http_req("POST", f"{hand_url.rstrip('/')}/act", r, token=hand_token)[1]
-                return got if isinstance(got, dict) else {"status": "Error", "detail": str(got)}
+                return services.act(r)
 
             exhausted, ex_reason = tracker.is_exhausted(sig)
             if exhausted:
@@ -1143,13 +1206,14 @@ def run_goal(
                 last = f"Blocked repeated failed approach ({sig}): {ex_reason}"
                 history.append(f"BLOCKED {sig}")
                 show.note(last)
+                now["results"].append({"action": "blocked", "target": sig, "status": "Blocked", "detail": last})
                 actions_log.append({"step": step, "action": "blocked", "target": sig, "detail": last})
-                print(f"  [step {step}] BLOCKED: {last}", flush=True)
+                say(f"  [step {step}] BLOCKED: {last}")
                 abort_msg = tracker.should_abort()
                 if abort_msg:
                     final_status = "stuck"
                     actions_log.append({"step": step, "action": "abort", "detail": abort_msg})
-                    print(f"  [step {step}] ABORT: {abort_msg}", flush=True)
+                    say(f"  [step {step}] ABORT: {abort_msg}")
                     finished = True
                 batch = []
 
@@ -1164,14 +1228,16 @@ def run_goal(
                     if fault:
                         last = second_look.told(fault)
                         show.did(b_idx, "Rejected", f"second look: {fault}", 0)
+                        now["results"].append({"action": "second_look", "status": "NotYet", "detail": fault})
                         actions_log.append({"step": step, "action": "second_look", "thought": answer, "detail": fault, "llm_s": llm_s})
-                        print(f"  [step {step}] SECOND LOOK: {fault}", flush=True)
+                        say(f"  [step {step}] SECOND LOOK: {fault}")
                         break
                 if act_kind in ("done", "give_up"):
                     final_status = act_kind
                     show.did(b_idx, "Done", "", 0)
+                    now["results"].append({"action": act_kind, "status": act_kind, "detail": answer})
                     actions_log.append({"step": step, "action": act_kind, "thought": answer, "llm_s": llm_s if b_idx == 0 else 0.0})
-                    print(f"  [step {step}] {act_kind.upper()}: {answer}", flush=True)
+                    say(f"  [step {step}] {act_kind.upper()}: {answer}")
                     finished = True
                     break
 
@@ -1198,6 +1264,7 @@ def run_goal(
                         }
                 elif act_kind in ("click", "double_click", "right_click", "hover", "drag", "select"):
                     last = f"element {n!r} not in list"
+                    now["results"].append({"action": act_kind, "status": "Error", "detail": last})
                     show.did(b_idx, "Rejected", last, 0)
                     break
 
@@ -1220,6 +1287,7 @@ def run_goal(
                         )
                     else:
                         last = f"drag destination to_element {tn!r} not in list"
+                        now["results"].append({"action": act_kind, "status": "Error", "detail": last})
                         break
 
                 if act_kind == "type":
@@ -1258,6 +1326,7 @@ def run_goal(
                 target_lbl = (el.get("label") if el else None) or req.get("keys") or req.get("text") or ""
                 tracker.record(act_kind, target_lbl, st, (el or {}).get("role", ""))
                 step_results.append({"action": act_kind, "target": target_lbl, "status": st, "detail": detail})
+                now["results"].append({**step_results[-1], "point": res.get("point"), "bypassed_gate": res.get("bypassed_gate"), "approval_id": res.get("approval_id")})
                 last = f"{st}: {detail}"
                 show.did(b_idx, st, detail, time.time() - sent_at)
                 if res.get("bypassed_gate"):
@@ -1280,7 +1349,7 @@ def run_goal(
                     "tokens": usage if b_idx == 0 else {},
                     "act_s": round(time.time() - sent_at, 2),
                 })
-                print(f"  [step {step}.{b_idx}] {act_kind} {target_lbl!r} -> {st}", flush=True)
+                say(f"  [step {step}.{b_idx}] {act_kind} {target_lbl!r} -> {st}")
                 # Words typed where the caret stands: "nothing changed" was wrong where it was looked at (E132), and the Enter or Tab after them was lost
                 if st != "Done" and not (points and st == "NoEffect" and act_kind == "type" and not el):
                     break
@@ -1290,17 +1359,15 @@ def run_goal(
                 if abort_msg:
                     final_status = "stuck"
                     actions_log.append({"step": step, "action": "abort", "detail": abort_msg})
-                    print(f"  [step {step}] ABORT: {abort_msg}", flush=True)
+                    say(f"  [step {step}] ABORT: {abort_msg}")
                     finished = True
+            step_over()
             if finished:
                 break
     finally:
+        step_over()
         show.finished(getattr(sys.exc_info()[0], "status", "error") if sys.exc_info()[0] else final_status)
-        if created_session and session_id:
-            try:
-                http_req("DELETE", f"{eye_url.rstrip('/')}/sessions/{session_id}", token=eye_token)
-            except Exception:
-                pass
+        services.close()
 
     return {"goal": goal, "gate_mode": gate_mode, "status": final_status, "actions": actions_log}
 

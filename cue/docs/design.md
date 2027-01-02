@@ -15,7 +15,7 @@ Designed for phone (`390×844`) and desktop daily use:
 2. **Live Screen & Step Feed:** Live frame preview (tap to expand), plain-English step feed (`Closing popup...`, `Typing email...`, `Clicking Submit...`), live status pill (`Idle`, `Running`, `Paused`, `Needs Approval`, `Done`, `Stopped`, `Error`).
 3. **Safety & Emergency Controls:**
    - Read-only **Gate Mode badge** (`strict` / `guarded` / `risky` from `sight-hand /health`).
-   - **Pending Approvals drawer** whenever `NeedsUser` fires (`approval_id`, reason, target).
+   - **Pending Approvals drawer** whenever `NeedsUser` fires (`approval_id`, reason, target), with **Allow once** and **Refuse** for the step the current run waits for.
    - Thumb-accessible **Pause / Resume** and **EMERGENCY STOP** button.
 4. **Run History:** Recent runs list with status, duration, step count, and expandable summary.
 
@@ -64,6 +64,7 @@ All JSON responses are `application/json`. Static SPA built in `cue/web/dist/` i
 ### Hand Proxy (`/api/hand/*`)
 - `GET /api/hand/health` -> Hand `/health`
 - `GET /api/hand/approvals` -> Hand `/approvals`
+- `POST /api/hand/approvals/{id}` `{ approve: true|false }` -> a person's answer; 409 unless the current run waits for exactly this step
 - `POST /api/hand/act` `<ActRequest>` -> Hand `/act`
 - `GET /api/hand/audit` (`?limit=100`) -> `{ entries: [...] }` parsed from `HAND_AUDIT_LOG` (or `cue/data/hand_audit.jsonl`)
 

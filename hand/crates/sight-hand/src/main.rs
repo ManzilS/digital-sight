@@ -132,7 +132,18 @@ async fn main() {
         p.parse().unwrap_or_else(|_| fail("bad HAND_PORT"))
     });
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let app = build_router(hand, Arc::clone(&approvals), hand_token.clone());
+    // For a person's answer from elsewhere (Cue on a phone). Whoever holds it can say yes, so it must not be the agent's token.
+    let approval_token = env("HAND_APPROVAL_TOKEN");
+    if approval_token.is_some() && approval_token == hand_token {
+        fail("HAND_APPROVAL_TOKEN must differ from HAND_TOKEN: the agent has that one");
+    }
+    let answers_elsewhere = approval_token.is_some();
+    let app = build_router(
+        hand,
+        Arc::clone(&approvals),
+        hand_token.clone(),
+        approval_token,
+    );
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .unwrap_or_else(|e| fail(format!("failed to bind {addr}: {e}")));
@@ -180,6 +191,10 @@ async fn main() {
         println!("  Rate cap: max {limit} auto-approved gated actions/min");
     }
     println!("  Console: `y <id>` / `n <id>` for approvals, `stop` / `kill` for immediate halt.");
+
+    if answers_elsewhere {
+        println!("  Approvals are also taken from whoever holds HAND_APPROVAL_TOKEN (Cue)");
+    }
 
     // A person approves gated steps or trips the kill-switch here, at the hand's own console.
     let console = Arc::clone(&approvals);

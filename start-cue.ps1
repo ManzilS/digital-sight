@@ -14,6 +14,11 @@
         this computer can't drive them directly.
       * The hand starts in guarded mode. -GateMode risky (no human approval for any action)
         must be asked for explicitly.
+      * In guarded and strict mode some steps (buying, paying, deleting) wait for a person's yes:
+        press Allow in Cue, on the phone too, or type ``y <id>`` in this window. The hand takes
+        that yes only with a token of its own, which the agent does not have.
+      * -Picture also gives the model a picture of the screen, which makes it better. The model must
+        be able to see pictures. With a cloud model the picture leaves this computer.
 .EXAMPLE
     .\start-cue.ps1                         # this computer only
     .\start-cue.ps1 -Listen tailscale       # phone over Tailscale, PIN generated
@@ -34,6 +39,7 @@ param(
 
     [string]$Pin = "",
     [int]$Port = 48720,
+    [switch]$Picture,
     [switch]$Mock
 )
 
@@ -139,6 +145,10 @@ try {
             throw "Missing $HandExe — run 'cd hand; cargo build --release' first."
         }
 
+        if (-not (Test-Path (Join-Path $Root "eye\models\ui_yolov8n.onnx")) -and -not $env:SIGHT_MODELS_DIR) {
+            Write-Host "[eye] No model files: the eye will find much less. Run .\setup-models.ps1 once." -ForegroundColor Yellow
+        }
+
         # Start LM Studio local server if installed and not already listening.
         $lms = Join-Path $env:USERPROFILE ".lmstudio\bin\lms.exe"
         if ((Test-Path $lms) -and -not (Wait-HttpOk "http://127.0.0.1:1234/v1/models" 1)) {
@@ -149,6 +159,7 @@ try {
         # Fresh random tokens each start; Cue reads them from these variables.
         $env:SIGHT_TOKEN = New-RandomToken
         $env:HAND_TOKEN = New-RandomToken
+        $env:HAND_APPROVAL_TOKEN = New-RandomToken
         $env:HAND_BACKEND = $Backend
         $env:HAND_GATE_MODE = $GateMode
         $env:HAND_ALLOW_CHECKOUT_PAGE = "1"  # "Proceed to checkout", only when the goal asks for it; buying and paying still ask
@@ -173,6 +184,7 @@ try {
         }
     }
 
+    if ($Picture) { $env:SIGHT_PICTURE = "on" }
     $env:CUE_HOST = $bindHost
     $env:CUE_PORT = "$Port"
     $env:CUE_ALLOW_ALL_INTERFACES = $(if ($Listen -eq "lan") { "1" } else { "" })
@@ -196,6 +208,12 @@ try {
     }
     if (-not $Mock) {
         Write-Host "  Hand:      backend=$Backend | gate_mode=$GateMode" -ForegroundColor Cyan
+        if ($GateMode -ne "risky") {
+            Write-Host "  Approvals: steps like buying or deleting wait for Allow in Cue, or ``y <id>`` typed here" -ForegroundColor Cyan
+        }
+        if ($env:SIGHT_PICTURE -in @("on", "only")) {
+            Write-Host "  Picture:   the model also gets a picture of the screen; a cloud model gets it too" -ForegroundColor Yellow
+        }
     } else {
         Write-Host "  Mode:      MOCK DEMO (CUE_MOCK=1)" -ForegroundColor Yellow
     }

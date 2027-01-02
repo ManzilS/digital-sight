@@ -52,9 +52,13 @@ Hard-coded, in the hand:
   uninstall, reset or "place order"; `ctrl+enter` and `alt+s`; and typed text containing Enter
   return `NeedsUser` with an approval id. (The test battery found that Enter mid-text, "Resend"
   and terms buttons slipped through; fixed.)
-- Approval comes from a person at the hand's own console (`y` to the printed prompt). The agent
-  cannot approve over the API; it can only retry the step with the approval id after a person
-  said yes. Approvals are single use and expire.
+- Approval comes from a person, at the hand's own console (`y` to the printed prompt) or in Cue
+  (Allow / Refuse, on a phone too). Cue sends it to `POST /approvals/{id}` with a token of its own,
+  `HAND_APPROVAL_TOKEN`; without that variable the route is off. The token for acting is refused
+  there, so the agent cannot approve over the API; it can only retry the step with the approval id
+  after a person said yes. Cue answers only for the step its own run stands still for, and while it
+  does, that run's agent cannot click, so it cannot press Allow itself. (A second agent driving the
+  same screen at that moment could: run one at a time.) Approvals are single use and expire.
 - Typing into anything labeled password or passcode is always refused, whatever its role (a
   "Password" label usually focuses its field).
 

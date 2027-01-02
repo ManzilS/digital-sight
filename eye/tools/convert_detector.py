@@ -1,6 +1,6 @@
 """Make the UI detector model run on DirectML, and optionally convert it to fp16.
 
-The OmniParser export (models/ui_yolov8n.onnx, opset 18) has Reshape nodes with
+The OmniParser export (models/ui_yolov8n.original.onnx, opset 18) has Reshape nodes with
 allowzero=1, which DirectML rejects ("The parameter is incorrect"), so the detector
 fell back to CPU (about 200 ms per run on a Ryzen 9 3900X, against 15 ms on an
 RTX 3060 once fixed). Every Reshape target shape here is a constant without zeros,
@@ -10,8 +10,8 @@ fp16 halves the file (80 -> 40 MB) and GPU memory. On the benchmark it gave the
 same answer for every case.
 
 Usage (needs `pip install onnx onnxconverter-common`):
-    python tools/convert_detector.py models/ui_yolov8n.onnx models/ui_yolov8n.dml.onnx [--fp32]
-Then keep the original somewhere and move the output to models/ui_yolov8n.onnx.
+    python tools/convert_detector.py models/ui_yolov8n.original.onnx models/ui_yolov8n.onnx [--fp32]
+The first file is the export as it came; the eye loads the second.
 """
 import argparse
 

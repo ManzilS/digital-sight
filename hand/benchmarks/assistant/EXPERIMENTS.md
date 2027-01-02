@@ -3045,3 +3045,25 @@ From the failed runs of the night, each seen on two or more sites or not tied to
   difference of one or two says nothing either way. Kept, since the faults they mend are real (text lost, scrolling to what is there), but they are not what holds Gemma back.
 - What the failed runs show: seven of the 19 (jobs and camping included) ended as "stuck", none did with E137 (the same refused step again, also after both ways of asking for another one). Needed repeats still count as repeats ("Add" in a shop, the value box of the mortgage calculator). Five said "done" with a wrong or missing answer; of the three that were read, two had a wrong cart total
   and one reported another sentence of the page after the OK of a message box.
+
+### E141 - One loop for Cue and the command line; a yes from Cue; our own detector as the default download
+
+- **Why:** a review of the public copy by another model (Carbon). Checked point by point: Cue's loop had fallen behind the agent's (no picture, no pointing, no thinking on a repeat, no asking again: E132 to E137 and part of E140), a phone could not say yes to a gated step although the README said so, and
+  nobody could run the eye at its best without half an hour of work by hand.
+- **One thing in the review was not so:** the hand does get what is typed into the window of `start-cue.ps1` (tested with piped input). But its question went to a log file, so nobody knew to type anything.
+- **Change:** `run_steps` in `sight_agent.py` is the only loop; Cue brings its own eye, hand, model, stop, pause and approvals to it. The hand takes a yes over HTTP only with a second token that the agent never gets, and Cue passes it on only for the step its own run stands still for.
+  Tried with the real eye and hand in a dry run: no sends nothing, yes sends once, the agent's token is refused. An allowed step that shows nothing at once goes back to the model instead of ending the run.
+- Found on the way: the command line with `--window` and no session sent the eye a field it does not know; a cloud model's request in Cue lost the fields for thinking.
+- **Our detector of E5 measured again with today's eye**, same pictures, no desktop:
+
+  | | OmniParser | ours | none |
+  |---|---|---|---|
+  | 12 public pages on sites ours was not trained on (411 controls): found / named | 90.3 / 84.5 % | 89.5 / 81.3 % | 66.2 / 57.4 % |
+  | all 19 pages that had controls (552) | 92.2 / 83.3 % | 90.0 / 77.5 % | 69.6 / 59.2 % |
+  | own pages, unseen seeds 101-103 with 3 steps (1,055) | 100 / 98.1 % | 99.6 / 92.3 % | 89.0 / 72.3 % |
+  | eye bench, 34 cases: right / wrong | 73.5 / 2.9 % | 64.7 / 8.8 % | 73.5 / 5.9 % |
+  | edge cases, 96: right / wrong | 68.8 / 7.3 % | 68.8 / 8.3 % | 65.6 / 10.4 % |
+
+  The eye bench asks for things by their written name, and there ours is worse than none. Our detector names fields worst: 63 of 74 on our own pages (OmniParser all 74), 22 of 32 on the public ones (30).
+- Half precision does not work for ours yet: the converter mixes types at a `Cast` in the encoder, and the eye then does not start. It stays at 80 MB.
+- **Not measured:** the agent with our detector; the agent live after the two loops became one (the tests pass, no desktop run was made); Cue on a phone against the real hand.

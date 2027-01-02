@@ -54,8 +54,8 @@ from cue.server.runner import (
     EventBus,
     GoalRunner,
     estimate_tokens,
-    select_and_format_scene,
 )
+from scene_text import select_and_format_scene  # noqa: E402  (the runner puts its folder on the path)
 
 
 def _env_truthy(name: str) -> bool:
@@ -597,6 +597,16 @@ def create_app(
         if ctx.mock_mode and ctx.mock:
             return ctx.mock.hand_approvals()
         code, body = ctx.hand.approvals()
+        return JSONResponse(status_code=code, content=body)
+
+    @app.post("/api/hand/approvals/{approval_id}")
+    async def api_hand_answer(approval_id: str, request: Request) -> Any:
+        """Yes or no from the person at this page, for the step the current run stands still for."""
+        payload = await request.json()
+        approve = payload.get("approve") if isinstance(payload, dict) else None
+        if not isinstance(approve, bool):
+            raise HTTPException(status_code=422, detail='Send {"approve": true} or {"approve": false}.')
+        code, body = await asyncio.to_thread(ctx.runner.answer_approval, approval_id, approve)
         return JSONResponse(status_code=code, content=body)
 
     @app.post("/api/hand/act")

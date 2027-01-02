@@ -113,6 +113,21 @@ export function UserMode({
   const isActive = isRunning || isPaused || runnerState === 'needs_approval';
   const effectiveState: RunnerState =
     approvals.length > 0 && isActive ? 'needs_approval' : runnerState;
+  const waitingFor = status?.runner?.approval?.id ?? null;
+  const [answering, setAnswering] = useState(false);
+
+  const answerApproval = async (id: string, approve: boolean) => {
+    setAnswering(true);
+    try {
+      await api.answerApproval(id, approve);
+      onNotify(approve ? 'Allowed once' : 'Refused, the run ends here');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'The answer did not get through');
+    } finally {
+      setAnswering(false);
+      await onRefreshAll();
+    }
+  };
 
   const frameSrc = api.frameUrl(status?.active_session, frameNonce);
 
@@ -424,7 +439,7 @@ export function UserMode({
             <div className="card-body stack">
               {approvals.length === 0 ? (
                 <div style={{ color: 'var(--text-secondary)', fontSize: 12 }}>
-                  Waiting for operator approval on the host machine.
+                  {status?.runner?.approval?.detail ?? 'A step needs your yes.'}
                 </div>
               ) : (
                 approvals.map((a, idx) => (
@@ -438,8 +453,36 @@ export function UserMode({
                         {a.approval_id ?? a.id ?? `#${idx + 1}`}
                       </span>
                     </div>
-                    {a.reason && (
-                      <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{a.reason}</div>
+                    {(a.reason ?? a.summary) && (
+                      <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{a.reason ?? a.summary}</div>
+                    )}
+                    {waitingFor && waitingFor === (a.approval_id ?? a.id) ? (
+                      <div className="row" style={{ gap: 8, marginTop: 4 }}>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          style={{ flex: 1, minHeight: 44 }}
+                          disabled={answering}
+                          onClick={() => void answerApproval(waitingFor, true)}
+                          data-testid="approval-allow-btn"
+                        >
+                          Allow once
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger"
+                          style={{ flex: 1, minHeight: 44 }}
+                          disabled={answering}
+                          onClick={() => void answerApproval(waitingFor, false)}
+                          data-testid="approval-refuse-btn"
+                        >
+                          Refuse
+                        </button>
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                        Not from a run started here. Answer it at the hand&apos;s console.
+                      </div>
                     )}
                   </div>
                 ))

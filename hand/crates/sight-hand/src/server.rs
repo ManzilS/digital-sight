@@ -1,9 +1,10 @@
-//! The hand's HTTP API: `POST /act`, `GET /approvals`, `GET /health`.
+//! The hand's HTTP API: `POST /act`, `GET /approvals`, `GET /health`, and `POST /approvals/{id}` for a person's answer.
+//! That last one has a token of its own (`HAND_APPROVAL_TOKEN`), which an agent never gets; without it, it is off.
 //! Loopback only, bearer token, same rules as the eye's server.
 
 use std::sync::{Arc, Mutex};
 
-use axum::extract::{Request, State};
+use axum::extract::{Path, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -20,22 +21,32 @@ struct AppState {
     hand: Arc<Mutex<Hand>>,
     approvals: Arc<Approvals>,
     token: Option<Arc<str>>,
+    approval_token: Option<Arc<str>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Answer {
+    approve: bool,
 }
 
 pub fn build_router(
     hand: Arc<Mutex<Hand>>,
     approvals: Arc<Approvals>,
     token: Option<String>,
+    approval_token: Option<String>,
 ) -> Router {
     let state = AppState {
         hand,
         approvals,
         token: token.map(Arc::from),
+        approval_token: approval_token.map(Arc::from),
     };
     Router::new()
         .route("/health", get(health))
         .route("/act", post(act))
         .route("/approvals", get(list_approvals))
+        .route("/approvals/{id}", post(answer_approval))
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)
 }
@@ -52,7 +63,19 @@ async fn guard(State(state): State<AppState>, req: Request, next: Next) -> Respo
     if req.headers().contains_key(header::ORIGIN) {
         return forbidden("browser requests from web pages are refused");
     }
-    if req.uri().path() != "/health" {
+    if req.uri().path().starts_with("/approvals/") {
+        // Never with the token that is for acting: an agent must not be able to say yes to itself.
+        let Some(expected) = &state.approval_token else {
+            return forbidden(
+                "approvals are given at the hand's console (HAND_APPROVAL_TOKEN is not set)",
+            );
+        };
+        let ok = bearer(req.headers())
+            .is_some_and(|got| constant_time_eq(got.as_bytes(), expected.as_bytes()));
+        if !ok {
+            return forbidden("this needs the token for approvals, not the one for acting");
+        }
+    } else if req.uri().path() != "/health" {
         if let Some(expected) = &state.token {
             let ok = bearer(req.headers())
                 .is_some_and(|got| constant_time_eq(got.as_bytes(), expected.as_bytes()));
@@ -147,6 +170,26 @@ async fn act(State(state): State<AppState>, Json(req): Json<ActRequest>) -> impl
     .await
     .unwrap_or_else(|e| ActResult::new(ActStatus::Error, format!("act task failed: {e}")));
     Json(result)
+}
+
+async fn answer_approval(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(answer): Json<Answer>,
+) -> Response {
+    let found = if answer.approve {
+        state.approvals.approve(&id)
+    } else {
+        state.approvals.refuse(&id)
+    };
+    if !found {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "not_found", "detail": format!("no pending approval {id}")})),
+        )
+            .into_response();
+    }
+    Json(json!({"id": id, "approved": answer.approve})).into_response()
 }
 
 async fn list_approvals(State(state): State<AppState>) -> impl IntoResponse {

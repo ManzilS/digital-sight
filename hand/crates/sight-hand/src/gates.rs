@@ -295,8 +295,9 @@ struct Pending {
     approved: bool,
 }
 
-/// Approvals waiting for a person. Approving happens only through [`Approvals::approve`],
-/// which the hand calls from its own console, never from the HTTP API.
+/// Approvals waiting for a person. Approving happens only through [`Approvals::approve`], which
+/// the hand calls from its own console, or for whoever holds the token for approvals (Cue, for
+/// the person in front of it). The token an agent acts with is not enough.
 pub struct Approvals {
     inner: Mutex<HashMap<String, Pending>>,
     ttl: Duration,

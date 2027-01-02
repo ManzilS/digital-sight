@@ -162,6 +162,11 @@ export const api = {
     request<{ approvals?: PendingApproval[]; pending?: PendingApproval[] } | PendingApproval[]>(
       '/api/hand/approvals'
     ),
+  answerApproval: (id: string, approve: boolean) =>
+    request<{ id: string; approved: boolean }>(`/api/hand/approvals/${encodeURIComponent(id)}`, {
+      method: 'POST',
+      body: JSON.stringify({ approve }),
+    }),
   actHand: (payload: ActRequest) =>
     request<ActResult>('/api/hand/act', {
       method: 'POST',

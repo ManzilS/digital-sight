@@ -21,14 +21,15 @@ The agent decides, the eye perceives, the hand acts, and the cue gives you mobil
 
 ### Getting started
 
-You need Windows 11, [Rust](https://rustup.rs), Python 3.13, Node.js, and a model: a local one in
+You need Windows 11, [Rust](https://rustup.rs), Python 3.13, Node.js, and a language model: a local one in
 [LM Studio](https://lmstudio.ai) (Gemma 4 12B fits on a 12 GB graphics card) or a cloud one (see below).
 
 ```powershell
 cd eye;     cargo build --release; cd ..
 cd hand;    cargo build --release; cd ..
 cd cue/web; npm install; npm run build; cd ../..
-# put the model files of the eye into eye/models, see eye/MODELS.md
+python -m pip install -r requirements.txt
+.\setup-models.ps1       # downloads what the eye reads the screen with, and checks it
 .\start-cue.ps1          # starts everything; then open http://127.0.0.1:48720
 ```
 
@@ -41,8 +42,12 @@ cd cue/web && npm install && npm run build       # build mobile-friendly UI once
 python cue/server/app.py                         # 127.0.0.1:48720 (CUE_MOCK=1 for demo)
 ```
 
-Model files are not included; the eye works without them but is much better with them. See
-[`eye/MODELS.md`](eye/MODELS.md) for where to get them, and note that the detector is AGPL-3.0.
+`setup-models.ps1` gets our own detector. Microsoft's OmniParser is better (84% of the controls on public pages named
+rightly, ours 81%, none 57%), and all scores below were measured with it, but it is under the AGPL-3.0:
+`.\setup-models.ps1 -Detector omniparser -Replace` asks you to accept that first. See [`eye/MODELS.md`](eye/MODELS.md).
+
+Steps like buying, paying or deleting wait for your yes: press **Allow once** in Cue, on your phone too, or type the
+`y <id>` it shows into the window of `start-cue.ps1`.
 
 ### Cloud models
 
@@ -74,7 +79,7 @@ As of December 29, 2026; newer runs are below. How to read it:
 - Mistral's two misses were one shop whose item was out of stock; the agent did not say so. It does since then (5/5). The local model still fails on pages full of adverts and on links it does not find.
 - Median time per task with Mistral: about 62 s for forms and carts, 30 s for look-ups. With the local model: about 106 s for forms and carts.
 
-**Newer, January 1, 2027, development tasks only** (34 tasks with forms, carts, calculators and routes; the agent now gets a picture of the screen beside the list of what is on it):
+**Newer, January 1, 2027, development tasks only** (34 tasks with forms, carts, calculators and routes; the agent got a picture of the screen beside the list of what is on it; `.\start-cue.ps1 -Picture` turns that on in Cue, and with a cloud model the picture leaves your computer):
 
 | Model | Runs on | 34 development tasks |
 |---|---|---|
@@ -116,4 +121,4 @@ The raw output of the hand's and the assistant's benchmarks (transcripts, logs, 
 
 ### License
 
-MIT, see [`LICENSE`](LICENSE). Third-party model weights are not covered by it; see [`eye/MODELS.md`](eye/MODELS.md).
+MIT, see [`LICENSE`](LICENSE). Third-party model weights are not covered by it; see [`eye/MODELS.md`](eye/MODELS.md) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

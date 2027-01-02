@@ -61,9 +61,11 @@ Cue refuses any cloud model that is not on that list, and never picks a cloud mo
 ## What leaves your computer
 
 For every step, the agent sends the provider the goal, its step history and the eye's text
-description of the screen (labels, text and layout of the elements it found). Screenshots are
-not sent. Anything visible on screen while the agent runs (an open email, a document, a
-notification) can end up in that text. Run cloud models on a screen with nothing private on
+description of the screen (labels, text and layout of the elements it found). By default no
+screenshot is sent. **With `SIGHT_PICTURE=on` or `only` (or `start-cue.ps1 -Picture`) a JPEG of the
+screen, or of the window it works in, goes to the provider at every step as well.** The newer
+scores in the README were made that way. Anything visible on screen while the agent runs (an open email, a document, a
+notification) can end up in that text or picture. Run cloud models on a screen with nothing private on
 it, or use a local model. Each provider's data policy applies; on OpenRouter you can restrict
 routing to providers that don't train on or retain prompts in your account's privacy settings.
 

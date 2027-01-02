@@ -214,6 +214,7 @@ class HandClient:
         raw_url = base_url or os.environ.get("SIGHT_HAND_URL") or DEFAULT_HAND_URL
         self.base_url = _assert_loopback_url(raw_url, "Hand")
         self.token = _clean_token(token if token is not None else os.environ.get("HAND_TOKEN"))
+        self.approval_token = _clean_token(os.environ.get("HAND_APPROVAL_TOKEN"))  # only for a person's answer, never for acting
 
     def _req(
         self,
@@ -233,6 +234,13 @@ class HandClient:
 
     def approvals(self) -> tuple[int, Any]:
         return self._req("GET", "/approvals", timeout=10.0)
+
+    def answer(self, approval_id: str, approve: bool) -> tuple[int, Any]:
+        """A person's yes or no to one gated step."""
+        if not self.approval_token:
+            return 403, {"error": "forbidden", "detail": "Cue has no HAND_APPROVAL_TOKEN; answer at the hand's console."}
+        return http_json("POST", f"{self.base_url}/approvals/{urllib.parse.quote(approval_id, safe='')}", body={"approve": approve},
+                         token=self.approval_token, timeout=10.0)
 
     def act(self, payload: dict[str, Any]) -> tuple[int, Any]:
         return self._req("POST", "/act", body=payload, timeout=40.0)
@@ -298,7 +306,7 @@ class LlmClient:
             endpoint = LlmEndpoint(provider)
         except ProviderConfigError as exc:
             return 400, {"error": "provider_config", "detail": str(exc)}
-        return endpoint.chat({**payload, "model": model_id, **request_fields(provider, model_id)}, timeout=timeout)
+        return endpoint.chat({**request_fields(provider, model_id), **payload, "model": model_id}, timeout=timeout)
 
 
 def _is_tailscale_ipv4(ip_str: str) -> bool:
