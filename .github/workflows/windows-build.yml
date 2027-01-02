@@ -41,6 +41,19 @@ jobs:
           Copy-Item eye/target/release/sight-server.exe, eye/target/release/DirectML.dll "$out/eye/target/release"
           Copy-Item hand/target/release/sight-hand.exe "$out/hand/target/release"
           Copy-Item -Recurse cue/web/dist "$out/cue/web/dist"
+      - name: License texts of what is built in
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python eye/tools/collect_licenses.py digital-sight/licenses eye hand --web cue/web
+          if ($LASTEXITCODE) { exit 1 }
+          New-Item -ItemType Directory -Force digital-sight/licenses/DirectML, digital-sight/licenses/onnxruntime | Out-Null
+          Invoke-WebRequest https://www.nuget.org/api/v2/package/Microsoft.AI.DirectML/1.15.4 -OutFile directml.zip
+          Expand-Archive directml.zip directml_pkg
+          Copy-Item directml_pkg/LICENSE.txt, directml_pkg/ThirdPartyNotices.txt digital-sight/licenses/DirectML
+          foreach ($f in "LICENSE", "ThirdPartyNotices.txt") {
+            Invoke-WebRequest "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.31.0/$f" -OutFile "digital-sight/licenses/onnxruntime/$f"
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: digital-sight-windows

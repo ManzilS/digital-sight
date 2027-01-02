@@ -21,6 +21,19 @@ The agent decides, the eye perceives, the hand acts, and the cue gives you mobil
 
 ### Getting started
 
+**Without building anything:** download the ready-to-run folder from the
+[releases](https://github.com/ManzilS/digital-sight/releases), unpack it, and run these in it. You need Windows 11,
+[Python 3.13](https://www.python.org/downloads/) and a language model (see below). The programs are not signed, so Windows may
+warn you about them; they are built by GitHub from this repository (`.github/workflows/windows-build.yml`).
+
+```powershell
+python -m pip install -r requirements.txt
+powershell -ExecutionPolicy Bypass -File .\setup-models.ps1     # what the eye reads the screen with, about 90 MB
+.\start-cue.bat                                                  # then open http://127.0.0.1:48720
+```
+
+**From the source:**
+
 You need Windows 11, [Rust](https://rustup.rs), Python 3.13, Node.js, and a language model: a local one in
 [LM Studio](https://lmstudio.ai) (Gemma 4 12B fits on a 12 GB graphics card) or a cloud one (see below).
 

@@ -17,6 +17,13 @@ are in this repository. How it was made: [`eye/tools/icon_names/README.md`](eye/
 
 The icons were drawn in many sizes, colours and with noise, and turned into the weights of a network.
 
+## The ready-to-run folder for Windows (a download, not in this repository)
+
+Its programs contain [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT) and about 200 Rust and web packages, and
+Microsoft's `DirectML.dll` lies beside them (its own license, for use on Windows). The license texts are in its `licenses`
+folder, made by [`eye/tools/collect_licenses.py`](eye/tools/collect_licenses.py). This software is based in part on the work of
+the Independent JPEG Group.
+
 ## Model files that `setup-models.ps1` downloads (not in this repository)
 
 | File | From | License |
